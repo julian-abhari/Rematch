@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import Combine
 
 /// App-wide environment with injectable dependencies
 final class AppEnvironment: ObservableObject {
@@ -20,13 +19,15 @@ final class AppEnvironment: ObservableObject {
     // Services
     var storageService: StorageService
 
-    // Auth state
-    @Published var authState = AuthState.shared
+    // Auth provider (protocol-based for testing)
+    let authProvider: AuthProviding
     
     init(useInMemory: Bool = false) {
         if useInMemory {
             // In-memory implementations for demo/previews
-            self.userRepository = InMemoryUserRepository()
+            let inMemoryAuth = InMemoryAuthProvider()
+            self.authProvider = inMemoryAuth
+            self.userRepository = InMemoryUserRepository(authProvider: inMemoryAuth)
             self.friendRepository = InMemoryFriendRepository()
             self.gameRepository = InMemoryGameRepository()
             self.matchRepository = InMemoryMatchRepository()
@@ -34,7 +35,9 @@ final class AppEnvironment: ObservableObject {
             self.storageService = InMemoryStorageService()
         } else {
             // Firestore implementations (M1+)
-            self.userRepository = FirestoreUserRepository()
+            let firebaseAuth = FirebaseAuthProvider()
+            self.authProvider = firebaseAuth
+            self.userRepository = FirestoreUserRepository(authProvider: firebaseAuth)
             self.friendRepository = FirestoreFriendRepository()
             self.gameRepository = FirestoreGameRepository()
             self.matchRepository = FirestoreMatchRepository()

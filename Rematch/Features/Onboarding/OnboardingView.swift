@@ -14,20 +14,29 @@ struct OnboardingView: View {
     @State private var step = OnboardingStep.welcome
     @ObservedObject var environment: AppEnvironment
     @State private var avatarConfig: AvatarConfig = AvatarConfig()
+    @State private var showHome = false
     
     var body: some View {
         NavigationStack {
-            switch step {
-            case .welcome:
-                WelcomeView(step: $step)
-            case .auth:
-                AuthView(step: $step, environment: environment)
-            case .avatar:
-                AvatarBuilderView(step: $step, avatarConfig: $avatarConfig, environment: environment)
-            case .userTag:
-                UserTagView(step: $step, avatarConfig: avatarConfig, environment: environment)
-            case .done:
-                OnboardingCompleteView()
+            Group {
+                switch step {
+                case .welcome:
+                    WelcomeView(step: $step)
+                case .auth:
+                    AuthView(step: $step, environment: environment)
+                case .avatar:
+                    AvatarBuilderView(step: $step, avatarConfig: $avatarConfig, environment: environment)
+                case .userTag:
+                    UserTagView(step: $step, avatarConfig: avatarConfig, environment: environment)
+                case .done:
+                    OnboardingCompleteView(showHome: $showHome)
+                }
+            }
+        }
+        .onChange(of: showHome) { _, newValue in
+            if newValue {
+                // This will trigger RootView to show TabNavigationView
+                step = .welcome
             }
         }
     }
@@ -174,13 +183,15 @@ struct AuthView: View {
             let uid: String
             
             if isSignUp {
-                uid = try await environment.authState.createAccountWithEmail(
-                    email: email,
-                    password: password
+                // Pass displayName for new accounts - will be used in onboarding avatar step
+                uid = try await environment.authProvider.createUserWithEmail(
+                    email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+                    password: password,
+                    displayName: nil // Name will be set during onboarding avatar step
                 )
             } else {
-                uid = try await environment.authState.signInWithEmail(
-                    email: email,
+                uid = try await environment.authProvider.signInWithEmail(
+                    email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                     password: password
                 )
             }
@@ -233,15 +244,21 @@ struct AuthView: View {
             
             let credential = environment.authState.createAppleCredential(
                 idToken: idTokenString,
-                rawNonce: rawNonce
+                rawNonce: rawNonce,
+                fullName: appleIDCredential.fullName
             )
             
-            // Sign in to Firebase
+            // Sign in to Firebase with fullName passed through
             Task {
                 await handleAppleFirebaseSignIn(credential: credential, fullName: appleIDCredential.fullName)
             }
             
         case .failure(let error):
+            // Ignore canceled errors (user canceled sign-in)
+            if let authorizationError = error as? ASAuthorizationError,
+               authorizationError.code == .canceled {
+                return // User canceled, no error message needed
+            }
             errorMessage = error.localizedDescription
         }
     }
@@ -252,16 +269,35 @@ struct AuthView: View {
         
         Task {
             do {
-                let result = try await Auth.auth().signIn(with: credential)
-                let uid = result.user.uid
+                let uid: String
+                
+                // Use the auth provider which handles displayName for Apple sign-in
+                if let name = fullName, let givenName = name.givenName, !givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let displayName = "\(givenName) \(name.familyName ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
+                    uid = try await environment.authProvider.createUserWithEmail(
+                        email: "", // Email already handled by Apple
+                        password: "", // Password not needed for Apple
+                        displayName: displayName
+                    )
+                } else {
+                    // Just sign in without name update
+                    uid = try await environment.authProvider.signInWithApple(
+                        idToken: "", // Already signed in via credential
+                        nonce: "",
+                        fullName: nil
+                    )
+                }
                 
                 // Proceed to avatar step (Apple only sends fullName on first sign-in)
                 step = .avatar
                 
             } catch let authError as AuthError {
+                // Ignore canceled errors
+                if case .unknown(let nsError) = authError,
+                   (nsError as NSError).code == 1002 { // Check for canceled error code
+                    return
+                }
                 errorMessage = authError.errorDescription ?? "Apple sign-in failed"
-            } catch let error as AuthErrorCode {
-                errorMessage = AuthError(fromAuthCode: error).errorDescription ?? "Apple sign-in failed"
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -361,16 +397,29 @@ struct UserTagView: View {
             
             VStack(spacing: 16) {
                 TextField("Display Name", text: $displayName)
+                    .textContentType(.name)
+                    .autocapitalization(.words)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                 
                 TextField("User Tag (e.g., raptor_player)", text: $userTag)
                     .autocapitalization(.none)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .onChange(of: userTag) { oldValue, newValue in
+                        // Trigger debounced tag availability check
+                        Task { await checkTagAvailability() }
+                    }
                 
                 if let available = isTagAvailable {
-                    Text(available ? "✓ Tag available" : "✗ Tag taken")
+                    Text(available ? "✓ Tag available" : "✗ Tag taken or invalid format")
                         .font(.caption)
                         .foregroundColor(available ? .green : .red)
+                } else if userTag.count > 0 && userTag.count < 3 {
+                    Text("Minimum 3 characters")
+                        .font(.caption)
+                        .foregroundColor(.orange)
                 }
                 
                 if let error = error {
@@ -398,7 +447,8 @@ struct UserTagView: View {
                 .background(Color.accentColor)
                 .cornerRadius(12)
             }
-            .disabled(isLoading || displayName.isEmpty || userTag.isEmpty || isTagAvailable != true)
+            .disabled(isLoading || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || 
+                     userTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTagAvailable != true)
         }
         .padding()
     }
@@ -407,13 +457,29 @@ struct UserTagView: View {
         isLoading = true
         error = nil
         
+        let trimmedTag = userTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmedDisplayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        // Validate tag format before attempting to claim
+        let validPattern = #"^[a-z0-9._]{3,20}$"#
+        let predicate = NSPredicate(format: "SELF MATCHES %@", validPattern)
+        guard predicate.evaluate(with: trimmedTag) else {
+            self.error = "User tag must be 3-20 characters, containing only letters, numbers, dots and underscores"
+            isLoading = false
+            return
+        }
+        
+        guard let currentUid = environment.authProvider.currentUserUid else {
+            self.error = "Not signed in. Please sign in first."
+            isLoading = false
+            return
+        }
+        
         do {
-            let uid = environment.authState.currentUid ?? ""
-            
             try await environment.userRepository.claimUserTag(
-                uid: uid,
-                displayName: displayName,
-                userTag: userTag,
+                uid: currentUid,
+                displayName: trimmedDisplayName,
+                userTag: trimmedTag,
                 avatar: avatarConfig
             )
             
@@ -427,13 +493,28 @@ struct UserTagView: View {
     }
     
     private func checkTagAvailability() async {
-        guard userTag.count >= 3 else {
+        // Validate tag format: 3-20 chars, [a-z0-9._]
+        let validPattern = #"^[a-z0-9._]{3,20}$"#
+        let trimmedTag = userTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        
+        guard trimmedTag.count >= 3 else {
             isTagAvailable = nil
             return
         }
         
+        // Check if tag matches valid pattern
+        let predicate = NSPredicate(format: "SELF MATCHES %@", validPattern)
+        guard predicate.evaluate(with: trimmedTag) else {
+            isTagAvailable = false
+            return
+        }
+        
+        // Debounce: wait 400ms before checking availability
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
+        
         do {
-            let available = try await environment.userRepository.isUserTagAvailable(userTag)
+            let available = try await environment.userRepository.isUserTagAvailable(userTag: trimmedTag)
             isTagAvailable = available
         } catch {
             isTagAvailable = false
@@ -444,6 +525,8 @@ struct UserTagView: View {
 // MARK: - Onboarding Complete View
 
 struct OnboardingCompleteView: View {
+    @Binding var showHome: Bool
+    
     var body: some View {
         VStack(spacing: 24) {
             DinoAvatarView(config: AvatarConfig(), size: 100)
@@ -458,7 +541,7 @@ struct OnboardingCompleteView: View {
                 .multilineTextAlignment(.center)
             
             Button("Go to Home") {
-                // Navigate to main app
+                showHome = true
             }
             .font(.headline)
             .foregroundColor(.white)

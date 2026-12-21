@@ -3,83 +3,62 @@
 //  Rematch
 //
 //  Main app entry point with Firebase initialization and dependency injection
-//
 
 import SwiftUI
-import FirebaseCore
 
 @main
 struct RematchApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @State private var environment = AppEnvironment(useInMemory: CommandLine.arguments.contains("-useInMemory"))
     
     var body: some Scene {
         WindowGroup {
-            RootView(environment: AppEnvironment(
-                useInMemory: CommandLine.arguments.contains("-useInMemory")
-            ))
+            RootView()
+                .environmentObject(environment)
         }
     }
 }
 
 /// Root view with auth gate
 struct RootView: View {
-    let environment: AppEnvironment
+    @EnvironmentObject var environment: AppEnvironment
+    @StateObject private var authState = AuthState.shared
     
     var body: some View {
         Group {
-            // TODO(M1): Check auth state and show appropriate view
-            // For now, always show tabs (placeholder auth)
-            if environment.authState.isSignedIn {
-                TabNavigationView(environment: environment)
+            // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
+            if !authState.isSignedIn {
+                OnboardingView(environment: environment)
+            } else if isOnboardingIncomplete, !environment.authProvider.isSignedIn {
+                OnboardingView(environment: environment)
             } else {
-                AuthPlaceholderView()
+                TabNavigationView()
             }
         }
     }
-}
-
-/// Placeholder auth screen (real auth is M1)
-struct AuthPlaceholderView: View {
-    var body: some View {
-        VStack(spacing: 24) {
-            DinoAvatarView(config: AvatarConfig(), size: 100)
-            
-            Text("Rematch")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-            
-            Text("Keep score. Stay extinct-ion free.")
-                .font(.body)
-                .foregroundColor(.secondary)
-            
-            Button("Sign In (Placeholder)") {
-                // TODO(M1): Implement real sign in
-            }
-            .font(.headline)
-            .foregroundColor(.white)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            .background(Color.accentColor)
-            .cornerRadius(10)
-        }
+    
+    // Check if onboarding is incomplete (for real Firebase auth)
+    private var isOnboardingIncomplete: Bool {
+        // In a real implementation, this would fetch the user document and check onboardingComplete
+        // For now, we assume onboarding is complete if signed in with Firebase
+        return false
     }
 }
 
 /// Main tab navigation shell
 struct TabNavigationView: View {
-    let environment: AppEnvironment
+    @EnvironmentObject var environment: AppEnvironment
     @State private var showNewMatchSheet = false
     
     var body: some View {
         TabView {
-            HomeView(environment: environment)
+            HomeView()
                 .tabItem {
                     Label("Home", systemImage: "house")
                 }
             
             GamesView()
                 .tabItem {
-                    Label("Games", systemImage: "game.controller")
+                    Label("Games", systemImage: "gamecontroller")
                 }
             
             // Center button - New Match sheet
@@ -88,27 +67,23 @@ struct TabNavigationView: View {
                     Label("New Match", systemImage: "plus")
                 }
             
-            TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
+            TournamentsView()
                 .tabItem {
                     Label("Tournaments", systemImage: "trophy")
                 }
             
-            FriendsView(environment: environment)
+            FriendsView()
                 .tabItem {
                     Label("Friends", systemImage: "person.2")
                 }
             
-            ProfileView(environment: environment)
+            ProfileView()
                 .tabItem {
                     Label("Me", systemImage: "person")
                 }
         }
         .sheet(isPresented: $showNewMatchSheet) {
-            NewMatchSheet(environment: environment)
-        }
-        .onAppear {
-            // Set up center button action
-            // In real impl, would customize tab bar appearance
+            NewMatchSheet()
         }
     }
 }

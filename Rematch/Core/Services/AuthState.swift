@@ -9,6 +9,7 @@ import Foundation
 import FirebaseAuth
 import CryptoKit
 import AuthenticationServices
+import Observation
 
 /// Auth state enum
 enum AuthStateStatus: Equatable {
@@ -24,7 +25,8 @@ enum AuthStateStatus: Equatable {
     }
 }
 
-/// Global auth state observable by the app
+/// Global auth state observable by the app - marked @Observable and @MainActor for proper SwiftUI observation
+@Observable @MainActor
 final class AuthState {
     static let shared = AuthState()
     
@@ -34,8 +36,8 @@ final class AuthState {
     private init() {
         // Listen to Firebase auth state changes
         authListener = Auth.auth().addStateDidChangeListener { [weak self] _, user in
-            DispatchQueue.main.async {
-                self?.status = user != nil ? .signedIn(uid: user!.uid) : .signedOut
+            Task { @MainActor in
+                self?.status = user != nil ? .signedIn(uid: user.uid) : .signedOut
             }
         }
     }
@@ -48,10 +50,16 @@ final class AuthState {
     
     // MARK: - Sign in with Apple
     
-    /// Generate a nonce for Sign in with Apple (random alphanumeric string)
+    /// Generate a cryptographically secure nonce for Sign in with Apple using SecRandomCopyBytes
     func generateNonce() -> String {
         let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        return String((0..<32).map { _ in letters.randomElement()! })
+        var result = ""
+        for _ in 0..<32 {
+            var randomValue: UInt8 = 0
+            SecRandomCopyBytes(kSecRandomDefault, 1, &randomValue)
+            result.append(letters[Int(randomValue) % letters.count])
+        }
+        return result
     }
     
     /// Hash a nonce using SHA256 (required by Apple)
@@ -73,23 +81,20 @@ final class AuthState {
         do {
             let result = try await Auth.auth().signIn(withEmail: email, password: password)
             return result.user.uid
-        } catch let error as AuthErrorCode {
-            throw AuthError(fromAuthCode: error)
         } catch {
-            throw AuthError.unknown(error)
+            let authCode = AuthErrorCode(_nsError: error as NSError)
+            throw AuthError(fromAuthCode: authCode)
         }
     }
     
-    /// Create account with email and password
+    /// Create account with email and password - uses createUser instead of signIn
     func createAccountWithEmail(email: String, password: String) async throws -> String {
-        // Firebase uses signIn for both - createAccount is handled by signIn when user doesn't exist
         do {
-            let result = try await Auth.auth().signIn(withEmail: email, password: password)
+            let result = try await Auth.auth().createUser(withEmail: email, password: password)
             return result.user.uid
-        } catch let error as AuthErrorCode {
-            throw AuthError(fromAuthCode: error)
         } catch {
-            throw AuthError.unknown(error)
+            let authCode = AuthErrorCode(_nsError: error as NSError)
+            throw AuthError(fromAuthCode: authCode)
         }
     }
     
