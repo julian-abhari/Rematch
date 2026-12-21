@@ -19,7 +19,7 @@ import SwiftUI
 // MARK: - Spacing Scale
 
 /// Spacing scale for consistent padding/margins across the app
-public enum Spacing: CGFloat {
+public enum Spacing: CGFloat, CaseIterable {
     case xs = 4
     case sm = 8
     case md = 12
@@ -27,7 +27,8 @@ public enum Spacing: CGFloat {
     case xl = 24
     case xxl = 32
     
-    public var rawValue: CGFloat {
+    /// Get the spacing value (in points)
+    public var pointValue: CGFloat {
         self.rawValue
     }
 }
@@ -35,13 +36,14 @@ public enum Spacing: CGFloat {
 // MARK: - Corner Radius Scale
 
 /// Corner radius scale for consistent rounded corners
-public enum Radius: CGFloat {
+public enum Radius: CGFloat, CaseIterable {
     case sm = 8
     case md = 12
     case lg = 16
     case xl = 20
     
-    public var rawValue: CGFloat {
+    /// Get the radius value (in points)
+    public var pointValue: CGFloat {
         self.rawValue
     }
 }

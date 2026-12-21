@@ -29,6 +29,7 @@ struct DinoAvatarView: View {
             case .sad: return "😢"
             case .determined: return "💪"
             case .sleepy: return "😴"
+            case .neutral: return "🦖"  // Default raptor emoji
             }
         case .triceratops:
             switch effectiveExpression {
@@ -37,6 +38,7 @@ struct DinoAvatarView: View {
             case .sad: return "😢"
             case .determined: return "💪"
             case .sleepy: return "😴"
+            case .neutral: return "🦕"  // Default triceratops emoji
             }
         case .trex:
             switch effectiveExpression {
@@ -45,6 +47,7 @@ struct DinoAvatarView: View {
             case .sad: return "😢"
             case .determined: return "💪"
             case .sleepy: return "😴"
+            case .neutral: return "🦖"  // Default trex emoji
             }
         case .pterodactyl:
             switch effectiveExpression {
@@ -53,6 +56,7 @@ struct DinoAvatarView: View {
             case .sad: return "😢"
             case .determined: return "💪"
             case .sleepy: return "😴"
+            case .neutral: return "🦇"  // Default pterodactyl emoji
             }
         }
     }

@@ -311,7 +311,7 @@ struct MatchRow: View {
     }
     
     var body: some View {
-        NavigationLink(destination: MatchDetailView(match: match)) {
+        NavigationLink(destination: MatchDetailView(match: match, environment: friends.first.map { _ in AppEnvironment(useInMemory: true) } ?? AppEnvironment(useInMemory: true))) {
             HStack(spacing: 12) {
                 // Opponent avatar (or my avatar for co-op/single player)
                 let opponentAvatar = opponent?.avatar ?? AvatarConfig()
@@ -424,6 +424,30 @@ struct HomeFriendMatchRow: View {
         }
     }
     
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(matchResultText)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                
+                Text(match.gameTitle ?? "Unknown Game")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            
+            Spacer()
+            
+            Text(timeAgo(match.playedAt))
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+        .background(Color(.tertiarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Unknown Game")")
+    }
+    
     private func timeAgo(_ date: Date) -> String {
         let interval = Date().timeIntervalSince(date)
         
@@ -450,8 +474,8 @@ struct RivalChip: View {
             HStack(spacing: 6) {
                 DinoAvatarView(
                     config: friend.avatar,
-                    size: 32,
-                    expression: isSelected ? .happy : .neutral
+                    expression: isSelected ? .happy : .neutral,
+                    size: 32
                 )
                 Text(friend.displayName)
                     .font(.caption)

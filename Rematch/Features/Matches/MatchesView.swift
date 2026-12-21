@@ -11,6 +11,7 @@ struct MatchesView: View {
     let environment: AppEnvironment
     @State private var allMatches: [Match] = []
     @State private var filteredMatches: [Match] = []
+    @State private var friends: [User] = []
     @State private var isLoading = true
     
     // Filter state
