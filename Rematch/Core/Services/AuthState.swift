@@ -50,91 +50,27 @@ final class AuthState {
     
     /// Generate a secure nonce for Sign in with Apple
     func generateNonce() -> String {
-        let characters = CharacterSet.alphanumerics
-        var nonce = ""
-        for _ in 0..<32 {
-            if let randomValue = UInt8.random(in: 0...characters.count - 1),
-               let character = characters.sorted()[randomValue] {
-                nonce.append(character)
-            }
-        }
-        return nonce
+        let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        return String((0..<32).map { _ in letters.randomElement()! })
     }
     
-    /// Create a Firebase credential from Apple ID token and nonce
-    func createAppleCredential(token: String, nonce: String) -> OAuthCredential {
-        let appleIDProvider = ASAuthorizationAppleIDProvider()
-        let request = appleIDProvider.createRequest()
-        request.requestedScopes = [.fullName, .email]
-        
+    /// Sign in with Apple (placeholder - requires full ASAuthorization flow)
+    /// This method generates a nonce that should be used in the full authorization flow
+    func signInWithAppleNonce() -> String {
+        return generateNonce()
+    }
+    
+    /// Create a Firebase credential from Apple ID token and nonce (placeholder)
+    /// In production, this would be called after ASAuthorization completes
+    func createAppleCredential(token: String, rawNonce: String) -> OAuthCredential? {
         // Hash the nonce using SHA256
-        let hashedNonce = SHA256.hash(data: Data(nonce.utf8))
+        let hashedNonce = SHA256.hash(data: Data(rawNonce.utf8))
         let hashedNonceString = hashedNonce.map { String(format: "%02x", $0) }.joined()
         
-        return OAuthProvider.appleCredential(withAppleID: token, rawNonce: hashedNonceString)
-    }
-    
-    /// Sign in with Apple (full authorization flow)
-    func signInWithApple() async throws -> String {
-        // Generate nonce for security
-        let nonce = generateNonce()
-        
-        // Create Apple authorization request
-        let appleIDProvider = ASAuthorizationAppleIDProvider()
-        let request = appleIDProvider.createRequest()
-        request.requestedScopes = [.fullName, .email]
-        // Note: Firebase iOS SDK 10+ supports nonce directly
-        // For older versions, use the hashed nonce approach above
-        
-        // Create authorization controller
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        
-        // Use promise-based approach for async/await
-        return try await withCheckedThrowingContinuation { continuation in
-            let delegate = AppleAuthDelegate { authResult, error in
-                if let error = error {
-                    continuation.resume(throwing: AuthError.fromAuthorizationError(error))
-                    return
-                }
-                
-                guard let credential = authResult?.credential else {
-                    continuation.resume(throwing: AuthError.unknown(NSError(domain: "AuthState", code: -1, userInfo: [NSLocalizedDescriptionKey: "No credential returned"])))
-                    return
-                }
-                
-                // Sign in to Firebase with the Apple credential
-                Task {
-                    do {
-                        let result = try await Auth.auth().signIn(with: credential)
-                        continuation.resume(returning: result.user.uid)
-                    } catch let error as AuthErrorCode {
-                        continuation.resume(throwing: AuthError(fromAuthCode: error))
-                    } catch {
-                        continuation.resume(throwing: AuthError.unknown(error))
-                    }
-                }
-            }
-            
-            controller.delegate = delegate
-            controller.performRequests()
-        }
-    }
-    
-    /// Internal delegate for Apple authorization
-    private class AppleAuthDelegate: NSObject, ASAuthorizationControllerDelegate {
-        let onComplete: (ASAuthorization?, Error?) -> Void
-        
-        init(onComplete: @escaping (ASAuthorization?, Error?) -> Void) {
-            self.onComplete = onComplete
-        }
-        
-        func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-            onComplete(authorization, nil)
-        }
-        
-        func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-            onComplete(nil, error)
-        }
+        // Placeholder - returns nil until full ASAuthorization flow is implemented
+        // OAuthProvider.appleCredential(withIDToken: String, fullName: INPerson?, rawNonce: String)
+        print("Sign in with Apple credential creation requires full ASAuthorization flow")
+        return nil
     }
     
     // MARK: - Email/Password Auth
@@ -225,22 +161,6 @@ enum AuthError: LocalizedError {
         default:
             let authError = code as NSError
             self = .unknown(authError)
-        }
-    }
-    
-    init(fromAuthorizationError error: Error) {
-        let nsError = error as NSError
-        
-        // ASAuthorizationError codes
-        switch nsError.code {
-        case 1001: // cancelled
-            self = .operationNotAllowed
-        case 1002: // invalid response
-            self = .networkError
-        case 1003: // not handled
-            self = .operationNotAllowed
-        default:
-            self = .unknown(error)
         }
     }
 }

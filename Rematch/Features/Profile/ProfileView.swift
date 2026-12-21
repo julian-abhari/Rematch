@@ -154,7 +154,7 @@ struct ProfileView: View {
             // In production, you'd want to delete user document and usernames lock
             
         } catch let error as AuthErrorCode {
-            errorMessage = "Failed to delete account: \(error.errorDescription ?? "")"
+            errorMessage = "Failed to delete account: \(error.localizedDescription)"
         } catch {
             errorMessage = "Failed to delete account"
         }

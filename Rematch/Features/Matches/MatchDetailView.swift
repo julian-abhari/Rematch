@@ -320,7 +320,6 @@ struct SectionView<T: View>: View {
 
 #Preview("Win") {
     MatchDetailView(
-        environment: AppEnvironment(useInMemory: true),
         match: Match(
             id: "match1",
             participantIds: ["user1", "user2"],
@@ -349,7 +348,6 @@ struct SectionView<T: View>: View {
 
 #Preview("Co-op Progress") {
     MatchDetailView(
-        environment: AppEnvironment(useInMemory: true),
         match: Match(
             id: "match2",
             participantIds: ["user1", "user2"],

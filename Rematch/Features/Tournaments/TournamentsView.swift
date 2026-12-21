@@ -77,7 +77,7 @@ struct TournamentCardPreview: View {
                         .font(.caption)
                         .foregroundColor(.green)
                 } else {
-                    BadgeView(text: recurrence.displayName, color: .blue)
+                    BadgeView(text: recurrence.displayName, color: Color.blue)
                 }
             }
             
