@@ -2,36 +2,93 @@
 //  AuthState.swift
 //  Rematch
 //
-//  Authentication state management (scaffold for M1)
+//  Authentication state management with Firebase Auth
 //
 
 import Foundation
-import Observation
+import FirebaseAuth
+import CryptoKit
 
 /// Auth state enum
-enum AuthStateStatus {
+enum AuthStateStatus: Equatable {
     case signedOut
     case signedIn(uid: String)
+    
+    static func == (lhs: AuthStateStatus, rhs: AuthStateStatus) -> Bool {
+        switch (lhs, rhs) {
+        case (.signedOut, .signedOut): true
+        case (.signedIn(let uid1), .signedIn(let uid2)): uid1 == uid2
+        default: false
+        }
+    }
 }
 
 /// Global auth state observable by the app
-@Observable
 final class AuthState {
     static let shared = AuthState()
     
     var status: AuthStateStatus = .signedOut
+    private var authListener: AuthStateDidChangeListener?
     
-    private init() {}
-    
-    /// Sign in (TODO: M1 implementation)
-    func signIn() async throws {
-        // TODO(M1): Implement Firebase Auth (Apple + email/password)
-        throw NSError(domain: "Rematch", code: 101, userInfo: [NSLocalizedDescriptionKey: "TODO(M1): Sign in not implemented"])
+    private init() {
+        // Listen to Firebase auth state changes
+        authListener = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+            DispatchQueue.main.async {
+                self?.status = user != nil ? .signedIn(uid: user!.uid) : .signedOut
+            }
+        }
     }
     
-    /// Sign out (TODO: M1 implementation)
-    func signOut() async throws {
-        // TODO(M1): Implement Firebase Auth sign out
+    deinit {
+        if let listener = authListener {
+            Auth.auth().removeStateDidChangeListener(listener)
+        }
+    }
+    
+    // MARK: - Sign in with Apple
+    
+    /// Sign in with Apple (nonce flow)
+    func signInWithApple(nonce: String) async throws -> String {
+        // Create Apple sign-in credential
+        let appleIDProvider = ASAuthorizationAppleIDProvider()
+        let request = appleIDProvider.createRequest()
+        request.requestedScopes = [.fullName, .email]
+        
+        // Note: In real app, this would use a proper authorization flow
+        // For now, we'll use email/password as fallback in the UI
+        
+        throw AuthError.notImplemented("Sign in with Apple requires full authorization flow")
+    }
+    
+    // MARK: - Email/Password Auth
+    
+    /// Sign in with email and password
+    func signInWithEmail(email: String, password: String) async throws -> String {
+        do {
+            let result = try await Auth.auth().signIn(withEmail: email, password: password)
+            return result.user.uid
+        } catch let error as AuthErrorCode {
+            throw AuthError.fromAuthCode(error.code)
+        } catch {
+            throw AuthError.unknown(error)
+        }
+    }
+    
+    /// Create account with email and password
+    func createAccountWithEmail(email: String, password: String) async throws -> String {
+        do {
+            let result = try await Auth.auth().createAccount(withEmail: email, password: password)
+            return result.user.uid
+        } catch let error as AuthErrorCode {
+            throw AuthError.fromAuthCode(error.code)
+        } catch {
+            throw AuthError.unknown(error)
+        }
+    }
+    
+    /// Sign out
+    func signOut() throws {
+        try Auth.auth().signOut()
     }
     
     /// Check if user is signed in
@@ -47,6 +104,47 @@ final class AuthState {
         switch status {
         case .signedOut: nil
         case .signedIn(let uid): uid
+        }
+    }
+}
+
+// MARK: - Auth Errors
+
+enum AuthError: LocalizedError {
+    case invalidEmail
+    case weakPassword
+    case emailAlreadyInUse
+    case wrongPassword
+    case userNotFound
+    case operationNotAllowed
+    case networkError
+    case notImplemented(String)
+    case unknown(Error)
+    
+    var errorDescription: String? {
+        switch self {
+        case .invalidEmail: "The email address is badly formatted."
+        case .weakPassword: "The password is too weak. Please use at least 6 characters."
+        case .emailAlreadyInUse: "This email is already registered. Try signing in instead."
+        case .wrongPassword: "Incorrect password. Please try again."
+        case .userNotFound: "No account found for this email. Create an account first."
+        case .operationNotAllowed: "Sign-in is currently disabled. Please try again later."
+        case .networkError: "Network error. Please check your connection and try again."
+        case .notImplemented(let message): message
+        case .unknown(let error): "An unknown error occurred: \(error.localizedDescription)"
+        }
+    }
+    
+    init(fromAuthCode code: AuthErrorCode) {
+        switch code {
+        case .invalidEmail: self = .invalidEmail
+        case .weakPassword: self = .weakPassword
+        case .emailAlreadyInUse: self = .emailAlreadyInUse
+        case .wrongPassword: self = .wrongPassword
+        case .userNotFound: self = .userNotFound
+        case .operationNotAllowed: self = .operationNotAllowed
+        case .networkError: self = .networkError
+        default: self = .unknown(AuthErrorCode.unknown)
         }
     }
 }
