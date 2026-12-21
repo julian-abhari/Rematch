@@ -3,31 +3,114 @@
 //  Rematch
 //
 //  In-memory implementation of FriendRepository for previews and tests
-//
 
 import Foundation
+
+/// Friend request errors for in-memory implementation
+enum FriendRequestError: LocalizedError {
+    case userNotFound
+    case requestAlreadyExists
+    case alreadyFriends
+    case cannotAddSelf
+    case requestNotFound
+    case invalidRequestState
+    
+    var errorDescription: String? {
+        switch self {
+        case .userNotFound: "User not found"
+        case .requestAlreadyExists: "Friend request already sent"
+        case .alreadyFriends: "Already friends with this user"
+        case .cannotAddSelf: "Cannot add yourself as a friend"
+        case .requestNotFound: "Friend request not found"
+        case .invalidRequestState: "Invalid friend request state"
+        }
+    }
+}
 
 /// In-memory friend repository with realistic seed data
 final class InMemoryFriendRepository: FriendRepository {
     private var friendRequests: [String: FriendRequest] = [:]
-    private var friendships: [[String]] = [] // Array of [uid1, uid2] pairs
+    private var friendships: Set<String> = [] // Set of "uid1_uid2" sorted pairs
+    private var users: [String: User] = [:] // User tag -> User mapping
     
     init() {
         seedData()
     }
     
     private func seedData() {
-        // Pre-seed a friendship between demo users
-        let user1Id = "user_raptor_001"
-        let user2Id = "user_tricera_001"
+        // Pre-seed demo users with proper tags
+        let alice = User(
+            id: "user_raptor_001",
+            displayName: "Alice",
+            userTag: "alice",
+            avatar: AvatarConfig(),
+            friendIds: ["user_tricera_002"],
+            onboardingComplete: true,
+            createdAt: Date()
+        )
         
-        // Create friendship pair
-        friendships.append([user1Id, user2Id])
+        let bob = User(
+            id: "user_tricera_002",
+            displayName: "Bob",
+            userTag: "bob",
+            avatar: AvatarConfig(),
+            friendIds: ["user_raptor_001"],
+            onboardingComplete: true,
+            createdAt: Date()
+        )
+        
+        let charlie = User(
+            id: "user_trex_003",
+            displayName: "Charlie",
+            userTag: "charlie",
+            avatar: AvatarConfig(),
+            friendIds: ["user_raptor_001"],
+            onboardingComplete: true,
+            createdAt: Date()
+        )
+        
+        users["alice"] = alice
+        users["bob"] = bob
+        users["charlie"] = charlie
+        
+        // Pre-seed friendship between alice and bob
+        friendships.insert(sortFriendship(["user_raptor_001", "user_tricera_002"]))
+    }
+    
+    private func sortFriendship(_ uids: [String]) -> String {
+        uids.sorted().joined(separator: "_")
     }
     
     func sendFriendRequest(fromUid: String, toUserTag: String) async throws {
-        let toUid = "user_tricera_001" // Simplified for demo
+        let trimmedTag = toUserTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        
+        // Strip leading @ if present
+        let tagWithoutAt = trimmedTag.hasPrefix("@") ? String(trimmedTag.dropFirst()) : trimmedTag
+        
+        guard let toUser = users[tagWithoutAt] else {
+            throw FriendRequestError.userNotFound
+        }
+        
+        let toUid = toUser.id
+        
+        // Validate: cannot add self
+        guard fromUid != toUid else {
+            throw FriendRequestError.cannotAddSelf
+        }
+        
         let requestId = "\(fromUid)_\(toUid)"
+        
+        // Check if request already exists
+        guard friendRequests[requestId] == nil else {
+            throw FriendRequestError.requestAlreadyExists
+        }
+        
+        // Check if already friends
+        let friendshipKey = sortFriendship([fromUid, toUid])
+        guard !friendships.contains(friendshipKey) else {
+            throw FriendRequestError.alreadyFriends
+        }
+        
         let request = FriendRequest(
             id: requestId,
             fromUid: fromUid,
@@ -40,35 +123,55 @@ final class InMemoryFriendRepository: FriendRepository {
     }
     
     func getPendingRequests(uid: String) async throws -> [FriendRequest] {
-        friendRequests.values.filter { $0.toUid == uid && $0.status == .pending }
+        friendRequests.values.filter { $0.toUid == uid && $0.status == FriendRequest.Status.pending }
     }
     
     func acceptFriendRequest(requestId: String) async throws {
-        guard var request = friendRequests[requestId] else { return }
+        guard var request = friendRequests[requestId] else {
+            throw FriendRequestError.requestNotFound
+        }
+        
+        // Validate: only recipient can accept
+        guard request.toUid == requestId.components(separatedBy: "_").last else {
+            throw FriendRequestError.invalidRequestState
+        }
         
         // Update status
-        request.status = .accepted
+        request.status = FriendRequest.Status.accepted
         friendRequests[requestId] = request
         
         // Create friendship pair (both directions)
-        friendships.append([request.fromUid, request.toUid])
+        friendships.insert(sortFriendship([request.fromUid, request.toUid]))
     }
     
     func declineFriendRequest(requestId: String) async throws {
         guard var request = friendRequests[requestId] else { return }
-        request.status = .declined
+        request.status = FriendRequest.Status.declined
         friendRequests[requestId] = request
     }
     
     func getFriends(uid: String) async throws -> [User] {
-        // Simplified - would need UserRepository in real impl
-        []
+        // Find all friendship keys containing this uid
+        let friendUids = friendships.compactMap { key -> String? in
+            let parts = key.components(separatedBy: "_")
+            if parts.first == uid { return parts.last }
+            if parts.last == uid { return parts.first }
+            return nil
+        }
+        
+        // Return user objects for friend uids
+        return friendUids.compactMap { users[$0] }
     }
     
     func areFriends(uid1: String, uid2: String) async throws -> Bool {
-        friendships.contains { pair in
-            pair.contains(uid1) && pair.contains(uid2)
-        }
+        friendships.contains(sortFriendship([uid1, uid2]))
+    }
+    
+    /// Search user by tag (for friend search)
+    func searchUser(byTag tag: String) -> User? {
+        let trimmedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tagWithoutAt = trimmedTag.hasPrefix("@") ? String(trimmedTag.dropFirst()) : trimmedTag
+        return users[tagWithoutAt]
     }
     
     func observeFriendRequests(uid: String) -> AsyncStream<[FriendRequest]> {

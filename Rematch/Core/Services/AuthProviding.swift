@@ -19,11 +19,10 @@ protocol AuthProviding {
 }
 
 /// Firebase implementation of AuthProviding
-@MainActor
 final class FirebaseAuthProvider: AuthProviding {
     private let authState: AuthState
     
-    init(authState: AuthState = .shared) {
+    init(authState: AuthState) {
         self.authState = authState
     }
     

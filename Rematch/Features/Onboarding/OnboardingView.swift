@@ -249,9 +249,7 @@ struct AuthView: View {
             )
             
             // Sign in to Firebase with fullName passed through
-            Task {
-                await handleAppleFirebaseSignIn(credential: credential, fullName: appleIDCredential.fullName)
-            }
+            Task { await handleAppleFirebaseSignIn(credential: credential, fullName: appleIDCredential.fullName) }
             
         case .failure(let error):
             // Ignore canceled errors (user canceled sign-in)
@@ -269,23 +267,21 @@ struct AuthView: View {
         
         Task {
             do {
-                let uid: String
+                let result = try await Auth.auth().signIn(with: credential)
                 
-                // Use the auth provider which handles displayName for Apple sign-in
-                if let name = fullName, let givenName = name.givenName, !givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Update display name if Apple provided it (only sent on first sign-in)
+                if let name = fullName, 
+                   let givenName = name.givenName, 
+                   !givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let displayName = "\(givenName) \(name.familyName ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
-                    uid = try await environment.authProvider.createUserWithEmail(
-                        email: "", // Email already handled by Apple
-                        password: "", // Password not needed for Apple
-                        displayName: displayName
-                    )
-                } else {
-                    // Just sign in without name update
-                    uid = try await environment.authProvider.signInWithApple(
-                        idToken: "", // Already signed in via credential
-                        nonce: "",
-                        fullName: nil
-                    )
+                    
+                    guard let user = Auth.auth().currentUser else {
+                        throw AuthError.unknown(NSError(domain: "Auth", code: -1, userInfo: [NSLocalizedDescriptionKey: "No user after sign-in"]))
+                    }
+                    
+                    let profileChangeRequest = user.createProfileChangeRequest()
+                    profileChangeRequest.displayName = displayName
+                    try await profileChangeRequest.commitChanges()
                 }
                 
                 // Proceed to avatar step (Apple only sends fullName on first sign-in)
@@ -294,7 +290,7 @@ struct AuthView: View {
             } catch let authError as AuthError {
                 // Ignore canceled errors
                 if case .unknown(let nsError) = authError,
-                   (nsError as NSError).code == 1002 { // Check for canceled error code
+                   (nsError as NSError).code == 1002 {
                     return
                 }
                 errorMessage = authError.errorDescription ?? "Apple sign-in failed"

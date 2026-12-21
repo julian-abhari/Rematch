@@ -33,10 +33,22 @@ service cloud.firestore {
       return canAddParticipants(ids) && ids.removeAll([request.auth.uid]).size() >= 1;
     }
     
-    // User profiles
+    // User profiles - friendIds restricted to prevent arbitrary changes
     match /users/{uid} {
       allow read: if signedIn();
-      allow write: if signedIn() && request.auth.uid == uid;
+      
+      // On create, user can set any fields (owner writes their own doc)
+      allow create: if signedIn() && request.auth.uid == uid;
+      
+      // On update, friendIds is read-only for security - changes happen via friend request acceptance
+      // All other fields are owner-writable
+      allow update: if signedIn() && request.auth.uid == uid && 
+        // friendIds cannot be directly modified - must stay unchanged
+        (!request.resource.data.keys().hasAny(['friendIds']) || 
+         resource.data.friendIds == request.resource.data.friendIds);
+      
+      // Allow delete by owner (for account deletion)
+      allow delete: if signedIn() && request.auth.uid == uid;
       
       // User's private game library
       match /games/{gameId} {
@@ -44,19 +56,39 @@ service cloud.firestore {
       }
     }
     
-    // Username uniqueness index
+    // Username uniqueness index - validate tag format and allow delete by owner
     match /usernames/{tag} {
+      // Tag must be lowercase and match format [a-z0-9._]{3,20}
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      
+      allow create: if signedIn() && 
+        request.resource.data.uid == request.auth.uid &&
+        tag.matches('^[a-z0-9._]{3,20}$') &&
+        request.resource.data.tagLower == tag;
+      
+      // Owner can delete their own username lock (for account deletion)
+      allow update, delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
     
-    // Friend requests
-    match /friendRequests/{id} {
-      allow create: if signedIn() && request.resource.data.fromUid == request.auth.uid;
+    // Friend requests - strict validation to prevent self-accept and bypass attacks
+    match /friendRequests/{fromUid}_{toUid} {
+      // Document ID must be fromUid_toUid format
+      allow create: if signedIn() && 
+        request.auth.uid == request.resource.data.fromUid &&
+        request.resource.data.toUid != request.resource.data.fromUid &&
+        request.resource.data.toUid == toUid &&
+        request.resource.data.fromUid == fromUid &&
+        request.resource.data.status == 'pending';
+      
       allow read: if signedIn() &&
         (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      
+      // Only recipient can update, and only status field to accepted/declined
       allow update: if signedIn() && 
-        resource.data.toUid == request.auth.uid;
+        resource.data.toUid == request.auth.uid &&
+        // Only status can change, and only to accepted or declined
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+        request.resource.data.status in ['accepted', 'declined'];
     }
     
     // Global game catalog
@@ -82,12 +114,19 @@ service cloud.firestore {
     // Matches - participants and their friends can read, participants can write
     match /matches/{id} {
       allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
-      allow create: if isRequestParticipant()
-                    && canAddParticipants(request.resource.data.participantIds);
-      allow update: if isParticipant(resource.data) && (
-                        request.resource.data.participantIds == resource.data.participantIds ||
-                        canAddParticipants(request.resource.data.participantIds)
-                    );
+      
+      // Create requires createdBy == auth.uid and valid participantIds
+      allow create: if isRequestParticipant() && 
+        request.resource.data.createdBy == request.auth.uid &&
+        canAddParticipants(request.resource.data.participantIds);
+      
+      // Update: participantIds cannot change, createdBy cannot change
+      allow update: if isParticipant(resource.data) && 
+        request.resource.data.createdBy == resource.data.createdBy &&
+        // participantIds must stay unchanged (immutable after creation)
+        (!request.resource.data.keys().hasAny(['participantIds']) || 
+         request.resource.data.participantIds == resource.data.participantIds);
+      
       allow delete: if isParticipant(resource.data);
     }
     

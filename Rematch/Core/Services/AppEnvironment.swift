@@ -8,7 +8,8 @@
 import Foundation
 
 /// App-wide environment with injectable dependencies
-final class AppEnvironment: ObservableObject {
+@Observable
+final class AppEnvironment {
     // Repositories
     var userRepository: UserRepository
     var friendRepository: FriendRepository
@@ -27,7 +28,7 @@ final class AppEnvironment: ObservableObject {
             // In-memory implementations for demo/previews
             let inMemoryAuth = InMemoryAuthProvider()
             self.authProvider = inMemoryAuth
-            self.userRepository = InMemoryUserRepository(authProvider: inMemoryAuth)
+            self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()
             self.gameRepository = InMemoryGameRepository()
             self.matchRepository = InMemoryMatchRepository()
@@ -37,7 +38,7 @@ final class AppEnvironment: ObservableObject {
             // Firestore implementations (M1+)
             let firebaseAuth = FirebaseAuthProvider()
             self.authProvider = firebaseAuth
-            self.userRepository = FirestoreUserRepository(authProvider: firebaseAuth)
+            self.userRepository = FirestoreUserRepository()
             self.friendRepository = FirestoreFriendRepository()
             self.gameRepository = FirestoreGameRepository()
             self.matchRepository = FirestoreMatchRepository()

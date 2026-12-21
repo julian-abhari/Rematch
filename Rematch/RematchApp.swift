@@ -28,19 +28,10 @@ struct RootView: View {
             // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
             if !authState.isSignedIn {
                 OnboardingView(environment: environment)
-            } else if isOnboardingIncomplete, !environment.authProvider.isSignedIn {
-                OnboardingView(environment: environment)
             } else {
                 TabNavigationView()
             }
         }
-    }
-    
-    // Check if onboarding is incomplete (for real Firebase auth)
-    private var isOnboardingIncomplete: Bool {
-        // In a real implementation, this would fetch the user document and check onboardingComplete
-        // For now, we assume onboarding is complete if signed in with Firebase
-        return false
     }
 }
 
