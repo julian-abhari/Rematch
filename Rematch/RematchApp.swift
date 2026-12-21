@@ -2,31 +2,107 @@
 //  RematchApp.swift
 //  Rematch
 //
-//  Created by Julian Abhari on 12/20/26.
+//  Main app entry point with Firebase initialization and dependency injection
 //
 
 import SwiftUI
-import SwiftData
+import FirebaseCore
 
 @main
 struct RematchApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
-
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
-        }
-    }()
-
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView(environment: AppEnvironment(
+                useInMemory: CommandLine.arguments.contains("-useInMemory")
+            ))
         }
-        .modelContainer(sharedModelContainer)
+    }
+}
+
+/// Root view with auth gate
+struct RootView: View {
+    let environment: AppEnvironment
+    
+    var body: some View {
+        Group {
+            // TODO(M1): Check auth state and show appropriate view
+            // For now, always show tabs (placeholder auth)
+            if environment.authState.isSignedIn {
+                TabNavigationView()
+            } else {
+                AuthPlaceholderView()
+            }
+        }
+    }
+}
+
+/// Placeholder auth screen (real auth is M1)
+struct AuthPlaceholderView: View {
+    var body: some View {
+        VStack(spacing: 24) {
+            DinoAvatarView(config: AvatarConfig(), size: 100)
+            
+            Text("Rematch")
+                .font(.largeTitle)
+                .fontWeight(.bold)
+            
+            Text("Keep score. Stay extinct-ion free.")
+                .font(.body)
+                .foregroundColor(.secondary)
+            
+            Button("Sign In (Placeholder)") {
+                // TODO(M1): Implement real sign in
+            }
+            .font(.headline)
+            .foregroundColor(.white)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .background(Color.accentColor)
+            .cornerRadius(10)
+        }
+    }
+}
+
+/// Main tab navigation shell
+struct TabNavigationView: View {
+    @State private var showNewMatchSheet = false
+    
+    var body: some View {
+        TabView {
+            HomeView()
+                .tabItem {
+                    Label("Home", systemImage: "house")
+                }
+            
+            GamesView()
+                .tabItem {
+                    Label("Games", systemImage: "game.controller")
+                }
+            
+            // Center button - New Match sheet
+            EmptyView()
+                .tabItem {
+                    Label("New Match", systemImage: "plus")
+                }
+            
+            TournamentsView()
+                .tabItem {
+                    Label("Tournaments", systemImage: "trophy")
+                }
+            
+            ProfileView()
+                .tabItem {
+                    Label("Me", systemImage: "person")
+                }
+        }
+        .sheet(isPresented: $showNewMatchSheet) {
+            NewMatchSheet()
+        }
+        .onAppear {
+            // Set up center button action
+            // In real impl, would customize tab bar appearance
+        }
     }
 }
