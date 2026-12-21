@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# Run TournamentEngine unit tests against the REAL source files
+# This compiles the actual Rematch models and TournamentEngine with the test harness
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REMATCH_DIR="$SCRIPT_DIR/../Rematch"
+
+echo "=== Compiling TournamentEngine tests with real source files ==="
+
+# Compile all the necessary source files together
+swiftc -o /tmp/engine-tests \
+    "$REMATCH_DIR/Core/Models/DinoTypes.swift" \
+    "$REMATCH_DIR/Core/Models/MatchResult.swift" \
+    "$REMATCH_DIR/Core/Models/Tournament.swift" \
+    "$REMATCH_DIR/Core/Models/Match.swift" \
+    "$REMATCH_DIR/Core/Services/TournamentEngine.swift" \
+    "$SCRIPT_DIR/TournamentEngineTests.swift"
+
+echo "=== Running tests ==="
+/tmp/engine-tests

@@ -5,209 +5,12 @@
 //  Rematch - Test Harness for TournamentEngine
 //
 //  Run with: swift Tools/TournamentEngineTests.swift
+//  This tests the REAL TournamentEngine from Rematch/Core/Services
 //
 
 import Foundation
 
-// MARK: - Models (copied from Rematch for standalone testing)
-
-enum GameMode: String { case versus, coop }
-enum MatchResultKind: String { case win, draw, coopWin, coopLoss, progress }
-
-struct MatchResult: Equatable {
-    var type: MatchResultKind
-    var winnerUids: [String]?
-    var progressPercent: Int?
-    var progressLabel: String?
-}
-
-struct TournamentHistoryEntry {
-    var round: Int
-    var completedAt: Date
-    var winnerUids: [String]?
-}
-
-struct Tournament {
-    var id: String
-    var participantIds: [String]
-    var title: String
-    var gameIds: [String]
-    var coveredGameIds: [String]
-    var status: String  // "upcoming", "ongoing", "completed"
-    var scheduledDate: Date?
-    var recurrence: String  // "none", "daily", "weekly", "monthly"
-    var reminderTime: (hour: Int, minute: Int)?
-    var round: Int
-    var history: [TournamentHistoryEntry]
-    var startedAt: Date?
-    var completedAt: Date?
-    var createdBy: String
-    var createdAt: Date
-}
-
-struct Match {
-    var id: String
-    var participantIds: [String]
-    var participants: [Any]  // Simplified for test harness
-    var gameId: String?
-    var gameTitle: String?
-    var mode: GameMode
-    var result: MatchResult
-    var description: String?
-    var media: [Any]  // Simplified for test harness
-    var tournamentId: String?
-    var tournamentRound: Int?
-    var playedAt: Date
-    var createdBy: String
-    var createdAt: Date
-    var updatedAt: Date
-}
-
-struct TournamentUpdateResult {
-    var tournament: Tournament
-    var wasCompleted: Bool
-    var winnerUids: [String]?
-    var message: String?
-}
-
-// MARK: - TournamentEngine (copied from Rematch)
-
-enum TournamentEngine {
-    
-    static func isCountedResult(_ result: MatchResult) -> Bool {
-        switch result.type {
-        case .win, .draw, .coopWin, .coopLoss:
-            return true
-        case .progress:
-            return false
-        }
-    }
-    
-    static func applyCountedMatch(
-        to tournament: Tournament,
-        matchResult: MatchResult,
-        gameId: String
-    ) -> TournamentUpdateResult {
-        precondition(isCountedResult(matchResult), "Only counted results should be passed to applyCountedMatch")
-        
-        var updated = tournament
-        var wasCompleted = false
-        var winnerUids: [String]? = nil
-        var message: String? = nil
-        
-        if !updated.coveredGameIds.contains(gameId) {
-            updated.coveredGameIds.append(gameId)
-        }
-        
-        let allGamesCovered = updated.gameIds.allSatisfy { updated.coveredGameIds.contains($0) }
-        
-        if allGamesCovered && updated.status == "ongoing" {
-            updated.status = "completed"
-            updated.completedAt = Date()
-            wasCompleted = true
-            
-            switch matchResult.type {
-            case .win:
-                winnerUids = matchResult.winnerUids
-            case .draw:
-                message = "Draw — rematch?"
-                winnerUids = nil
-            case .coopWin:
-                winnerUids = nil
-                message = "Team victory!"
-            case .coopLoss:
-                message = "Team defeat — try again?"
-            case .progress:
-                fatalError("Progress should not reach this code path")
-            }
-            
-            let historyEntry = TournamentHistoryEntry(
-                round: updated.round,
-                completedAt: Date(),
-                winnerUids: winnerUids
-            )
-            updated.history.append(historyEntry)
-        }
-        
-        return TournamentUpdateResult(
-            tournament: updated,
-            wasCompleted: wasCompleted,
-            winnerUids: winnerUids,
-            message: message
-        )
-    }
-    
-    static func recomputeAfterMatchDeletion(
-        tournament: Tournament,
-        deletedGameId: String,
-        allMatchesForTournamentRound: [Match]
-    ) -> Tournament {
-        var updated = tournament
-        
-        let hasOtherCountedMatches = allMatchesForTournamentRound.contains { match in
-            match.gameId == deletedGameId &&
-            match.tournamentId == tournament.id &&
-            match.tournamentRound == tournament.round &&
-            isCountedResult(match.result)
-        }
-        
-        if !hasOtherCountedMatches {
-            updated.coveredGameIds = updated.coveredGameIds.filter { $0 != deletedGameId }
-            
-            if updated.status == "completed" && !updated.gameIds.allSatisfy({ updated.coveredGameIds.contains($0) }) {
-                updated.status = "ongoing"
-                updated.completedAt = nil
-                if !updated.history.isEmpty {
-                    updated.history.removeLast()
-                }
-            }
-        }
-        
-        return updated
-    }
-    
-    static func startTournament(_ tournament: Tournament) -> Tournament {
-        var updated = tournament
-        updated.status = "ongoing"
-        updated.startedAt = Date()
-        return updated
-    }
-    
-    static func rearmRecurringTournament(_ tournament: Tournament) -> Tournament {
-        precondition(tournament.recurrence != "none", "Only recurring tournaments can be re-armed")
-        precondition(tournament.status == "completed", "Only completed tournaments can be re-armed")
-        
-        return Tournament(
-            id: UUID().uuidString,
-            participantIds: tournament.participantIds,
-            title: tournament.title,
-            gameIds: tournament.gameIds,
-            coveredGameIds: [],
-            status: "upcoming",
-            scheduledDate: nil,  // Simplified for test harness
-            recurrence: tournament.recurrence,
-            reminderTime: tournament.reminderTime,
-            round: tournament.round + 1,
-            history: tournament.history,
-            startedAt: nil,
-            completedAt: nil,
-            createdBy: tournament.createdBy,
-            createdAt: Date()
-        )
-    }
-    
-    static func isComplete(_ tournament: Tournament) -> Bool {
-        tournament.status == "completed" ||
-        tournament.gameIds.allSatisfy { tournament.coveredGameIds.contains($0) }
-    }
-    
-    static func completionProgress(_ tournament: Tournament) -> Double {
-        guard !tournament.gameIds.isEmpty else { return 1.0 }
-        return Double(tournament.coveredGameIds.count) / Double(tournament.gameIds.count)
-    }
-}
-
-// MARK: - Test Runner
+// MARK: - Test Utilities
 
 var passedTests = 0
 var failedTests = 0
@@ -293,14 +96,12 @@ test("applyCountedMatch adds game to coveredGameIds") {
         title: "Test",
         gameIds: ["game1", "game2", "game3"],
         coveredGameIds: ["game1", "game2"],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -322,14 +123,12 @@ test("Tournament completes when all games are covered") {
         title: "Test",
         gameIds: ["game1", "game2", "game3"],
         coveredGameIds: ["game1", "game2"],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -341,7 +140,7 @@ test("Tournament completes when all games are covered") {
     )
     
     try assertTrue(result.wasCompleted)
-    try assertEqual(result.tournament.status, "completed")
+    try assertEqual(result.tournament.status, .completed)
     try assertNotNil(result.tournament.completedAt)
 }
 
@@ -352,14 +151,12 @@ test("Tournament completion adds history entry") {
         title: "Test",
         gameIds: ["game1"],
         coveredGameIds: [],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -381,14 +178,12 @@ test("Draw result sets message to 'Draw — rematch?'") {
         title: "Test",
         gameIds: ["game1"],
         coveredGameIds: [],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -410,21 +205,19 @@ test("startTournament changes status to ongoing") {
         title: "Test",
         gameIds: ["game1"],
         coveredGameIds: [],
-        status: "upcoming",
+        status: .upcoming,
         scheduledDate: Date(),
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
     
     let started = TournamentEngine.startTournament(tournament)
     
-    try assertEqual(started.status, "ongoing")
+    try assertEqual(started.status, .ongoing)
     try assertNotNil(started.startedAt)
 }
 
@@ -435,14 +228,12 @@ test("rearmRecurringTournament creates new round") {
         title: "Test",
         gameIds: ["game1", "game2"],
         coveredGameIds: ["game1", "game2"],
-        status: "completed",
-        scheduledDate: nil,
-        recurrence: "weekly",
+        status: .completed,
+        scheduledDate: Date(),
+        recurrence: .weekly,
         reminderTime: nil,
         round: 1,
         history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user1"])],
-        startedAt: nil,
-        completedAt: Date(),
         createdBy: "user1",
         createdAt: Date()
     )
@@ -450,7 +241,7 @@ test("rearmRecurringTournament creates new round") {
     let rearmed = TournamentEngine.rearmRecurringTournament(tournament)
     
     try assertEqual(rearmed.round, 2)
-    try assertEqual(rearmed.status, "upcoming")
+    try assertEqual(rearmed.status, .upcoming)
     try assertEqual(rearmed.coveredGameIds.count, 0)
     try assertEqual(rearmed.gameIds, tournament.gameIds)  // Games are locked
 }
@@ -462,14 +253,12 @@ test("completionProgress returns correct fraction") {
         title: "Test",
         gameIds: ["game1", "game2", "game3"],
         coveredGameIds: ["game1", "game2"],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -486,14 +275,12 @@ test("isComplete returns true when all games covered") {
         title: "Test",
         gameIds: ["game1", "game2"],
         coveredGameIds: ["game1", "game2"],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -508,14 +295,12 @@ test("recomputeAfterMatchDeletion removes game from coveredGameIds") {
         title: "Test",
         gameIds: ["game1", "game2"],
         coveredGameIds: ["game1", "game2"],
-        status: "ongoing",
+        status: .ongoing,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [],
-        startedAt: nil,
-        completedAt: nil,
         createdBy: "user1",
         createdAt: Date()
     )
@@ -539,14 +324,12 @@ test("recomputeAfterMatchDeletion reverts completed status if games uncovered") 
         title: "Test",
         gameIds: ["game1", "game2"],
         coveredGameIds: ["game1", "game2"],
-        status: "completed",
+        status: .completed,
         scheduledDate: nil,
-        recurrence: "none",
+        recurrence: .none,
         reminderTime: nil,
         round: 1,
         history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user1"])],
-        startedAt: nil,
-        completedAt: Date(),
         createdBy: "user1",
         createdAt: Date()
     )
@@ -559,7 +342,7 @@ test("recomputeAfterMatchDeletion reverts completed status if games uncovered") 
         allMatchesForTournamentRound: matches
     )
     
-    try assertEqual(recomputed.status, "ongoing")
+    try assertEqual(recomputed.status, .ongoing)
     try assertNil(recomputed.completedAt)
     try assertEqual(recomputed.history.count, 0)  // History entry removed
 }
