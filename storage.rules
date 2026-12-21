@@ -6,6 +6,30 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    // Cross-service reads: Storage rules can read Firestore documents with
+    // firestore.exists() / firestore.get(). A missing document means DENY.
+    function matchPath(matchId) {
+      return /databases/(default)/documents/matches/$(matchId);
+    }
+    function userPath(uid) {
+      return /databases/(default)/documents/users/$(uid);
+    }
+    function gamePath(gameId) {
+      return /databases/(default)/documents/games/$(gameId);
+    }
+
+    function isParticipant(matchId) {
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && request.auth.uid in firestore.get(matchPath(matchId)).data.participantIds;
+    }
+    function isFriendOfParticipant(matchId) {
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && firestore.exists(userPath(request.auth.uid))
+        && firestore.get(userPath(request.auth.uid)).data.friendIds
+             .hasAny(firestore.get(matchPath(matchId)).data.participantIds);
+    }
     function validMedia() {
       return request.resource.size < 60 * 1024 * 1024
           && (request.resource.contentType.matches('image/.*')
@@ -13,27 +37,24 @@ service firebase.storage {
     }
 
     // ==== games ====
-    // Cover photo: readable by any signed-in user; written once (no updates/deletes).
-    // Note: The createdBy check and existence verification happen at the app layer.
+    // Cover photo: readable by any signed-in user; written once by the game's creator.
     match /games/{gameId}/cover.jpg {
       allow read: if signedIn();
       allow create: if signedIn()
+        && firestore.exists(gamePath(gameId))
+        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow update, delete: if false;
     }
 
     // ==== matches ====
-    // Match media (photo/video + thumbnails): authenticated users can read/write.
-    // Note: Fine-grained access control (participant vs friend vs stranger) happens
-    // at the app layer since Storage rules cannot reliably query Firestore in all
-    // emulator configurations. The intended permissions are:
-    // - Read: participant OR friend of a participant
-    // - Create/Update: participant only
-    // - Delete: participant only
+    // Match media (photo/video + thumbnails): participants read and write,
+    // friends of participants read. The match document must exist in Firestore.
     match /matches/{matchId}/{mediaFile} {
-      allow read, create, update: if signedIn() && validMedia();
-      allow delete: if signedIn();
+      allow read: if isParticipant(matchId) || isFriendOfParticipant(matchId);
+      allow create, update: if isParticipant(matchId) && validMedia();
+      allow delete: if isParticipant(matchId);
     }
   }
 }
