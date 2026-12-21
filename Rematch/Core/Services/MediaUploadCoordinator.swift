@@ -24,7 +24,10 @@ enum MediaUploadState {
         case (.done(let p1, let t1), .done(let p2, let t2)): return p1 == p2 && t1 == t2
         default: return false
         }
+    }
 }
+
+extension MediaUploadState: Equatable {}
 
 /// Media item awaiting upload
 struct PendingUploadItem: Identifiable {
@@ -102,42 +105,27 @@ final class MediaUploadCoordinator: ObservableObject {
         updateState(item.id, .uploading(progress: 0.0))
         
         do {
-            let (path, thumbPath) = try await withTaskCancellationHandler {
-                // Create upload task for progress tracking
-                let destination: StorageDestination = .matchMedia(
-                    matchId: matchId,
-                    mediaType: item.type == .video ? .video : .photo
-                )
-                
-                if item.type == .video {
-                    return try await storageService.uploadVideo(
-                        url: item.url,
-                        destination: destination,
-                        progress: { [weak self] progress in
-                            self?.updateState(item.id, .uploading(progress: progress))
-                        }
-                    )
-                } else {
-                    let data = try Data(contentsOf: item.url)
-                    let path = try await storageService.uploadPhoto(
-                        data: data,
-                        destination: destination,
-                        progress: { [weak self] progress in
-                            self?.updateState(item.id, .uploading(progress: progress))
-                        }
-                    )
-                    return (path, nil)
-                }
-            } onCancel: {
-                self.cancelUpload(item.id)
+            let destination: StorageDestination = .matchMedia(
+                matchId: matchId,
+                mediaType: item.type == .video ? .video : .photo
+            )
+            let progressHandler: UploadProgressHandler = { [weak self] progress in
+                self?.updateState(item.id, .uploading(progress: progress))
             }
-            
-            updateState(item.id, .done(path: path, thumbPath: thumbPath))
+            let path: String
+            if item.type == .video {
+                path = try await storageService.uploadVideo(url: item.url, destination: destination, progress: progressHandler)
+            } else {
+                let data = try Data(contentsOf: item.url)
+                path = try await storageService.uploadPhoto(data: data, destination: destination, progress: progressHandler)
+            }
+            try Task.checkCancellation()
+            updateState(item.id, .done(path: path, thumbPath: nil))
         } catch is CancellationError {
             // Cancelled - keep as queued for retry
             updateState(item.id, .queued)
         } catch {
-            updateState(item.id, .failed(error))
+            updateState(item.id, .failed(error.localizedDescription))
         }
     }
     
@@ -166,7 +154,8 @@ final class MediaUploadCoordinator: ObservableObject {
     
     /// Cancel all uploads
     func cancelAll() {
-        for item in pendingItems where item.state == .uploading {
+        for item in pendingItems {
+            guard case .uploading = item.state else { continue }
             uploadTasks[item.id]?.cancel()
         }
     }
