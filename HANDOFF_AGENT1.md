@@ -92,3 +92,11 @@ Still TO DO: (1) verify Sign in with Apple end to end (nonce SHA256 to Apple, ra
 - Fixed firebase test rules loading (10/17 tests pass; 7 fail due to known isolation issues)
 
 Remaining work unchanged from UPDATE 2. Wrap up complete - send worker_done with evidence below.
+
+---
+## UPDATE 3 from orchestrator (Agent 1e finished; build GREEN) — PRIORITY ORDER, read this first
+Verified by the orchestrator: Sign in with Apple does NOT work yet, for two reasons:
+1. `Features/Onboarding/OnboardingView.swift` (~line 150) has only a placeholder button that sets an error message. Replace it with SwiftUI's `SignInWithAppleButton(.signIn, onRequest:, onCompletion:)`: in `onRequest` generate a raw nonce with `authState.generateNonce()`, keep it in `@State`, and set `request.requestedScopes = [.fullName, .email]` and `request.nonce = authState.hashNonce(rawNonce)`. In `onCompletion`, take `ASAuthorizationAppleIDCredential.identityToken` (decode to String), build the credential and call `Auth.auth().signIn(with:)`; then continue the same post-sign-in path as email sign-in (user-tag claim / onboarding). Pass the full name to the credential on first sign-in only (Apple only sends it once).
+2. BUG in `Core/Services/AuthState.swift:64-66` `createAppleCredential(idToken:rawNonce:)`: it passes `rawNonce: hashedNonce` to `OAuthProvider.appleCredential`. Firebase needs the RAW nonce; only Apple's request gets the SHA256 hash. Fix it, and make sure the raw nonce is the one stored in @State. Add a small unit-level check (e.g., sha256 of a known string) if a test target is usable.
+Then, in order: (a) the 7 failing tests in `firebase-tests/core/firestore.test.js` (10/17 pass; the failures are SDK-instance reuse/isolation: use only `testEnv.authenticatedContext(...).firestore()` instances, `clearFirestore()` between tests, `withSecurityRulesDisabled` for seeding; also make sure the rules themselves are right for users/usernames/friendRequests/matches, including that a stranger CANNOT read someone else's match); (b) friend request end-to-end verification in `FriendsView` (search by exact tag, send, accept/decline, friendIds mirroring on launch); (c) accessibility sweep on your screens.
+Do (1) and (2) first. No web access (blocks on human approval). Wrap up at ~65% context.
