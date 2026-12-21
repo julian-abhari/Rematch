@@ -110,8 +110,8 @@ struct GameDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Done") {
-                    dismiss()
+                Button("Log Match") {
+                    // TODO: Navigate to new match sheet with this game pre-selected
                 }
             }
         }
