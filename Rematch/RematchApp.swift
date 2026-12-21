@@ -30,7 +30,7 @@ struct RootView: View {
             // TODO(M1): Check auth state and show appropriate view
             // For now, always show tabs (placeholder auth)
             if environment.authState.isSignedIn {
-                TabNavigationView()
+                TabNavigationView(environment: environment)
             } else {
                 AuthPlaceholderView()
             }
@@ -68,6 +68,7 @@ struct AuthPlaceholderView: View {
 /// Main tab navigation shell
 struct TabNavigationView: View {
     @State private var showNewMatchSheet = false
+    let environment: AppEnvironment
     
     var body: some View {
         TabView {
@@ -87,7 +88,7 @@ struct TabNavigationView: View {
                     Label("New Match", systemImage: "plus")
                 }
             
-            TournamentsView()
+            TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
                 .tabItem {
                     Label("Tournaments", systemImage: "trophy")
                 }
