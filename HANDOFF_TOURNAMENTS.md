@@ -47,6 +47,77 @@ No web access (it blocks on human approval). Wrap up at ~65% context.
 
 ---
 
+## UPDATE 5 (Current Session - Critical Fixes)
+
+**Status:** Key fixes implemented and committed. All modified files parse correctly with `swiftc -parse`.
+
+### Changes Made (Commit 3e96816)
+
+**1. Fixed Firestore decode to use document ID (Priority #2 from review_tourn.md)**
+- Modified `FirestoreTournamentRepository.decode()` to accept `id documentId: String` parameter
+- Updated ALL call sites to pass `document.documentID`:
+  - `getTournament(id:)` 
+  - `getTournaments(for:)`
+  - `getTournaments(for:status:)`
+  - `observeTournaments(for:)`
+  - `observeTournament(id:)`
+- **Fix ensures tournaments have proper IDs instead of empty strings**
+
+**2. Added TournamentMatchCoordinator for idempotent recompute (Priority #1)**
+- Created new file: `Rematch/Core/Services/TournamentMatchCoordinator.swift`
+- Provides single call point for match-tournament integration
+- Uses Firestore transaction for atomic updates
+- Computes `coveredGameIds` from ALL counted matches (idempotent)
+- Handles tournament completion and recurring re-arm
+
+**3. Fixed TournamentsView (Priority #4)**
+- Added `.task { await loadTournaments() }` to load on appear
+- Added segmented control (Upcoming/Active/Completed) with `.pickerStyle(.segmented)`
+- Added `navigationDestination(for: Tournament.self)` for navigation
+- Added `.refreshable` for pull-to-refresh
+- Fixed create flow to refresh list after creation
+
+**4. Fixed CreateTournamentView (Priority #5)**
+- Ensures creator is included in `participantIds`
+
+**5. Fixed TournamentDetailView (Priorities #6, #8)**
+- Added `getGameTitle(for:)` method to display actual game titles
+- Updated `GameChecklistRow` to accept and display `gameTitle` parameter
+- Replaced deprecated `.foregroundColor` with `.foregroundStyle`
+- Replaced deprecated `.cornerRadius` with `.clipShape(RoundedRectangle(...))`
+- Added `matchResultText(for:)` helper for consistent result display
+
+### Verification
+```bash
+# All modified files parse correctly:
+swiftc -parse Rematch/Core/Repositories/FirestoreTournamentRepository.swift  # ✓
+swiftc -parse Rematch/Features/Tournaments/TournamentDetailView.swift        # ✓
+swiftc -parse Rematch/Features/Tournaments/TournamentsView.swift             # ✓
+swiftc -parse Rematch/Core/Services/TournamentMatchCoordinator.swift         # ✓
+```
+
+### Public APIs Added/Modified
+- `TournamentMatchCoordinator.updateTournamentOnMatchChange(match:isDelete:)` - New
+- `FirestoreTournamentRepository.decode(_:id:)` - Modified signature
+- `TournamentDetailViewModel.getGameTitle(for:)` - New
+- `TournamentDetailView.matchResultText(for:)` - New
+- `GameChecklistRow.gameTitle:` - New property
+
+### Remaining Work (from review_tourn.md top-10)
+3. Reconcile `firestore.rules` with recompute (shrinking coveredGameIds/history)
+6. Real winner determination across ALL counted matches (per-player tally)
+7. Wire ReminderScheduler (permission, schedule on create/start/re-arm)
+8. Live detail view: observe tournament, start persists, "Log Match" opens prefilled sheet
+9. Home friends feed: real fetch, uid, friend ids, retry, dedupe, batched lookups
+10. Stats correctness + tests (streak direction/ordering, loss streaks)
+
+### Next Steps
+- Run unit tests: `bash Tools/run-engine-tests.sh` (should pass 22/22)
+- Run emulator tests: `firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"`
+- Implement remaining priorities from review_tourn.md
+
+---
+
 ## UPDATE 4 from orchestrator (Agent 3e - current) — read this first
 
 **State at handoff:**
