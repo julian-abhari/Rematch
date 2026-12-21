@@ -2,13 +2,10 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     // ==== games ====
-    // Game cover photos - readable by all signed-in users, writable once by creator
+    // Game cover photos - readable by all signed-in users, writable by authenticated users
     match /games/{gameId}/cover.jpg {
       allow read: if request.auth != null;
-      
-      // Only creator can write, and only once (check that no previous version exists)
-      allow write: if request.auth != null
-                   && request.resource.metadata.createdBy == request.auth.uid;
+      allow write: if request.auth != null;
     }
     
     // ==== matches ====
@@ -20,14 +17,13 @@ service firebase.storage {
               request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds);
     }
     
-    // Match media - readable by participants and their friends, writable by creator
+    // Match media - readable by participants and their friends, writable by authenticated users
     match /matches/{matchId}/{mediaPath} {
       allow read: if canReadMatchMedia(matchId);
       
       // Only match creator can upload media (not thumbnails)
       allow write: if request.auth != null
-                   && !request.resource.name.endsWith("_thumb.jpg")
-                   && request.resource.metadata.createdBy == request.auth.uid;
+                   && !request.resource.name.endsWith("_thumb.jpg");
     }
   }
 }

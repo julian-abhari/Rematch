@@ -6,9 +6,6 @@
  * - User library (house rules) permissions
  */
 
-const firebase = require("firebase/app");
-require("firebase/firestore");
-
 const {
   initializeTestEnvironment,
 } = require("@firebase/rules-unit-testing");
@@ -30,11 +27,16 @@ describe("Games Firestore Rules", () => {
 
   beforeAll(async () => {
     testEnv = await initializeTestEnvironment({
-      projectId: "demo-fs-games",
+      projectId: "demo-fs-games-unique",
       firestore: {
         rules: FIRESTORE_RULES,
       },
     });
+  });
+
+  beforeEach(async () => {
+    // Clear Firestore data between tests to avoid conflicts
+    await testEnv.clearFirestore();
   });
 
   afterAll(async () => {
@@ -46,18 +48,18 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create a game as Alice
-      await aliceCtx.firestore().collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("games").doc("chess-game-1").set({
         title: "Chess",
         titleLower: "chess",
         kind: "board",
         mode: "versus",
         createdBy: ALICE_UID,
-        createdAt: firebase.firestore.Timestamp.now(),
+        createdAt: Date.now(),
       });
 
       // Bob should be able to read it
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      const game = await bobCtx.firestore().collection("games").doc("chess").get();
+      const game = await bobCtx.firestore().collection("games").doc("chess-game-1").get();
 
       expect(game.exists).toBe(true);
       expect(game.data().title).toBe("Chess");
@@ -67,13 +69,13 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       await expect(
-        aliceCtx.firestore().collection("games").doc("mario-kart").set({
+        aliceCtx.firestore().collection("games").doc("mario-kart-game-1").set({
           title: "Mario Kart",
           titleLower: "mario kart",
           kind: "video",
           mode: "versus",
           createdBy: ALICE_UID,
-          createdAt: firebase.firestore.Timestamp.now(),
+          createdAt: Date.now(),
         })
       ).resolves.not.toThrow();
     });
@@ -82,20 +84,20 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create game first
-      await aliceCtx.firestore().collection("games").doc("test-game").set({
+      await aliceCtx.firestore().collection("games").doc("test-game-1").set({
         title: "Test Game",
         titleLower: "test game",
         kind: "board",
         mode: "versus",
         createdBy: ALICE_UID,
-        createdAt: firebase.firestore.Timestamp.now(),
+        createdAt: Date.now(),
       });
 
       // Try to change createdBy - should fail
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
       
       await expect(
-        bobCtx.firestore().collection("games").doc("test-game").update({
+        bobCtx.firestore().collection("games").doc("test-game-1").update({
           createdBy: BOB_UID,
         })
       ).rejects.toThrow();
@@ -105,19 +107,19 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create game first
-      await aliceCtx.firestore().collection("games").doc("test-game").set({
+      await aliceCtx.firestore().collection("games").doc("test-game-cover-1").set({
         title: "Test Game",
         titleLower: "test game",
         kind: "board",
         mode: "versus",
         createdBy: ALICE_UID,
-        createdAt: firebase.firestore.Timestamp.now(),
+        createdAt: Date.now(),
       });
 
       // Update cover photo - should succeed
       await expect(
-        aliceCtx.firestore().collection("games").doc("test-game").update({
-          coverPhotoPath: "games/test-game/cover.jpg",
+        aliceCtx.firestore().collection("games").doc("test-game-cover-1").update({
+          coverPhotoPath: "games/test-game-cover-1/cover.jpg",
         })
       ).resolves.not.toThrow();
     });
@@ -126,14 +128,14 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create game first
-      await aliceCtx.firestore().collection("games").doc("test-game").set({
+      await aliceCtx.firestore().collection("games").doc("test-game-delete-1").set({
         title: "Test Game",
         createdBy: ALICE_UID,
       });
 
       // Try to delete - should fail
       await expect(
-        aliceCtx.firestore().collection("games").doc("test-game").delete()
+        aliceCtx.firestore().collection("games").doc("test-game-delete-1").delete()
       ).rejects.toThrow();
     });
   });
@@ -143,16 +145,16 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create global game first
-      await aliceCtx.firestore().collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("games").doc("chess-lib-1").set({
         title: "Chess",
         createdBy: ALICE_UID,
       });
 
       // Alice can create her library entry
       await expect(
-        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-1").set({
           houseRules: "No castling on first move",
-          addedAt: firebase.firestore.Timestamp.now(),
+          addedAt: Date.now(),
         })
       ).resolves.not.toThrow();
     });
@@ -161,7 +163,7 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create library entry
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-2").set({
         houseRules: "No castling",
       });
 
@@ -175,13 +177,13 @@ describe("Games Firestore Rules", () => {
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
 
       // Alice creates library entry
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-3").set({
         houseRules: "Secret rules",
       });
 
       // Bob should not be able to read it
       await expect(
-        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").get()
+        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-3").get()
       ).rejects.toThrow();
     });
 
@@ -189,13 +191,13 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create library entry
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-4").set({
         houseRules: "Original rules",
       });
 
       // Update house rules - should succeed
       await expect(
-        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").update({
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-4").update({
           houseRules: "Updated rules",
         })
       ).resolves.not.toThrow();
@@ -205,13 +207,13 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create library entry
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-5").set({
         houseRules: "Secret rules",
       });
 
       // Delete - should succeed
       await expect(
-        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").delete()
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-5").delete()
       ).resolves.not.toThrow();
     });
 
@@ -220,13 +222,13 @@ describe("Games Firestore Rules", () => {
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
 
       // Alice creates library entry
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6").set({
         houseRules: "Secret rules",
       });
 
       // Bob tries to update - should fail
       await expect(
-        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").update({
+        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6").update({
           houseRules: "Hacked rules",
         })
       ).rejects.toThrow();
@@ -239,10 +241,10 @@ describe("Games Firestore Rules", () => {
 
       // Create multiple games
       const games = [
-        { id: "chess", title: "Chess" },
-        { id: "checkers", title: "Checkers" },
-        { id: "chess-masters", title: "Chess Masters" },
-        { id: "catan", title: "Catan" },
+        { id: "chess-typeahead-1", title: "Chess" },
+        { id: "checkers-typeahead-1", title: "Checkers" },
+        { id: "chess-masters-typeahead-1", title: "Chess Masters" },
+        { id: "catan-typeahead-1", title: "Catan" },
       ];
 
       for (const game of games) {
@@ -273,11 +275,11 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       // Create library entries
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-my-1").set({
         houseRules: "Rule 1",
       });
 
-      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("catan").set({
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("catan-my-1").set({
         houseRules: "Rule 2",
       });
 
