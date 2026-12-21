@@ -113,6 +113,13 @@ struct FriendsView: View {
         isLoadingFriends = true
         
         Task {
+            // Mirror friend requests first (sync accepted requests where we were the requester)
+            do {
+                try await environment.friendRepository.mirrorFriendRequests(uid: uid)
+            } catch {
+                print("Error mirroring friend requests: \(error)")
+            }
+            
             // Load pending requests
             do {
                 pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
