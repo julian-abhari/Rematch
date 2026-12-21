@@ -182,10 +182,11 @@ final class FirestoreFriendRepository: FriendRepository {
             }
         }
         
-        // Update friendIds if there are new friends
-        if !newFriendUids.isEmpty {
+        // Add ONE friend per write: security rules only allow friendIds to grow by a single
+        // uid at a time, and only when an accepted friendRequest exists with that uid.
+        for friendUid in newFriendUids {
             try await db.collection("users").document(uid).updateData([
-                "friendIds": FieldValue.arrayUnion(newFriendUids)
+                "friendIds": FieldValue.arrayUnion([friendUid])
             ])
         }
     }
