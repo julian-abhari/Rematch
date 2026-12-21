@@ -105,3 +105,13 @@ Fixed and verified:
 Build is GREEN. Commit: `72b6cef Fix Sign in with Apple: implement full nonce flow and fix AuthState bug`
 
 Remaining work unchanged from previous updates (friend request E2E verification, accessibility sweep, test isolation fixes).
+
+---
+## UPDATE 4 from orchestrator (Agent 1f stopped at ~72% context) — read this first
+Build is GREEN. Agent 1f rewrote `firebase-tests/core/firestore.test.js` (~400 lines changed) but its pass/fail state is UNKNOWN: the orchestrator's run failed with "Port 8080 is not open ... could not start Firestore Emulator" because other agents run emulators on the same default ports on this machine. This port collision may have caused earlier flaky "isolation" failures too.
+**Use your own emulator ports** via an UNCOMMITTED local config: create `firebase.local.json` (do NOT commit it; add it to `.git/info/exclude`) copying `firebase.json` but with `"emulators": {"firestore": {"port": 8181}, "auth": {"port": 9191}, "ui": {"enabled": false}, "singleProjectMode": false}` and run `firebase emulators:exec --config firebase.local.json --only firestore,auth "npm test --prefix firebase-tests"`. Make the test file read host/port from `process.env.FIRESTORE_EMULATOR_HOST` (set by emulators:exec) rather than hard-coding 8080.
+Tasks, in order (commit after each):
+1. Run the core tests as above, then fix failures. NEVER weaken `firestore.rules` to make a test pass; fix tests, or fix a rule that is genuinely missing (keep it inside `// ==== core ====`). These must be covered and passing: a stranger cannot read someone else's match; a friend of a participant can read but not update/delete; a participant cannot add a non-friend to `participantIds`; user A cannot write user B's profile; friendRequests cannot be created with another user's `fromUid`; usernames cannot be overwritten.
+2. Friend request flow end to end in `FriendsView` against `FriendRepository` (search by exact tag only, send, accept/decline, friendIds mirroring on launch); verify with the in-memory repositories.
+3. Accessibility sweep on your screens.
+No web access (blocks on human approval). Wrap up at ~65% context.
