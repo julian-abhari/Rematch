@@ -11,18 +11,91 @@ struct HomeView: View {
     let environment: AppEnvironment
     @State private var friendsFeedMatches: [Match] = []
     @State private var recentMatches: [Match] = []
+    @State private var friends: [User] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     
+    // Selected rival (defaults to first friend)
+    @State private var selectedRivalId: String?
+    
     // Computed properties for rival header (1:1 matches only)
+    private var myUid: String? { environment.authProvider.currentUserUid }
+    
     private var rivalMatches: [Match] {
         recentMatches.filter { $0.participantIds.count == 2 }
     }
     
-    private var mainRival: User? { nil } // Would be derived from most frequent opponent
-    private var headToHeadRecord: (wins: Int, losses: Int) { (0, 0) } // Derived from rival matches
-    private var streakCount: Int { 0 } // Derived from recent match results
-    private var teamRecord: (wins: Int, losses: Int) { (0, 0) } // Co-op team record
+    private var mainRival: User? {
+        if let rivalId = selectedRivalId,
+           let rival = friends.first(where: { $0.id == rivalId }) {
+            return rival
+        }
+        // Default to first friend
+        return friends.first
+    }
+    
+    private var headToHeadRecord: (wins: Int, losses: Int) {
+        guard let rival = mainRival else { return (0, 0) }
+        
+        let h2hMatches = rivalMatches.filter { $0.participantIds.contains(rival.id) }
+        
+        let wins = h2hMatches.filter { match in
+            guard let winners = match.result.winnerUids else { return false }
+            // Check if I won (myUid is in winners and it's a versus win)
+            return winners.contains(myUid ?? "") && match.mode == .versus
+        }.count
+        
+        let losses = h2hMatches.filter { match in
+            guard let winners = match.result.winnerUids else { return false }
+            // Check if rival won (rival is in winners and it's a versus win)
+            return winners.contains(rival.id) && match.mode == .versus
+        }.count
+        
+        return (wins, losses)
+    }
+    
+    private var streakCount: Int {
+        // Count consecutive wins/losses from most recent match
+        var streak = 0
+        let sortedMatches = rivalMatches.sorted { $0.playedAt > $1.playedAt }
+        
+        for match in sortedMatches {
+            guard let winners = match.result.winnerUids else { continue }
+            
+            if streak == 0 {
+                // First match sets the direction
+                if winners.contains(myUid ?? "") && match.mode == .versus {
+                    streak = 1
+                } else if winners.contains(mainRival?.id ?? "") && match.mode == .versus {
+                    streak = -1
+                }
+            } else {
+                // Continue or break streak
+                let currentIsWin = winners.contains(myUid ?? "") && match.mode == .versus
+                if (streak > 0 && !currentIsWin) || (streak < 0 && currentIsWin) {
+                    break
+                } else if currentIsWin {
+                    streak += 1
+                } else {
+                    streak -= 1
+                }
+            }
+        }
+        
+        return streak
+    }
+    
+    private var teamRecord: (wins: Int, losses: Int) {
+        // Co-op team record with selected rival
+        guard let rival = mainRival else { return (0, 0) }
+        
+        let coopMatches = rivalMatches.filter { $0.mode == .coop && $0.participantIds.contains(rival.id) }
+        
+        let wins = coopMatches.filter { $0.result.type == .coopWin }.count
+        let losses = coopMatches.filter { $0.result.type == .coopLoss }.count
+        
+        return (wins, losses)
+    }
     
     var body: some View {
         NavigationStack {
@@ -62,6 +135,14 @@ struct HomeView: View {
         }
         
         do {
+            // Load friends first (needed for rival header)
+            friends = try await environment.friendRepository.getFriends(uid: uid)
+            
+            // Set default rival to first friend if not set
+            if selectedRivalId == nil {
+                selectedRivalId = friends.first?.id
+            }
+            
             // Load friends feed
             friendsFeedMatches = try await environment.matchRepository.getFriendsFeed(for: uid, limit: 10)
             
@@ -76,17 +157,45 @@ struct HomeView: View {
     
     private var rivalHeaderSection: some View {
         VStack(spacing: 16) {
+            // Friend chips for rival selection
+            if friends.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(friends) { friend in
+                            RivalChip(
+                                friend: friend,
+                                isSelected: selectedRivalId == friend.id
+                            ) {
+                                withAnimation(.snappy) {
+                                    selectedRivalId = friend.id
+                                    Haptics.selection()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Head-to-head score with avatars
             HStack(spacing: 20) {
-                DinoAvatarView(config: mainRival?.avatar ?? AvatarConfig(), size: 60)
+                // My avatar (winner expression if on winning streak)
+                DinoAvatarView(
+                    config: AvatarConfig(),
+                    expression: streakCount > 0 ? .smug : (streakCount < 0 ? .shocked : .neutral),
+                    size: 60
+                )
                 
+                // Score display with numeric transition
                 VStack {
-                    Text("\(headToHeadRecord.wins) - \(headToHeadRecord.losses)")
-                        .font(.system(size: 32, weight: .bold))
+                    Text("\(headToHeadRecord.wins) – \(headToHeadRecord.losses)")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .contentTransition(.numericText())
                     
                     if streakCount > 0 {
-                        Text("You're on a W\(streakCount) streak!")
+                        Label("W\(streakCount)", systemImage: "flame.fill")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(.orange)
+                            .symbolEffect(.bounce, value: streakCount)
                     } else if streakCount < 0 {
                         Text("L\(-streakCount) streak...")
                             .font(.caption)
@@ -94,16 +203,24 @@ struct HomeView: View {
                     }
                 }
                 
-                DinoAvatarView(config: AvatarConfig(), size: 60) // Your avatar
+                // Rival avatar (smug if winning, shocked if losing)
+                DinoAvatarView(
+                    config: mainRival?.avatar ?? AvatarConfig(),
+                    expression: streakCount < 0 ? .smug : (streakCount > 0 ? .shocked : .neutral),
+                    size: 60
+                )
             }
             
-            Text("Team record: \(teamRecord.wins)-\(teamRecord.losses)")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+            // Team record for co-op
+            if teamRecord.wins > 0 || teamRecord.losses > 0 {
+                Text("Team record \(teamRecord.wins)–\(teamRecord.losses)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
         }
         .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
     
     private var friendsFeedSection: some View {
@@ -120,9 +237,12 @@ struct HomeView: View {
                 ProgressView()
                     .padding(.vertical, 20)
             } else if friendsFeedMatches.isEmpty {
-                Text("No friend activity yet")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+                EmptyStateView(
+                    title: "No friend activity",
+                    message: "Add friends to see their matches!",
+                    actionLabel: nil,
+                    onAction: nil
+                )
             } else {
                 ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
                     HomeFriendMatchRow(match: match)
@@ -151,7 +271,7 @@ struct HomeView: View {
                 )
             } else {
                 ForEach(recentMatches.prefix(10), id: \.id) { match in
-                    MatchRow(match: match)
+                    MatchRow(match: match, friends: friends)
                 }
             }
         }
@@ -162,11 +282,42 @@ struct HomeView: View {
 
 struct MatchRow: View {
     let match: Match
+    // Inject friends list to resolve user names/avatars
+    let friends: [User]
+    
+    // Helper to get my uid from match (first participant is treated as "me" for display)
+    private var myUid: String { match.participantIds.first ?? "" }
+    
+    // Get opponent (non-me participant)
+    private var opponent: User? {
+        let opponentUid = match.participantIds.first { $0 != myUid }
+        return friends.first { $0.id == opponentUid }
+    }
+    
+    // Check if I won this match
+    private var didIWin: Bool {
+        guard let winners = match.result.winnerUids else { return false }
+        
+        switch match.result.type {
+        case .win:
+            // Versus win - check if myUid is in winners
+            return winners.contains(myUid) && match.mode == .versus
+        case .coopWin:
+            // Co-op win - we both won
+            return true
+        default:
+            return false
+        }
+    }
     
     var body: some View {
         NavigationLink(destination: MatchDetailView(match: match)) {
             HStack(spacing: 12) {
-                DinoAvatarView(config: AvatarConfig(), size: 40) // Would use opponent's avatar
+                // Opponent avatar (or my avatar for co-op/single player)
+                let opponentAvatar = opponent?.avatar ?? AvatarConfig()
+                let expression: DinoExpression = didIWin ? (match.mode == .versus ? .smug : .happy) : .neutral
+                
+                DinoAvatarView(config: opponentAvatar, expression: expression, size: 40)
                 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(match.gameTitle ?? "Unknown Game")
@@ -180,7 +331,7 @@ struct MatchRow: View {
                     if let desc = match.description {
                         Text(desc)
                             .font(.caption2)
-                            .foregroundColor(.secondary.opacity(0.7))
+                            .foregroundColor(.secondary)
                     }
                 }
                 
@@ -191,10 +342,11 @@ struct MatchRow: View {
                     .foregroundColor(.secondary)
             }
             .padding()
-            .background(Color.secondary.opacity(0.05))
-            .cornerRadius(8)
+            .background(Color(.tertiarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText)")
+        .buttonStyle(.plain)
     }
     
     private var matchResultText: String {
@@ -243,33 +395,33 @@ struct MatchRow: View {
 struct HomeFriendMatchRow: View {
     let match: Match
     
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(matchResultText)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                
-                Text(match.gameTitle ?? "Unknown Game")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            Spacer()
-            
-            Text(timeAgo(match.playedAt))
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-        .padding()
-        .background(Color.secondary.opacity(0.05))
-        .cornerRadius(8)
-        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Unknown Game")")
-    }
-    
+    // Helper to get result text with actual player names
     private var matchResultText: String {
-        // Simplified - would show actual player names
-        "Friend activity"
+        // Get participant names (in real app, resolve from user repository)
+        let p1Name = "Friend"  // Placeholder - would be participant displayName
+        let p2Name = "Friend"  // Placeholder
+        
+        switch match.result.type {
+        case .win:
+            if let winners = match.result.winnerUids, !winners.isEmpty {
+                return "\(p1Name) beat \(p2Name)"
+            }
+            return "\(p1Name) won"
+        case .draw:
+            return "Draw between \(p1Name) and \(p2Name)"
+        case .coopWin:
+            return "\(p1Name) and \(p2Name) won together"
+        case .coopLoss:
+            return "\(p1Name) and \(p2Name) lost together"
+        case .progress:
+            if let label = match.result.progressLabel {
+                return "Progress: \(label)"
+            } else {
+                return "Progress: \(match.result.progressPercent ?? 0)%"
+            }
+        @unknown default:
+            return "Friend activity"
+        }
     }
     
     private func timeAgo(_ date: Date) -> String {
@@ -281,6 +433,37 @@ struct HomeFriendMatchRow: View {
             return "\(Int(interval / 3600))h"
         } else {
             return "\(Int(interval / 86400))d"
+        }
+    }
+}
+
+// MARK: - Rival Chip Component
+
+/// Horizontal chip for rival selection in header
+struct RivalChip: View {
+    let friend: User
+    let isSelected: Bool
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                DinoAvatarView(
+                    config: friend.avatar,
+                    size: 32,
+                    expression: isSelected ? .happy : .neutral
+                )
+                Text(friend.displayName)
+                    .font(.caption)
+                    .fontWeight(isSelected ? .bold : .medium)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(isSelected ? Color.accentColor : Color.secondary.opacity(0.2))
+            )
+            .foregroundColor(isSelected ? .white : .secondary)
         }
     }
 }

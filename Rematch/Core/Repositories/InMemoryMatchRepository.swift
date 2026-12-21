@@ -100,7 +100,9 @@ final class InMemoryMatchRepository: MatchRepository {
     }
     
     func createMatch(_ match: Match) async throws {
-        matches[match.id] = match
+        // Generate auto ID if empty (matching Firestore behavior)
+        let id = match.id.isEmpty ? UUID().uuidString : match.id
+        matches[id] = match
     }
     
     func getMatch(id: String) async throws -> Match? {

@@ -10,10 +10,20 @@ import SwiftUI
 struct MatchDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let match: Match
+    let environment: AppEnvironment
     
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
     @State private var errorMessage: String?
+    
+    // Current user uid for permission checks
+    private var myUid: String { environment.authProvider.currentUserUid ?? "" }
+    
+    // Check if current user is a participant (can edit/delete)
+    private var canEdit: Bool {
+        match.participantIds.contains(myUid)
+    }
     
     var body: some View {
         ScrollView {
@@ -77,27 +87,28 @@ struct MatchDetailView: View {
                         .foregroundColor(.secondary)
                 }
                 
-                // Action buttons
-                HStack(spacing: 16) {
-                    Button("Edit") {
-                        showingEditSheet = true
+                // Action buttons (only for participants)
+                if canEdit {
+                    HStack(spacing: 16) {
+                        Button("Edit") {
+                            showingEditSheet = true
+                        }
+                        .font(.headline)
+                        .foregroundColor(.accentColor)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(Color.accentColor.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        
+                        Button("Delete", role: .destructive) {
+                            showingDeleteConfirm = true
+                        }
+                        .font(.headline)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .tint(.red)
+                        .buttonStyle(.bordered)
                     }
-                    .font(.headline)
-                    .foregroundColor(.accentColor)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Color.accentColor.opacity(0.1))
-                    .cornerRadius(12)
-                    
-                    Button("Delete", role: .destructive) {
-                        showingDeleteConfirm = true
-                    }
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Color.red)
-                    .cornerRadius(12)
                 }
                 
                 if let errorMessage = errorMessage {
@@ -118,8 +129,8 @@ struct MatchDetailView: View {
             }
         }
         .sheet(isPresented: $showingEditSheet) {
-            // TODO: Edit match sheet (reuse NewMatchSheet with pre-filled data)
-            Text("Edit Match Sheet - TODO")
+            // Reuse NewMatchSheet in editing mode
+            NewMatchSheet(environment: environment, editing: match)
         }
         .confirmationDialog("Delete Match?", isPresented: $showingDeleteConfirm) {
             Button("Delete", role: .destructive) {
@@ -138,19 +149,34 @@ struct MatchDetailView: View {
             // Main result avatar (winner or both for co-op)
             if match.mode == .versus {
                 HStack(spacing: 20) {
-                    if let winnerUids = match.result.winnerUids,
-                       winnerUids.contains(match.participantIds.first ?? "") {
-                        DinoAvatarView(config: AvatarConfig(), expression: .happy, size: 80)
-                    } else {
-                        DinoAvatarView(config: AvatarConfig(), expression: .sad, size: 80)
-                    }
+                    // My avatar with result-based expression (winner smug, loser shocked)
+                    let myExpression: DinoExpression = {
+                        if let winnerUids = match.result.winnerUids,
+                           winnerUids.contains(myUid) {
+                            return .smug  // Winner smug
+                        } else {
+                            return .shocked  // Loser shocked
+                        }
+                    }()
+                    
+                    DinoAvatarView(config: AvatarConfig(), expression: myExpression, size: 80)
                     
                     Text(resultDisplayName)
                         .font(.title2)
                         .fontWeight(.bold)
                     
-                    if let loserUid = getLoserUid() {
-                        DinoAvatarView(config: AvatarConfig(), expression: .sad, size: 60)
+                    // Opponent avatar with opposite expression
+                    if let opponentUid = match.participantIds.first(where: { $0 != myUid }) {
+                        let opponentExpression: DinoExpression = {
+                            if let winnerUids = match.result.winnerUids,
+                               winnerUids.contains(opponentUid) {
+                                return .smug  // Winner smug
+                            } else {
+                                return .shocked  // Loser shocked
+                            }
+                        }()
+                        
+                        DinoAvatarView(config: AvatarConfig(), expression: opponentExpression, size: 60)
                     }
                 }
             } else {
@@ -178,10 +204,22 @@ struct MatchDetailView: View {
         SectionView(title: "Participants") {
             ForEach(match.participants, id: \.uid) { participant in
                 HStack {
+                    // In a real implementation, resolve user from repository to get avatar
+                    // For now, use placeholder - would need friends list injected
                     DinoAvatarView(config: AvatarConfig(), size: 40)
-                    Text(participant.uid.prefix(8))
+                    
+                    // Show participant name (in real app, resolve from user repository)
+                    let displayName = participant.uid  // Placeholder - would be user.displayName
+                    
+                    Text(displayName)
                         .font(.subheadline)
                     Spacer()
+                    
+                    // Score if available
+                    if let score = participant.score {
+                        Text("\(Int(score))")
+                            .fontWeight(.bold)
+                    }
                 }
             }
         }
@@ -308,9 +346,24 @@ struct MatchDetailView: View {
     // MARK: - Delete
     
     private func deleteMatch() async {
-        // TODO: Implement delete via repository when environment is available
-        // For now, just dismiss as placeholder
-        dismiss()
+        guard canEdit else {
+            errorMessage = "Only participants can delete this match"
+            return
+        }
+        
+        isDeleting = true
+        defer { isDeleting = false }
+        
+        do {
+            // Call repository to delete the match
+            try await environment.matchRepository.deleteMatch(id: match.id)
+            
+            // Success - dismiss with haptic
+            Haptics.success()
+            dismiss()
+        } catch {
+            errorMessage = "Failed to delete match: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -336,27 +389,28 @@ struct SectionView<T: View>: View {
     MatchDetailView(
         match: Match(
             id: "match1",
-            participantIds: ["user1", "user2"],
+            participantIds: ["user_raptor_001", "user_tricera_002"],
             participants: [
-                Participant(uid: "user1", score: 10),
-                Participant(uid: "user2", score: 5)
+                Participant(uid: "user_raptor_001", score: 10),
+                Participant(uid: "user_tricera_002", score: 5)
             ],
             gameId: "chess",
             gameTitle: "Chess",
             mode: .versus,
             result: MatchResult(
                 type: .win,
-                winnerUids: ["user1"],
+                winnerUids: ["user_raptor_001"],
                 progressPercent: nil,
                 progressLabel: nil
             ),
             description: "Total extinction!",
             media: [],
             playedAt: Date(),
-            createdBy: "user1",
+            createdBy: "user_raptor_001",
             createdAt: Date(),
             updatedAt: Date()
-        )
+        ),
+        environment: AppEnvironment(useInMemory: true)
     )
 }
 
@@ -364,10 +418,10 @@ struct SectionView<T: View>: View {
     MatchDetailView(
         match: Match(
             id: "match2",
-            participantIds: ["user1", "user2"],
+            participantIds: ["user_raptor_001", "user_tricera_002"],
             participants: [
-                Participant(uid: "user1", score: nil),
-                Participant(uid: "user2", score: nil)
+                Participant(uid: "user_raptor_001", score: nil),
+                Participant(uid: "user_tricera_002", score: nil)
             ],
             gameId: "portal2",
             gameTitle: "Portal 2",
@@ -381,9 +435,10 @@ struct SectionView<T: View>: View {
             description: nil,
             media: [],
             playedAt: Date(),
-            createdBy: "user1",
+            createdBy: "user_raptor_001",
             createdAt: Date(),
             updatedAt: Date()
-        )
+        ),
+        environment: AppEnvironment(useInMemory: true)
     )
 }
