@@ -92,4 +92,8 @@ final class InMemoryFriendRepository: FriendRepository {
             }
         }
     }
+    
+    func mirrorFriendRequests(uid: String) async throws {
+        // In-memory repo doesn't need mirroring - state is already consistent
+    }
 }

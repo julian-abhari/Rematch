@@ -67,12 +67,12 @@ struct AuthPlaceholderView: View {
 
 /// Main tab navigation shell
 struct TabNavigationView: View {
-    @State private var showNewMatchSheet = false
     let environment: AppEnvironment
+    @State private var showNewMatchSheet = false
     
     var body: some View {
         TabView {
-            HomeView()
+            HomeView(environment: environment)
                 .tabItem {
                     Label("Home", systemImage: "house")
                 }
@@ -93,13 +93,18 @@ struct TabNavigationView: View {
                     Label("Tournaments", systemImage: "trophy")
                 }
             
-            ProfileView()
+            FriendsView(environment: environment)
+                .tabItem {
+                    Label("Friends", systemImage: "person.2")
+                }
+            
+            ProfileView(environment: environment)
                 .tabItem {
                     Label("Me", systemImage: "person")
                 }
         }
         .sheet(isPresented: $showNewMatchSheet) {
-            NewMatchSheet()
+            NewMatchSheet(environment: environment)
         }
         .onAppear {
             // Set up center button action

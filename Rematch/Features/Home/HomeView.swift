@@ -2,63 +2,102 @@
 //  HomeView.swift
 //  Rematch
 //
-//  Home tab placeholder view
+//  Home tab with friends feed and recent matches (M2 UI)
 //
 
 import SwiftUI
 
-// MARK: - Demo data
-
-private let demoRivalConfig = AvatarConfig(species: .raptor, outfit: "sunglasses", expression: .smug, colorway: "green")
-private let demoRivalConfig2 = AvatarConfig(species: .triceratops, outfit: "party hat", expression: .shocked, colorway: "blue")
-
 struct HomeView: View {
-    @StateObject private var feedViewModel = FriendsFeedSectionViewModel(
-        fetchFriendsFeed: { _, _ in [] },
-        fetchUserName: { _ in "User" },
-        fetchUserAvatar: { _ in AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue") },
-        currentUserId: "current_user"
-    )
+    let environment: AppEnvironment
+    @State private var friendsFeedMatches: [Match] = []
+    @State private var recentMatches: [Match] = []
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    
+    // Computed properties for rival header (1:1 matches only)
+    private var rivalMatches: [Match] {
+        recentMatches.filter { $0.participantIds.count == 2 }
+    }
+    
+    private var mainRival: User? { nil } // Would be derived from most frequent opponent
+    private var headToHeadRecord: (wins: Int, losses: Int) { (0, 0) } // Derived from rival matches
+    private var streakCount: Int { 0 } // Derived from recent match results
+    private var teamRecord: (wins: Int, losses: Int) { (0, 0) } // Co-op team record
     
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
-                    // Rival header placeholder
+                    // Rival header section (placeholder for now - would show H2H with main rival)
                     rivalHeaderSection
-                    
-                    // Ongoing tournament card placeholder
-                    tournamentCardPlaceholder
-                    
-                    // My matches section
-                    myMatchesSection
                     
                     // Friends feed section
                     friendsFeedSection
+                    
+                    // My recent matches section
+                    myMatchesSection
                 }
                 .padding()
             }
             .navigationTitle("Home")
+            .refreshable {
+                await loadContent()
+            }
+            .onAppear {
+                if friendsFeedMatches.isEmpty && recentMatches.isEmpty {
+                    Task { await loadContent() }
+                }
+            }
         }
+    }
+    
+    private func loadContent() async {
+        isLoading = true
+        errorMessage = nil
+        
+        guard let uid = environment.authState.currentUid else {
+            errorMessage = "Not signed in"
+            isLoading = false
+            return
+        }
+        
+        do {
+            // Load friends feed
+            friendsFeedMatches = try await environment.matchRepository.getFriendsFeed(for: uid, limit: 10)
+            
+            // Load recent matches
+            recentMatches = try await environment.matchRepository.getMatches(for: uid)
+        } catch {
+            errorMessage = "Failed to load content: \(error.localizedDescription)"
+        }
+        
+        isLoading = false
     }
     
     private var rivalHeaderSection: some View {
         VStack(spacing: 16) {
             HStack(spacing: 20) {
-                DinoAvatarView(config: demoRivalConfig, size: 60)
+                DinoAvatarView(config: mainRival?.avatar ?? AvatarConfig(), size: 60)
                 
                 VStack {
-                    Text("14 - 11")
+                    Text("\(headToHeadRecord.wins) - \(headToHeadRecord.losses)")
                         .font(.system(size: 32, weight: .bold))
-                    Text("You're on a W3 streak!")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    
+                    if streakCount > 0 {
+                        Text("You're on a W\(streakCount) streak!")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else if streakCount < 0 {
+                        Text("L\(-streakCount) streak...")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
                 
-                DinoAvatarView(config: demoRivalConfig2, size: 60)
+                DinoAvatarView(config: AvatarConfig(), size: 60) // Your avatar
             }
             
-            Text("Team record: 8-4")
+            Text("Team record: \(teamRecord.wins)-\(teamRecord.losses)")
                 .font(.subheadline)
                 .foregroundColor(.secondary)
         }
@@ -67,111 +106,185 @@ struct HomeView: View {
         .cornerRadius(12)
     }
     
-    private var tournamentCardPlaceholder: some View {
+    private var friendsFeedSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Friday Showdown")
+                Text("Friends")
                     .font(.headline)
                 Spacer()
-                BadgeView(text: "2/5", color: .orange)
+                Button("See all") {}
+                    .font(.caption)
             }
             
-            ProgressView(value: 2, total: 5)
-                .progressViewStyle(LinearProgressViewStyle(tint: .accentColor))
+            if isLoading && friendsFeedMatches.isEmpty {
+                ProgressView()
+                    .padding(.vertical, 20)
+            } else if friendsFeedMatches.isEmpty {
+                Text("No friend activity yet")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
+                    HomeFriendMatchRow(match: match)
+                }
+            }
         }
-        .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(12)
     }
     
     private var myMatchesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("My Matches")
-                .font(.headline)
+            HStack {
+                Text("My Matches")
+                    .font(.headline)
+                Spacer()
+            }
             
-            VStack(spacing: 8) {
-                MatchRowPreview()
-                MatchRowPreview()
+            if isLoading && recentMatches.isEmpty {
+                ProgressView()
+                    .padding(.vertical, 20)
+            } else if recentMatches.isEmpty {
+                EmptyStateView(
+                    title: "No matches yet",
+                    message: "Log your first match to start keeping score!",
+                    actionLabel: "Log Match",
+                    onAction: {}
+                )
+            } else {
+                ForEach(recentMatches.prefix(10), id: \.id) { match in
+                    MatchRow(match: match)
+                }
             }
         }
     }
+}
+
+// MARK: - Match Row Component
+
+struct MatchRow: View {
+    let match: Match
     
-    private var friendsFeedSection: some View {
-        FriendsFeedSection(viewModel: feedViewModel)
+    var body: some View {
+        NavigationLink(destination: MatchDetailView(match: match)) {
+            HStack(spacing: 12) {
+                DinoAvatarView(config: AvatarConfig(), size: 40) // Would use opponent's avatar
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(match.gameTitle ?? "Unknown Game")
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                    
+                    Text(matchResultText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    
+                    if let desc = match.description {
+                        Text(desc)
+                            .font(.caption2)
+                            .foregroundColor(.secondary.opacity(0.7))
+                    }
+                }
+                
+                Spacer()
+                
+                Text(timeAgo(match.playedAt))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .background(Color.secondary.opacity(0.05))
+            .cornerRadius(8)
+        }
+        .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText)")
+    }
+    
+    private var matchResultText: String {
+        switch match.result.type {
+        case .win:
+            if let winners = match.result.winnerUids, winners.count == 1 {
+                return "You won"
+            }
+            return "Won"
+        case .draw:
+            return "Draw"
+        case .coopWin:
+            return "We won"
+        case .coopLoss:
+            return "We lost"
+        case .progress:
+            if let label = match.result.progressLabel {
+                return label
+            } else {
+                return "Progress: \(match.result.progressPercent ?? 0)%"
+            }
+        @unknown default:
+            return "Unknown"
+        }
+    }
+    
+    private func timeAgo(_ date: Date) -> String {
+        let interval = Date().timeIntervalSince(date)
+        
+        if interval < 60 {
+            return "Just now"
+        } else if interval < 3600 {
+            return "\(Int(interval / 60))m"
+        } else if interval < 86400 {
+            return "\(Int(interval / 3600))h"
+        } else if interval < 604800 {
+            return "\(Int(interval / 86400))d"
+        } else {
+            return "\(Int(interval / 604800))w"
+        }
     }
 }
 
-// MARK: - Sub-components for preview
+// MARK: - Friend Match Row Component
 
-struct MatchRowPreview: View {
+struct HomeFriendMatchRow: View {
+    let match: Match
+    
     var body: some View {
         HStack(spacing: 12) {
-            DinoAvatarView(config: demoRivalConfig, size: 40)
-            
             VStack(alignment: .leading, spacing: 4) {
-                Text("Chess")
+                Text(matchResultText)
                     .font(.subheadline)
                     .fontWeight(.medium)
-                Text("Rex beats Ptera")
+                
+                Text(match.gameTitle ?? "Unknown Game")
                     .font(.caption)
                     .foregroundColor(.secondary)
-                Text("total extinction")
-                    .font(.caption2)
-                    .foregroundColor(.secondary.opacity(0.7))
             }
             
             Spacer()
             
-            Text("2d")
+            Text(timeAgo(match.playedAt))
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
         .padding()
         .background(Color.secondary.opacity(0.05))
         .cornerRadius(8)
+        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Unknown Game")")
     }
-}
-
-struct FriendMatchRowPreview: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Shawn beat Alex")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                Text("at Catan")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            Spacer()
-            
-            Text("1h")
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-        .padding()
-        .background(Color.secondary.opacity(0.05))
-        .cornerRadius(8)
-    }
-}
-
-struct BadgeView: View {
-    let text: String
-    let color: Color
     
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .fontWeight(.semibold)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(color)
-            .foregroundColor(.white)
-            .cornerRadius(6)
+    private var matchResultText: String {
+        // Simplified - would show actual player names
+        "Friend activity"
+    }
+    
+    private func timeAgo(_ date: Date) -> String {
+        let interval = Date().timeIntervalSince(date)
+        
+        if interval < 3600 {
+            return "\(Int(interval / 60))m"
+        } else if interval < 86400 {
+            return "\(Int(interval / 3600))h"
+        } else {
+            return "\(Int(interval / 86400))d"
+        }
     }
 }
 
 #Preview {
-    HomeView()
+    HomeView(environment: AppEnvironment(useInMemory: true))
 }

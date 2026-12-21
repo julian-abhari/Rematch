@@ -32,4 +32,7 @@ protocol FriendRepository {
     
     /// Listen to friends list changes (live updates)
     func observeFriends(uid: String) -> AsyncStream<[User]>
+    
+    /// Mirror friend requests on app launch (sync accepted requests where user was the requester)
+    func mirrorFriendRequests(uid: String) async throws
 }
