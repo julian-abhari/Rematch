@@ -331,6 +331,8 @@ struct NewMatchSheet: View {
         )
         
         do {
+            // TODO(integration): tournament transaction - when Agent 3 delivers, wrap match creation
+            // in a Firestore transaction that updates tournament standings and participant stats
             try await environment.matchRepository.createMatch(newMatch)
             dismiss()
         } catch {
