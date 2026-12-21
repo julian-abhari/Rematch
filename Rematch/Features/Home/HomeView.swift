@@ -13,6 +13,13 @@ private let demoRivalConfig = AvatarConfig(species: .raptor, outfit: "sunglasses
 private let demoRivalConfig2 = AvatarConfig(species: .triceratops, outfit: "party hat", expression: .shocked, colorway: "blue")
 
 struct HomeView: View {
+    @StateObject private var feedViewModel = FriendsFeedSectionViewModel(
+        fetchFriendsFeed: { _, _ in [] },
+        fetchUserName: { _ in "User" },
+        fetchUserAvatar: { _ in AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue") },
+        currentUserId: "current_user"
+    )
+    
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -90,17 +97,7 @@ struct HomeView: View {
     }
     
     private var friendsFeedSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Friends")
-                    .font(.headline)
-                Spacer()
-                Button("See all") {}
-                    .font(.caption)
-            }
-            
-            FriendMatchRowPreview()
-        }
+        FriendsFeedSection(viewModel: feedViewModel)
     }
 }
 

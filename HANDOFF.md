@@ -46,7 +46,40 @@ Build is GREEN at commit `39f9c28`. Your tasks, in order (commit after each):
 No web access (it blocks on human approval). Wrap up at ~65% context.
 
 ---
-## UPDATE 3 from orchestrator (Agent 3d stopped at 71%) — read this first
+
+## UPDATE 4 from orchestrator (Agent 3e - current) — read this first
+
+**State at handoff:**
+- Build: GREEN ✓
+- Unit tests (TournamentEngine): 22/22 passing ✓
+- Emulator tests: 16/16 passing ✓
+- Acceptance cases added to engine harness ✓
+- VoiceOver labels and accessibility improvements added ✓
+
+**Completed tasks:**
+1. Fixed emulator test "friends of participants can read" by seeding with `withSecurityRulesDisabled` ✓
+2. All negative tests already present and passing (stranger cannot read, friend cannot update/delete, etc.) ✓
+3. Added acceptance cases to engine harness (2/3 progress, completion with winner/draw, progress results don't count, recompute on edit/delete, recurring re-arm) ✓
+4. Added VoiceOver labels and accessibility improvements to:
+   - TournamentsView (labels for cards, loading state, create button; added Loading preview)
+   - TournamentCard (progress bar label)
+   - TournamentDetailView (winner banner, scoreboard entries, checklist rows, history)
+   - CreateTournamentView (form fields, Add Friend/Game buttons, remove game button)
+   - FriendsFeedSection (loading state, retry button, See all button)
+5. Added Hashable conformance to Tournament model ✓
+
+**Remaining work:**
+- Mount `FriendsFeedSection(viewModel:)` on Home view (if not already done - check Features/Home/HomeView.swift)
+- Add confetti + haptic on tournament completion (UI polish, not critical for v1)
+- Verify all views have proper error state handling
+
+**Evidence to include in worker_done:**
+- `git log --oneline -10` showing recent commits
+- `bash Tools/run-engine-tests.sh` output (22/22 passing)
+- `firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"` output (16/16 passing)
+- List of public APIs added/modified
+
+**Last commits:**
 State: build GREEN. `bash Tools/run-engine-tests.sh` passes 15/15 against the REAL TournamentEngine sources (3d's harness works; keep it). Emulator tests: `firebase-tests/tournaments/tournament.test.js` now 15/16 pass after the orchestrator fixed a compile error in `firestore.rules` (`?.`/`??` are not valid in rules; now `resource.data.get('coveredGameIds', []).size()`). Do not reintroduce them.
 Run emulator tests on YOUR OWN port (other agents collide on defaults). `firebase.local.json` already exists here (uncommitted, firestore port 8381): `firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"`.
 Tasks, in order (commit after each):
