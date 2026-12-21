@@ -37,8 +37,13 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
     // MARK: - Permission Request
     
     func requestPermissions() async -> Bool {
-        let authorized = await center.requestAuthorization(options: [.alert, .sound])
-        return authorized
+        do {
+            let authorized = try await center.requestAuthorization(options: [.alert, .sound])
+            return authorized
+        } catch {
+            print("Failed to request notification permissions: \(error)")
+            return false
+        }
     }
     
     // MARK: - Scheduling
@@ -96,9 +101,6 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
         
         // Combine base date with reminder time
         var calendar = Calendar.current
-        calendar.componentUnits = [.year, .month, .day, .hour, .minute]
-        
-        // Set the time components on the base date
         var resultComponents = calendar.dateComponents([.year, .month, .day], from: baseDate)
         resultComponents.hour = hour
         resultComponents.minute = minute

@@ -40,16 +40,12 @@ struct FriendsFeedView: View {
                     .listRowSeparator(.hidden)
                 } else if viewModel.entries.isEmpty {
                     EmptyStateView(
-                        message: "No friend activity yet",
-                        description: "When your friends log matches, they'll appear here"
+                        title: "No friend activity yet",
+                        message: "When your friends log matches, they'll appear here"
                     )
                 } else {
                     ForEach(viewModel.entries) { entry in
-                        NavigationLink {
-                            MatchDetail(match: entry.match)
-                        } label: {
-                            FriendMatchRow(entry: entry)
-                        }
+                        FriendMatchRow(entry: entry)
                     }
                 }
             }
@@ -71,23 +67,23 @@ struct FriendsFeedView: View {
     
     let avatar = AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue")
     let match1 = Match(
-        mode: .versus,
-        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         participantIds: ["user1", "user2"],
         participants: [],
         gameId: "chess",
         gameTitle: "Chess",
+        mode: .versus,
+        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         playedAt: Date().addingTimeInterval(-3600),
         createdBy: "user1"
     )
     
     let match2 = Match(
-        mode: .versus,
-        result: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
         participantIds: ["user3", "user4"],
         participants: [],
         gameId: "catan",
         gameTitle: "Catan",
+        mode: .versus,
+        result: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
         playedAt: Date().addingTimeInterval(-7200),
         createdBy: "user3"
     )
@@ -97,5 +93,5 @@ struct FriendsFeedView: View {
         FriendFeedEntry(match: match2, primaryActorName: "Sam", primaryActorAvatar: avatar, secondaryActorName: "Jordan")
     ]
     
-    return FriendsFeedView(viewModel: viewModel)
+    FriendsFeedView(viewModel: viewModel)
 }

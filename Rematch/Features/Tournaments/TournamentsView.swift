@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 
 struct TournamentsView: View {
     @State private var selectedSegment = 0
@@ -106,11 +107,10 @@ struct TournamentsView: View {
 }
 
 /// View model for tournaments list
-@Observable
-final class TournamentsViewModel {
-    var tournaments: [Tournament] = []
-    var isLoading: Bool = false
-    var showCreateSheet: Bool = false
+final class TournamentsViewModel: ObservableObject {
+    @Published var tournaments: [Tournament] = []
+    @Published var isLoading: Bool = false
+    @Published var showCreateSheet: Bool = false
     
     let repository: TournamentRepository
     let createViewModel: TournamentCreateViewModel

@@ -6,13 +6,13 @@
 //
 
 import SwiftUI
+import Combine
 
 /// View model for friends feed section
-@Observable
-final class FriendsFeedSectionViewModel {
-    var entries: [FriendFeedEntry] = []
-    var isLoading: Bool = false
-    var errorMessage: String?
+final class FriendsFeedSectionViewModel: ObservableObject {
+    @Published var entries: [FriendFeedEntry] = []
+    @Published var isLoading: Bool = false
+    @Published var errorMessage: String?
     
     private let fetchFriendsFeed: @Sendable ([String], String) async throws -> [Match]
     private let fetchUserName: @Sendable (String) async throws -> String
@@ -74,17 +74,13 @@ struct FriendsFeedSection: View {
                 }
             } else if viewModel.entries.isEmpty {
                 EmptyStateView(
-                    message: "No friend activity",
-                    description: "Your friends haven't logged any matches yet"
+                    title: "No friend activity",
+                    message: "Your friends haven't logged any matches yet"
                 )
             } else {
-                // Show top 3-5 entries with "See all" button
+                // Show top 3-5 entries (no navigation for now - MatchDetail not implemented)
                 ForEach(Array(viewModel.entries.prefix(5)), { entry in
-                    NavigationLink {
-                        MatchDetail(match: entry.match)
-                    } label: {
-                        FriendMatchRow(entry: entry)
-                    }
+                    FriendMatchRow(entry: entry)
                 })
                 
                 if viewModel.entries.count > 5, let onSeeAll = onSeeAllTapped {
@@ -116,12 +112,12 @@ struct FriendsFeedSection: View {
     // Add preview data
     let avatar = AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue")
     let match = Match(
-        mode: .versus,
-        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         participantIds: ["user1", "user2"],
         participants: [],
         gameId: "chess",
         gameTitle: "Chess",
+        mode: .versus,
+        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         playedAt: Date().addingTimeInterval(-3600),
         createdBy: "user1"
     )
@@ -130,7 +126,7 @@ struct FriendsFeedSection: View {
         FriendFeedEntry(match: match, primaryActorName: "Shawn", primaryActorAvatar: avatar, secondaryActorName: "Alex")
     ]
     
-    return FriendsFeedSection(viewModel: viewModel)
+    FriendsFeedSection(viewModel: viewModel)
 }
 
 #Preview("Friends Feed Section - Empty") {
@@ -141,5 +137,5 @@ struct FriendsFeedSection: View {
         currentUserId: "user1"
     )
     
-    return FriendsFeedSection(viewModel: viewModel)
+    FriendsFeedSection(viewModel: viewModel)
 }

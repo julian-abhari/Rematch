@@ -8,6 +8,7 @@
 
 import Foundation
 import SwiftUI
+import Combine
 
 /// Protocol for game selection - enables swapping implementations
 protocol GameSelectorProtocol {
@@ -31,7 +32,7 @@ final class TournamentGameSelector: GameSelectorProtocol {
     
     private func seedGames() {
         // Seed with common games for tournament selection
-        let sampleGames = [
+        let sampleGames: [(String, GameKind, GameMode)] = [
             ("Chess", .board, .versus),
             ("Mario Kart 8", .video, .versus),
             ("Catan", .board, .versus),
@@ -77,7 +78,7 @@ struct TournamentGamePickerView: View {
     @ObservedObject var viewModel: TournamentCreateViewModel
     
     var body: some View {
-        Section("Games") {
+        Section {
             ForEach(viewModel.selectedGames) { game in
                 HStack {
                     Text(game.title)
@@ -93,10 +94,12 @@ struct TournamentGamePickerView: View {
             
             if viewModel.selectedGames.isEmpty {
                 EmptyStateView(
-                    message: "No games selected",
-                    description: "Add games to your tournament"
+                    title: "No games selected",
+                    message: "Add games to your tournament"
                 )
             }
+        } header: {
+            Text("Games")
         } footer: {
             Button("Add Game") {
                 viewModel.showGamePicker = true
@@ -106,15 +109,14 @@ struct TournamentGamePickerView: View {
 }
 
 /// View model for tournament creation with game selection
-@Observable
-final class TournamentCreateViewModel {
-    var title: String = ""
-    var selectedParticipants: [String] = []  // User IDs
-    var selectedGames: [Game] = []
-    var scheduledDate: Date?
-    var recurrence: Recurrence = .none
-    var reminderTime: ReminderTime?
-    var showGamePicker: Bool = false
+final class TournamentCreateViewModel: ObservableObject {
+    @Published var title: String = ""
+    @Published var selectedParticipants: [String] = []  // User IDs
+    @Published var selectedGames: [Game] = []
+    @Published var scheduledDate: Date?
+    @Published var recurrence: Recurrence = .none
+    @Published var reminderTime: ReminderTime?
+    @Published var showGamePicker: Bool = false
     
     private let gameSelector: TournamentGameSelector
     

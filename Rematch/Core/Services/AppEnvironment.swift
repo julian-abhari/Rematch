@@ -273,10 +273,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
         
         if !tournament.history.isEmpty {
             data["history"] = tournament.history.map { entry in
-                var dict: [String: Any] = ["round": entry.round]
-                if let completedAt = entry.completedAt {
-                    dict["completedAt"] = Timestamp(date: completedAt)
-                }
+                var dict: [String: Any] = ["round": entry.round, "completedAt": Timestamp(date: entry.completedAt)]
                 if let winners = entry.winnerUids {
                     dict["winnerUids"] = winners
                 }

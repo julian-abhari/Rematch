@@ -16,7 +16,7 @@ struct FriendMatchRow: View {
             DinoAvatarView(
                 config: entry.primaryActorAvatar,
                 expression: .happy,  // Default expression for friend matches
-                size: .small
+                size: 30
             )
             
             // Text description
@@ -64,12 +64,12 @@ struct FriendMatchRow: View {
     )
     
     let match = Match(
-        mode: .versus,
-        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         participantIds: ["user1", "user2"],
         participants: [],
         gameId: "chess",
         gameTitle: "Chess",
+        mode: .versus,
+        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
         playedAt: Date().addingTimeInterval(-3600 * 2),
         createdBy: "user1"
     )
@@ -94,12 +94,12 @@ struct FriendMatchRow: View {
     )
     
     let match = Match(
-        mode: .versus,
-        result: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
         participantIds: ["user1", "user2"],
         participants: [],
         gameId: "catan",
         gameTitle: "Catan",
+        mode: .versus,
+        result: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
         playedAt: Date().addingTimeInterval(-86400),
         createdBy: "user2"
     )

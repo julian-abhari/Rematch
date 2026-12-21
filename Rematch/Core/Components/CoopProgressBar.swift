@@ -121,6 +121,10 @@ struct ProgressRow: View {
 
 #Preview("Progress Row") {
     let match = Match(
+        participantIds: ["user1", "user2"],
+        participants: [],
+        gameId: "stardew-valley",
+        gameTitle: "Stardew Valley",
         mode: .coop,
         result: MatchResult(
             type: .progress,
@@ -128,10 +132,6 @@ struct ProgressRow: View {
             progressPercent: 65,
             progressLabel: "Chapter 8 of 14"
         ),
-        participantIds: ["user1", "user2"],
-        participants: [],
-        gameId: "stardew-valley",
-        gameTitle: "Stardew Valley",
         playedAt: Date().addingTimeInterval(-86400 * 2),
         createdBy: "user1"
     )
