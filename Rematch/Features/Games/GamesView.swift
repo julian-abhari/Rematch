@@ -169,11 +169,11 @@ struct GamesView: View {
         for match in matches {
             guard match.gameId == gameId else { continue }
             
-            // Check if user won
-            if let winnerIds = match.winnerIds, winnerIds.contains(uid) {
+            // Check if user won (using result.winnerUids)
+            if let winnerUids = match.result.winnerUids, winnerUids.contains(uid) {
                 wins += 1
-            } else if match.participantIds.contains(uid) {
-                // User participated but didn't win (loss for versus games)
+            } else if match.participantIds.contains(uid) && match.mode == .versus {
+                // User participated in versus game but didn't win (loss)
                 losses += 1
             }
         }
