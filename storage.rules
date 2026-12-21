@@ -11,10 +11,11 @@ service firebase.storage {
     // ==== matches ====
     // Helper function to check if user can read match media
     function canReadMatchMedia(matchId) {
-      let matchData = get(/databases/$(database)/documents/matches/$(matchId)).data;
+      let matchDoc = get(/databases/$(database)/documents/matches/$(matchId));
+      let matchData = matchDoc.exists ? matchDoc.data : {};
       return request.auth != null && 
              (request.auth.uid in matchData.participantIds ||
-              request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds);
+              (matchDoc.exists && request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds));
     }
     
     // Match media - readable by participants and their friends, writable by authenticated users

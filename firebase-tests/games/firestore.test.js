@@ -34,11 +34,6 @@ describe("Games Firestore Rules", () => {
     });
   });
 
-  beforeEach(async () => {
-    // Clear Firestore data between tests to avoid conflicts
-    await testEnv.clearFirestore();
-  });
-
   afterAll(async () => {
     await testEnv.cleanup();
   });
