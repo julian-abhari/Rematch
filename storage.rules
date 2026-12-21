@@ -8,16 +8,19 @@ service firebase.storage {
 
     // Cross-service reads: Storage rules can read Firestore documents.
     function matchData(matchId) {
-      return firestore.get(/databases/(default)/documents/matches/$(matchId)).data;
+      let doc = firestore.get(/databases/(default)/documents/matches/$(matchId));
+      return doc.exists ? doc.data : { participantIds: [] };
     }
-    function myProfile() {
-      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    function userProfile(uid) {
+      let doc = firestore.get(/databases/(default)/documents/users/$(uid));
+      return doc.exists ? doc.data : { friendIds: [] };
     }
     function isParticipant(matchId) {
       return signedIn() && request.auth.uid in matchData(matchId).participantIds;
     }
     function isFriendOfParticipant(matchId) {
-      return signedIn() && myProfile().friendIds.hasAny(matchData(matchId).participantIds);
+      let profile = userProfile(request.auth.uid);
+      return signedIn() && profile.friendIds != null && profile.friendIds.hasAny(matchData(matchId).participantIds);
     }
     function validMedia() {
       return request.resource.size < 60 * 1024 * 1024
@@ -26,11 +29,18 @@ service firebase.storage {
     }
 
     // ==== games ====
+    // Helper to safely get game document data (returns null if doc doesn't exist)
+    function gameDoc(gameId) {
+      let doc = firestore.get(/databases/(default)/documents/games/$(gameId));
+      return doc.exists ? doc.data : { createdBy: null };
+    }
+
     // Cover photo: readable by any signed-in user; written once by the game's creator.
     match /games/{gameId}/cover.jpg {
       allow read: if signedIn();
       allow create: if signedIn()
-        && firestore.get(/databases/(default)/documents/games/$(gameId)).data.createdBy == request.auth.uid
+        && gameDoc(gameId).createdBy != null
+        && gameDoc(gameId).createdBy == request.auth.uid
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow update, delete: if false;
