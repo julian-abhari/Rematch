@@ -66,37 +66,42 @@ final class TournamentMatchCoordinator {
             return nil
         }
         
-        // STEP 3: Compute new state purely (idempotent - always derives from current matches)
+        // STEP 3: Compute new state purely from ALL counted matches (idempotent recompute)
         let oldCoveredGameIds = tournament.coveredGameIds
         let oldStatus = tournament.status
         
-        // Update coveredGameIds from ALL counted matches (idempotent recompute)
-        tournament.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
-        
-        // Check if tournament should complete or revert
-        let allGamesCovered = tournament.gameIds.allSatisfy { tournament.coveredGameIds.contains($0) }
-        var wasCompleted = false
-        
-        if allGamesCovered && tournament.status == .ongoing {
-            // Tournament just completed
-            tournament.status = .completed
-            tournament.completedAt = Date()
-            wasCompleted = true
+        // Fetch ALL counted matches for this round to compute proper winner determination
+        let allCountedMatches = allMatchesSnapshot.documents.compactMap { document -> Match? in
+            guard let data = document.data(),
+                  let resultDict = data["result"] as? [String: Any],
+                  let typeRaw = resultDict["type"] as? String,
+                  let resultType = MatchResult.Kind(rawValue: typeRaw),
+                  TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)),
+                  let gameId = data["gameId"] as? String else { return nil }
             
-            // Add history entry with winner info from the match being saved
-            let winnerUids: [String]? = switch match.result.type {
-            case .win: match.result.winnerUids
-            case .draw, .coopWin, .coopLoss, .progress: nil
-            }
-            
-            let historyEntry = TournamentHistoryEntry(
-                round: tournament.round,
-                completedAt: Date(),
-                winnerUids: winnerUids
+            // Reconstruct match for winner determination
+            let participantIds = data["participantIds"] as? [String] ?? []
+            return Match(
+                id: document.documentID,
+                participantIds: participantIds,
+                mode: .versus,  // Default - would need proper mode field in match schema
+                result: MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil),
+                createdBy: "",
+                tournamentId: tournamentId,
+                tournamentRound: round,
+                gameId: gameId
             )
-            tournament.history.append(historyEntry)
-            
-        } else if !allGamesCovered && tournament.status == .completed && isDelete {
+        }
+        
+        // Use the proper winner determination from ALL counted matches
+        let updateResult = TournamentEngine.computeTournamentState(from: allCountedMatches, for: tournament)
+        tournament = updateResult.tournament
+        
+        let wasCompleted = updateResult.wasCompleted
+        
+        // Handle reversion on delete
+        if !tournament.gameIds.allSatisfy { tournament.coveredGameIds.contains($0) } && 
+           oldStatus == .completed && isDelete {
             // If deleting a match uncovered games, revert to ongoing
             tournament.status = .ongoing
             tournament.completedAt = nil

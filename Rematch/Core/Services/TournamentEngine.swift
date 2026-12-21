@@ -31,12 +31,8 @@ enum TournamentEngine {
         }
     }
     
-    /// Apply a counted match result to a tournament
-    /// - Parameters:
-    ///   - tournament: Current tournament state
-    ///   - matchResult: The match result (must be a counted result)
-    ///   - gameId: The game ID of the match
-    /// - Returns: Updated tournament with coveredGameIds updated, possibly completed
+    /// Apply a counted match result to a tournament (DEPRECATED - use computeTournamentState instead)
+    /// This is kept for backwards compatibility but internally delegates to the proper winner determination
     static func applyCountedMatch(
         to tournament: Tournament,
         matchResult: MatchResult,
@@ -44,59 +40,164 @@ enum TournamentEngine {
     ) -> TournamentUpdateResult {
         precondition(isCountedResult(matchResult), "Only counted results should be passed to applyCountedMatch")
         
-        var updated = tournament
-        var wasCompleted = false
-        var winnerUids: [String]? = nil
-        var message: String? = nil
+        // For backwards compatibility, we create a minimal match and compute full state
+        let dummyMatch = Match(
+            id: UUID().uuidString,
+            participantIds: [],
+            mode: .versus,
+            result: matchResult,
+            createdBy: "",
+            tournamentId: tournament.id,
+            tournamentRound: tournament.round,
+            gameId: gameId
+        )
         
-        // Add game to covered list if not already there
-        if !updated.coveredGameIds.contains(gameId) {
-            updated.coveredGameIds.append(gameId)
+        return computeTournamentState(from: [dummyMatch], for: tournament)
+    }
+    
+    /// Compute complete tournament state from ALL counted matches in the round.
+    /// This is IDEMPOTENT: calling it with the same set of matches always produces the same result.
+    /// 
+    /// Winner determination: Per-player win tally across ALL counted matches of the round.
+    /// - The winner is the player with the MOST wins across all games they played.
+    /// - A tie ("Draw — rematch?") only occurs when two or more players have EQUAL highest win counts.
+    /// - Co-op wins (coopWin) count as a win for BOTH participants in that match.
+    /// - Co-op losses (coopLoss) do NOT count toward anyone's win tally.
+    /// - Draw results do NOT add to anyone's win tally (no winner in that game).
+    /// - Progress results are ignored entirely.
+    /// 
+    /// - Parameters:
+    ///   - matches: ALL counted matches for the current tournament round
+    ///   - tournament: Current tournament state (used for gameIds, participantIds)
+    /// - Returns: Updated tournament with coveredGameIds and winner determined from all matches
+    static func computeTournamentState(
+        from matches: [Match],
+        for tournament: Tournament
+    ) -> TournamentUpdateResult {
+        // Filter to only counted matches for this tournament round
+        let countedMatches = matches.filter { match in
+            match.tournamentId == tournament.id &&
+            match.tournamentRound == tournament.round &&
+            isCountedResult(match.result)
         }
+        
+        // Compute coveredGameIds from all counted matches (idempotent)
+        let coveredFromMatches = Set(countedMatches.compactMap { $0.gameId })
+        var updated = tournament
+        updated.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
         
         // Check if tournament is now complete (all games covered)
         let allGamesCovered = updated.gameIds.allSatisfy { updated.coveredGameIds.contains($0) }
+        let wasCompleted = allGamesCovered && updated.status == .ongoing
         
         if allGamesCovered && updated.status == .ongoing {
-            // Tournament completes!
+            // Tournament completes! Determine winner from per-player tally
             updated.status = .completed
             updated.completedAt = Date()
-            wasCompleted = true
             
-            // Determine winner/tie based on match result
-            switch matchResult.type {
-            case .win:
-                winnerUids = matchResult.winnerUids
-            case .draw:
-                // Tie - no winner, suggest rematch
-                message = "Draw — rematch?"
-                winnerUids = nil
-            case .coopWin:
-                // In co-op, both participants win together
-                winnerUids = nil  // Co-op doesn't have a single winner
-                message = "Team victory!"
-            case .coopLoss:
-                // Co-op loss doesn't determine tournament winner
-                message = "Team defeat — try again?"
-            case .progress:
-                fatalError("Progress should not reach this code path")
-            }
-            
-            // Add to history
-            let historyEntry = TournamentHistoryEntry(
+            let winnerResult = determineWinner(from: countedMatches, participants: updated.participantIds)
+            updated.history.append(TournamentHistoryEntry(
                 round: updated.round,
                 completedAt: Date(),
-                winnerUids: winnerUids
+                winnerUids: winnerResult.winnerUids
+            ))
+            
+            return TournamentUpdateResult(
+                tournament: updated,
+                wasCompleted: true,
+                winnerUids: winnerResult.winnerUids,
+                message: winnerResult.message
             )
-            updated.history.append(historyEntry)
         }
         
         return TournamentUpdateResult(
             tournament: updated,
-            wasCompleted: wasCompleted,
-            winnerUids: winnerUids,
-            message: message
+            wasCompleted: false,
+            winnerUids: nil,
+            message: nil
         )
+    }
+    
+    /// WinnerResult contains the winner determination from all counted matches
+    struct WinnerResult {
+        var winnerUids: [String]?  // nil means tie/draw, or co-op (both win)
+        var message: String?       // "Draw — rematch?" or "Team victory!" etc.
+        var playerWinTallies: [String: Int]  // For debugging/testing
+    }
+    
+    /// Determine tournament winner from ALL counted matches using per-player win tallies.
+    /// Returns the player(s) with the most wins across all games.
+    /// - Returns: WinnerResult with winnerUids (nil for tie), optional message, and tallies
+    static func determineWinner(
+        from matches: [Match],
+        participants: [String]
+    ) -> WinnerResult {
+        // Build per-player win tallies across ALL counted matches
+        var playerWinTallies: [String: Int] = [:]
+        
+        // Initialize all participants with 0 wins
+        for participant in participants {
+            playerWinTallies[participant] = 0
+        }
+        
+        // Tally wins from each counted match
+        for match in matches {
+            guard isCountedResult(match.result) else { continue }
+            
+            switch match.result.type {
+            case .win:
+                // Winner(s) get a win point
+                if let winners = match.result.winnerUids {
+                    for winnerId in winners {
+                        playerWinTallies[winnerId, default: 0] += 1
+                    }
+                }
+            case .draw:
+                // Draw: no one gets a win point (tie in this game, but doesn't affect overall tally)
+                break
+            case .coopWin:
+                // Co-op win: ALL participants get a win point (team victory)
+                for participantId in match.participantIds {
+                    playerWinTallies[participantId, default: 0] += 1
+                }
+            case .coopLoss:
+                // Co-op loss: no one gets a win point (team defeat)
+                break
+            case .progress:
+                // Progress doesn't count (shouldn't reach here due to filter)
+                break
+            }
+        }
+        
+        // Find the highest win count
+        let maxWins = playerWinTallies.values.max() ?? 0
+        
+        // Find all players with the highest win count
+        let topPlayers = playerWinTallies.filter { $0.value == maxWins }.map { $0.key }
+        
+        // Determine winner/tie
+        if maxWins == 0 {
+            // No wins at all (all draws or co-op losses)
+            return WinnerResult(
+                winnerUids: nil,
+                message: "Draw — rematch?",
+                playerWinTallies: playerWinTallies
+            )
+        } else if topPlayers.count == 1 {
+            // Single winner
+            return WinnerResult(
+                winnerUids: topPlayers,
+                message: nil,
+                playerWinTallies: playerWinTallies
+            )
+        } else {
+            // Tie between multiple players with equal wins
+            return WinnerResult(
+                winnerUids: nil,
+                message: "Draw — rematch?",
+                playerWinTallies: playerWinTallies
+            )
+        }
     }
     
     /// Recompute tournament state after a match is deleted
