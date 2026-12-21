@@ -60,3 +60,8 @@ Written by the orchestrator. The previous agent ran out of context. Its work is 
 - No push, no PRs, don't touch other worktrees. Commit often. No `Co-Authored-By` line or Claude/AI attribution in commit messages. Don't touch signing, bundle ID or deployment target.
 - Context is the constraint: commit after each step, keep reads targeted, don't re-read big files.
 - Finish with `worker_done`: build tail, emulator test output, `git log --oneline`, public API summary, anything unfinished.
+
+---
+## UPDATE 2 from orchestrator (Agent 2c stopped at ~69% context) — read this first
+Build is GREEN at the latest commit. Agent 2c was working on the emulator tests (`firebase-tests/games/*.test.js` and `storage.rules` were rewritten) — run them first to see where they stand: `npm install --prefix firebase-tests` then `firebase emulators:exec --only firestore,storage "npm test --prefix firebase-tests"`; fix remaining failures (test setup: one `initializeTestEnvironment` per file with a unique projectId, clear data between tests; fix rules only if a test reveals a real bug).
+Then: (1) My Games union (library docs ∪ games from my matches via `MatchRepository` protocol) — check whether it exists in `FirestoreGameRepository`/`GamesView`; implement if not; (2) previews + empty/loading/error + VoiceOver sweep over the new views; (3) verify `GamePicker`/`MediaPicker` public APIs match this file. Wrap up at ~65% context (commit, update this file, worker_done).
