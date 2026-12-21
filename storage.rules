@@ -6,21 +6,29 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    // Cross-service reads: Storage rules can read Firestore documents.
-    function matchData(matchId) {
-      let doc = firestore.get(/databases/(default)/documents/matches/$(matchId));
-      return doc.exists ? doc.data : { participantIds: [] };
+    // Cross-service reads: Storage rules can read Firestore documents with
+    // firestore.exists() / firestore.get(). A missing document means DENY.
+    function matchPath(matchId) {
+      return /databases/(default)/documents/matches/$(matchId);
     }
-    function userProfile(uid) {
-      let doc = firestore.get(/databases/(default)/documents/users/$(uid));
-      return doc.exists ? doc.data : { friendIds: [] };
+    function userPath(uid) {
+      return /databases/(default)/documents/users/$(uid);
     }
+    function gamePath(gameId) {
+      return /databases/(default)/documents/games/$(gameId);
+    }
+
     function isParticipant(matchId) {
-      return signedIn() && request.auth.uid in matchData(matchId).participantIds;
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && request.auth.uid in firestore.get(matchPath(matchId)).data.participantIds;
     }
     function isFriendOfParticipant(matchId) {
-      let profile = userProfile(request.auth.uid);
-      return signedIn() && profile.friendIds != null && profile.friendIds.hasAny(matchData(matchId).participantIds);
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && firestore.exists(userPath(request.auth.uid))
+        && firestore.get(userPath(request.auth.uid)).data.friendIds
+             .hasAny(firestore.get(matchPath(matchId)).data.participantIds);
     }
     function validMedia() {
       return request.resource.size < 60 * 1024 * 1024
@@ -29,18 +37,12 @@ service firebase.storage {
     }
 
     // ==== games ====
-    // Helper to safely get game document data (returns null if doc doesn't exist)
-    function gameDoc(gameId) {
-      let doc = firestore.get(/databases/(default)/documents/games/$(gameId));
-      return doc.exists ? doc.data : { createdBy: null };
-    }
-
     // Cover photo: readable by any signed-in user; written once by the game's creator.
     match /games/{gameId}/cover.jpg {
       allow read: if signedIn();
       allow create: if signedIn()
-        && gameDoc(gameId).createdBy != null
-        && gameDoc(gameId).createdBy == request.auth.uid
+        && firestore.exists(gamePath(gameId))
+        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid
         && request.resource.size < 10 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow update, delete: if false;
