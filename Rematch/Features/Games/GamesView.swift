@@ -95,15 +95,13 @@ struct GamesView: View {
         isLoading = true
         
         do {
-            // Get library games from repository
-            let libraryGames = try await appEnv.gameRepository.getLibraryGames(
-                uid: appEnv.authState.currentUid ?? "demo"
+            // Get "My Games" - union of library games and games from matches
+            let myGamesList = try await appEnv.gameRepository.getMyGames(
+                uid: appEnv.authState.currentUid ?? "demo",
+                matchRepository: appEnv.matchRepository
             )
             
-            // In real implementation, also fetch games from matches
-            // For now, use library games
-            
-            let gameRecords = await calculateRecords(for: libraryGames)
+            let gameRecords = await calculateRecords(for: myGamesList)
             
             await MainActor.run {
                 myGames = gameRecords
