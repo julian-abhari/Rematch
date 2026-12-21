@@ -47,8 +47,8 @@ final class TournamentMatchCoordinator {
         
         // Compute which games are covered from ALL counted matches (idempotent)
         let coveredFromMatches = Set(allMatchesSnapshot.documents.compactMap { document -> String? in
-            guard let d = document.data(),
-                  let resultDict = d["result"] as? [String: Any],
+            let d = document.data()
+            guard let resultDict = d["result"] as? [String: Any],
                   let typeRaw = resultDict["type"] as? String,
                   let resultType = MatchResult.Kind(rawValue: typeRaw),
                   TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)),
@@ -120,14 +120,14 @@ final class TournamentMatchCoordinator {
                    currentCovered.sorted() == tournament.coveredGameIds.sorted() &&
                    currentStatus == tournament.status.rawValue {
                     // No change needed - someone else already made this update (idempotent)
-                    return
+                    return nil
                 }
                 
                 // Write the updated tournament data
                 var tournamentData = try? self.encodeTournament(tournament)
                 guard var tournamentData = tournamentData else {
                     errorPointer?.pointee = NSError(domain: "TournamentMatchCoordinator", code: 500, userInfo: [NSLocalizedDescriptionKey: "Failed to encode tournament"])
-                    return
+                    return nil
                 }
                 tournamentData["id"] = tournament.id.isEmpty ? tournamentRef.documentID : tournament.id
                 transaction.setData(tournamentData, forDocument: tournamentRef)
@@ -136,11 +136,12 @@ final class TournamentMatchCoordinator {
                 if wasCompleted && tournament.recurrence != .none {
                     let nextRound = TournamentEngine.rearmRecurringTournament(tournament)
                     var nextData = try? self.encodeTournament(nextRound)
-                    guard var nextData = nextData else { return }
+                    guard var nextData = nextData else { return nil }
                     nextData["id"] = nextRound.id
                     let nextRef = self.db.collection("tournaments").document(nextRound.id)
                     transaction.setData(nextData, forDocument: nextRef)
                 }
+                return nil
             }
         }
         

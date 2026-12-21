@@ -138,9 +138,7 @@ struct TournamentDetailView: View {
     }
     
     private func formatDate(_ date: Date) -> String {
-        // Use modern SwiftUI date formatting instead of DateFormatter
-        Text(date, format: .dateTime.month().day())
-            .stringRepresentation
+        date.formatted(.dateTime.month().day())
     }
     
     /// Helper to display match result text
