@@ -32,7 +32,9 @@ enum TournamentEngine {
     }
     
     /// Apply a counted match result to a tournament (DEPRECATED - use computeTournamentState instead)
-    /// This is kept for backwards compatibility but internally delegates to the proper winner determination
+    /// This is kept for backwards compatibility with incremental updates.
+    /// Note: Winner determination in this method uses only the single match result (not a full tally).
+    /// For proper per-player winner tallies, use computeTournamentState(from:for:) with all matches.
     static func applyCountedMatch(
         to tournament: Tournament,
         matchResult: MatchResult,
@@ -40,19 +42,67 @@ enum TournamentEngine {
     ) -> TournamentUpdateResult {
         precondition(isCountedResult(matchResult), "Only counted results should be passed to applyCountedMatch")
         
-        // For backwards compatibility, we create a minimal match and compute full state
-        let dummyMatch = Match(
-            id: UUID().uuidString,
-            participantIds: [],
-            mode: .versus,
-            result: matchResult,
-            createdBy: "",
-            tournamentId: tournament.id,
-            tournamentRound: tournament.round,
-            gameId: gameId
-        )
+        var updated = tournament
+        var wasCompleted = false
+        var winnerUids: [String]? = nil
+        var message: String? = nil
         
-        return computeTournamentState(from: [dummyMatch], for: tournament)
+        // Add game to covered list if not already there
+        if !updated.coveredGameIds.contains(gameId) {
+            updated.coveredGameIds.append(gameId)
+        }
+        
+        // Check if tournament is now complete (all games covered)
+        let allGamesCovered = updated.gameIds.allSatisfy { updated.coveredGameIds.contains($0) }
+        
+        if allGamesCovered && updated.status == .ongoing {
+            // Tournament completes!
+            updated.status = .completed
+            updated.completedAt = Date()
+            wasCompleted = true
+            
+            // Determine winner/tie based on match result (single-match determination for backwards compat)
+            switch matchResult.type {
+            case .win:
+                winnerUids = matchResult.winnerUids
+            case .draw:
+                // Tie - no winner, suggest rematch
+                message = "Draw — rematch?"
+                winnerUids = nil
+            case .coopWin:
+                // In co-op, both participants win together
+                winnerUids = nil  // Co-op doesn't have a single winner
+                message = "Team victory!"
+            case .coopLoss:
+                // Co-op loss doesn't determine tournament winner
+                message = "Team defeat — try again?"
+            case .progress:
+                fatalError("Progress should not reach this code path")
+            }
+            
+            // Add to history
+            let historyEntry = TournamentHistoryEntry(
+                round: updated.round,
+                completedAt: Date(),
+                winnerUids: winnerUids
+            )
+            updated.history.append(historyEntry)
+        }
+        
+        return TournamentUpdateResult(
+            tournament: updated,
+            wasCompleted: wasCompleted,
+            winnerUids: winnerUids,
+            message: message
+        )
+    }
+    
+    /// Match data for winner determination (simplified structure from Firestore)
+    struct RawMatchData {
+        let gameId: String
+        let resultType: MatchResult.Kind
+        let winnerUids: [String]?
+        let participantIds: [String]
     }
     
     /// Compute complete tournament state from ALL counted matches in the round.
@@ -67,22 +117,15 @@ enum TournamentEngine {
     /// - Progress results are ignored entirely.
     /// 
     /// - Parameters:
-    ///   - matches: ALL counted matches for the current tournament round
+    ///   - rawMatches: Raw match data for all counted matches in the round
     ///   - tournament: Current tournament state (used for gameIds, participantIds)
     /// - Returns: Updated tournament with coveredGameIds and winner determined from all matches
     static func computeTournamentState(
-        from matches: [Match],
+        from rawMatches: [RawMatchData],
         for tournament: Tournament
     ) -> TournamentUpdateResult {
-        // Filter to only counted matches for this tournament round
-        let countedMatches = matches.filter { match in
-            match.tournamentId == tournament.id &&
-            match.tournamentRound == tournament.round &&
-            isCountedResult(match.result)
-        }
-        
         // Compute coveredGameIds from all counted matches (idempotent)
-        let coveredFromMatches = Set(countedMatches.compactMap { $0.gameId })
+        let coveredFromMatches = Set(rawMatches.compactMap { $0.gameId })
         var updated = tournament
         updated.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
         
@@ -95,7 +138,7 @@ enum TournamentEngine {
             updated.status = .completed
             updated.completedAt = Date()
             
-            let winnerResult = determineWinner(from: countedMatches, participants: updated.participantIds)
+            let winnerResult = determineWinner(from: rawMatches, participants: updated.participantIds)
             updated.history.append(TournamentHistoryEntry(
                 round: updated.round,
                 completedAt: Date(),
@@ -129,7 +172,7 @@ enum TournamentEngine {
     /// Returns the player(s) with the most wins across all games.
     /// - Returns: WinnerResult with winnerUids (nil for tie), optional message, and tallies
     static func determineWinner(
-        from matches: [Match],
+        from rawMatches: [RawMatchData],
         participants: [String]
     ) -> WinnerResult {
         // Build per-player win tallies across ALL counted matches
@@ -141,13 +184,11 @@ enum TournamentEngine {
         }
         
         // Tally wins from each counted match
-        for match in matches {
-            guard isCountedResult(match.result) else { continue }
-            
-            switch match.result.type {
+        for match in rawMatches {
+            switch match.resultType {
             case .win:
                 // Winner(s) get a win point
-                if let winners = match.result.winnerUids {
+                if let winners = match.winnerUids {
                     for winnerId in winners {
                         playerWinTallies[winnerId, default: 0] += 1
                     }

@@ -70,31 +70,28 @@ final class TournamentMatchCoordinator {
         let oldCoveredGameIds = tournament.coveredGameIds
         let oldStatus = tournament.status
         
-        // Fetch ALL counted matches for this round to compute proper winner determination
-        let allCountedMatches = allMatchesSnapshot.documents.compactMap { document -> Match? in
-            guard let data = document.data(),
-                  let resultDict = data["result"] as? [String: Any],
+        // Extract raw match data for winner determination (per-player win tally across ALL matches)
+        let rawMatchData = allMatchesSnapshot.documents.compactMap { document -> TournamentEngine.RawMatchData? in
+            let data = document.data()
+            guard let resultDict = data["result"] as? [String: Any],
                   let typeRaw = resultDict["type"] as? String,
                   let resultType = MatchResult.Kind(rawValue: typeRaw),
                   TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)),
                   let gameId = data["gameId"] as? String else { return nil }
             
-            // Reconstruct match for winner determination
             let participantIds = data["participantIds"] as? [String] ?? []
-            return Match(
-                id: document.documentID,
-                participantIds: participantIds,
-                mode: .versus,  // Default - would need proper mode field in match schema
-                result: MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil),
-                createdBy: "",
-                tournamentId: tournamentId,
-                tournamentRound: round,
-                gameId: gameId
+            let winnerUids = resultDict["winnerUids"] as? [String]
+            
+            return TournamentEngine.RawMatchData(
+                gameId: gameId,
+                resultType: resultType,
+                winnerUids: winnerUids,
+                participantIds: participantIds
             )
         }
         
-        // Use the proper winner determination from ALL counted matches
-        let updateResult = TournamentEngine.computeTournamentState(from: allCountedMatches, for: tournament)
+        // Use the proper winner determination from ALL counted matches (per-player tally)
+        let updateResult = TournamentEngine.computeTournamentState(from: rawMatchData, for: tournament)
         tournament = updateResult.tournament
         
         let wasCompleted = updateResult.wasCompleted
