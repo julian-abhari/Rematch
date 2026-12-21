@@ -14,10 +14,12 @@ echo "=== Compiling TournamentEngine tests with real source files ==="
 swiftc -o /tmp/engine-tests \
     "$REMATCH_DIR/Core/Models/DinoTypes.swift" \
     "$REMATCH_DIR/Core/Models/MatchResult.swift" \
+    "$REMATCH_DIR/Core/Models/MediaItem.swift" \
     "$REMATCH_DIR/Core/Models/Tournament.swift" \
     "$REMATCH_DIR/Core/Models/Match.swift" \
     "$REMATCH_DIR/Core/Services/TournamentEngine.swift" \
-    "$SCRIPT_DIR/TournamentEngineTests.swift"
+    "$SCRIPT_DIR/TournamentEngineTests.swift" \
+    "$SCRIPT_DIR/main.swift"
 
 echo "=== Running tests ==="
 /tmp/engine-tests
