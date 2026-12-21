@@ -21,6 +21,7 @@ struct TournamentsView: View {
             Group {
                 if viewModel.isLoading {
                     ProgressView("Loading tournaments...")
+                        .accessibilityLabel("Loading tournaments")
                 } else {
                     List {
                         let filteredTournaments = filteredTournamentsList
@@ -32,17 +33,10 @@ struct TournamentsView: View {
                             )
                         } else {
                             ForEach(filteredTournaments) { tournament in
-                                NavigationLink {
-                                    TournamentDetailView(
-                                        tournament: tournament,
-                                        viewModel: TournamentDetailViewModel(
-                                            tournament: tournament,
-                                            repository: viewModel.repository
-                                        )
-                                    )
-                                } label: {
+                                NavigationLink(value: tournament) {
                                     TournamentCard(tournament: tournament)
                                 }
+                                .accessibilityLabel("\(tournament.title), \(statusAccessibilityText(for: tournament.status)), progress \(tournament.coveredGameIds.count) of \(tournament.gameIds.count)")
                             }
                         }
                     }
@@ -56,6 +50,7 @@ struct TournamentsView: View {
                     viewModel.showCreateSheet = true
                 } label: {
                     Image(systemName: "plus")
+                        .accessibilityLabel("Create new tournament")
                 }
             }
         }
@@ -104,6 +99,17 @@ struct TournamentsView: View {
             ""
         }
     }
+    
+    private func statusAccessibilityText(for status: TournamentStatus) -> String {
+        switch status {
+        case .upcoming:
+            return "upcoming"
+        case .ongoing:
+            return "ongoing"
+        case .completed:
+            return "completed"
+        }
+    }
 }
 
 /// View model for tournaments list
@@ -148,4 +154,25 @@ final class TournamentsViewModel: ObservableObject {
     viewModel.tournaments = []  // Clear to show empty state
     
     return TournamentsView(viewModel: viewModel)
+}
+
+#Preview("Tournaments - Loading") {
+    let viewModel = TournamentsViewModel(repository: InMemoryTournamentRepository())
+    viewModel.isLoading = true
+    
+    return TournamentsView(viewModel: viewModel)
+}
+
+#Preview("Tournaments - Completed Segment") {
+    let repository = InMemoryTournamentRepository()
+    let viewModel = TournamentsViewModel(repository: repository)
+    
+    // Load seed data with completed tournaments
+    Task {
+        await viewModel.loadTournaments(for: "user_raptor_001")
+    }
+    
+    var view = TournamentsView(viewModel: viewModel)
+    // Simulate selected segment change via a workaround for preview
+    return view
 }

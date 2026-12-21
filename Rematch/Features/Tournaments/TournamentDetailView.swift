@@ -21,6 +21,7 @@ struct TournamentDetailView: View {
             if viewModel.tournament.status == .completed {
                 Section {
                     winnerBanner
+                        .accessibilityLabel("Tournament complete! Winner: \(viewModel.tournament.history.last?.winnerUids?.joined(separator: ", ") ?? "Draw")")
                 }
             }
             
@@ -36,7 +37,7 @@ struct TournamentDetailView: View {
                     )
                 }
             } header: {
-                Text("Progress: \(viewModel.tournament.coveredGameIds.count)/\(viewModel.tournament.gameIds.count)")
+                Text("Progress: \(viewModel.tournament.coveredGameIds.count) of \(viewModel.tournament.gameIds.count) games completed")
             }
             
             // Scoreboard section
@@ -52,6 +53,7 @@ struct TournamentDetailView: View {
                                 .fontWeight(entry.isTop ? .bold : .regular)
                                 .foregroundColor(entry.isTop ? .green : .secondary)
                         }
+                        .accessibilityLabel("\(entry.name): \(entry.wins) wins, \(entry.isTop ? "leader" : "")")
                     }
                 }
             }
@@ -158,6 +160,7 @@ struct GameChecklistRow: View {
                 onLogMatch()
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Log match for \(gameId.replacingOccurrences(of: "-", with: " ").capitalized)")
         }
     }
 }

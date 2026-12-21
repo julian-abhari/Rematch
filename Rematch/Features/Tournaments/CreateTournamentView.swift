@@ -26,6 +26,7 @@ struct CreateTournamentView: View {
                 Section("Title") {
                     TextField("Tournament name", text: $viewModel.title)
                         .autocapitalization(.words)
+                        .accessibilityLabel("Tournament name")
                 }
                 
                 // Participants section
@@ -37,6 +38,7 @@ struct CreateTournamentView: View {
                     Button("Add Friend") {
                         // Would open friend picker
                     }
+                    .accessibilityLabel("Add a friend as participant")
                 } header: { Text("Participants") } footer: {
                     Text("Select at least 2 participants")
                 }
@@ -55,6 +57,7 @@ struct CreateTournamentView: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundColor(.red)
                             }
+                            .accessibilityLabel("Remove \(game.title) from tournament")
                         }
                     }
                     
@@ -66,6 +69,7 @@ struct CreateTournamentView: View {
                     Button("Add Game") {
                         viewModel.showGamePicker = true
                     }
+                    .accessibilityLabel("Add a game to the tournament")
                 } header: { Text("Games") } footer: {
                     Text("Select games for the tournament")
                 }

@@ -61,6 +61,7 @@ struct FriendsFeedSection: View {
             if viewModel.isLoading {
                 ProgressView("Loading friend activity...")
                     .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Loading friend activity")
             } else if let errorMessage = viewModel.errorMessage {
                 VStack(spacing: 8) {
                     Text("Couldn't load friend activity")
@@ -71,6 +72,7 @@ struct FriendsFeedSection: View {
                         }
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityLabel("Retry loading friend activity")
                 }
             } else if viewModel.entries.isEmpty {
                 EmptyStateView(
@@ -88,6 +90,7 @@ struct FriendsFeedSection: View {
                         onSeeAll()
                     }
                     .foregroundColor(.accentColor)
+                    .accessibilityLabel("See all friend activity")
                 }
             }
         } header: {

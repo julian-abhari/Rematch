@@ -51,6 +51,7 @@ struct TournamentCard: View {
                 }
             }
             .frame(height: 6)
+            .accessibilityLabel("Progress: \(tournament.coveredGameIds.count) of \(tournament.gameIds.count) games completed")
             
             // Additional info (date, round, recurrence)
             if let scheduledDate = tournament.scheduledDate {

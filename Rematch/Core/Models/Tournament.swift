@@ -8,7 +8,7 @@
 import Foundation
 
 /// Tournament stored in Firestore
-struct Tournament: Codable, Identifiable {
+struct Tournament: Codable, Identifiable, Hashable {
     var id: String
     
     var participantIds: [String]
@@ -54,6 +54,16 @@ struct Tournament: Codable, Identifiable {
         self.history = history
         self.createdBy = createdBy
         self.createdAt = createdAt
+    }
+    
+    // MARK: - Hashable
+    
+    static func == (lhs: Tournament, rhs: Tournament) -> Bool {
+        lhs.id == rhs.id
+    }
+    
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }
 
