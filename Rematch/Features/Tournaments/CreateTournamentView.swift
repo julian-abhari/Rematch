@@ -29,7 +29,7 @@ struct CreateTournamentView: View {
                 }
                 
                 // Participants section
-                Section("Participants") {
+                Section {
                     ForEach(viewModel.selectedParticipants, id: \.self) { uid in
                         Text("Participant \(uid)")  // Would show actual names with friend lookup
                     }
@@ -37,12 +37,12 @@ struct CreateTournamentView: View {
                     Button("Add Friend") {
                         // Would open friend picker
                     }
-                } footer: {
+                } header: { Text("Participants") } footer: {
                     Text("Select at least 2 participants")
                 }
                 
                 // Games section (using TournamentGameSelector)
-                Section("Games") {
+                Section {
                     ForEach(viewModel.selectedGames, id: \.id) { game in
                         HStack {
                             Text(game.title)
@@ -66,7 +66,7 @@ struct CreateTournamentView: View {
                     Button("Add Game") {
                         viewModel.showGamePicker = true
                     }
-                } footer: {
+                } header: { Text("Games") } footer: {
                     Text("Select games for the tournament")
                 }
                 
@@ -78,7 +78,7 @@ struct CreateTournamentView: View {
                     ))
                     
                     if viewModel.scheduledDate != nil {
-                        DatePicker("Scheduled date", selection: $viewModel.scheduledDate!, in: Date()...)
+                        DatePicker("Scheduled date", selection: Binding(get: { viewModel.scheduledDate ?? Date() }, set: { viewModel.scheduledDate = $0 }), in: Date()...)
                             .datePickerStyle(.graphical)
                     }
                 }
@@ -105,16 +105,16 @@ struct CreateTournamentView: View {
                         if viewModel.reminderTime != nil {
                             HStack {
                                 Text("Hour")
-                                Picker("Hour", selection: $viewModel.reminderTime!.hour) {
+                                Picker("Hour", selection: Binding(get: { viewModel.reminderTime?.hour ?? 19 }, set: { viewModel.reminderTime = ReminderTime(hour: $0, minute: viewModel.reminderTime?.minute ?? 0) })) {
                                     ForEach(0..<24, id: \.self) { hour in
                                         Text("\(hour)").tag(hour)
                                     }
                                 }
                                 
                                 Text("Minute")
-                                Picker("Minute", selection: $viewModel.reminderTime!.minute) {
-                                    ForEach(0..<60, by: 5) { minute in
-                                        Text(String(format: "%02d", minute)).tag(minute)
+                                Picker("Minute", selection: Binding(get: { viewModel.reminderTime?.minute ?? 0 }, set: { viewModel.reminderTime = ReminderTime(hour: viewModel.reminderTime?.hour ?? 19, minute: $0) })) {
+                                    ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { (minute: Int) in
+                                        Text(minute < 10 ? "0\(minute)" : "\(minute)").tag(minute)
                                     }
                                 }
                             }

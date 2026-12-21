@@ -25,7 +25,7 @@ struct TournamentDetailView: View {
             }
             
             // Game checklist
-            Section("Games") {
+            Section {
                 ForEach(viewModel.tournament.gameIds, id: \.self) { gameId in
                     GameChecklistRow(
                         gameId: gameId,
