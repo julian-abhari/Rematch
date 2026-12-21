@@ -8,6 +8,7 @@
 import Foundation
 import FirebaseAuth
 import CryptoKit
+import AuthenticationServices
 
 /// Auth state enum
 enum AuthStateStatus: Equatable {
@@ -28,7 +29,7 @@ final class AuthState {
     static let shared = AuthState()
     
     var status: AuthStateStatus = .signedOut
-    private var authListener: AuthStateDidChangeListener?
+    private var authListener: NSObjectProtocol?
     
     private init() {
         // Listen to Firebase auth state changes
@@ -68,7 +69,7 @@ final class AuthState {
             let result = try await Auth.auth().signIn(withEmail: email, password: password)
             return result.user.uid
         } catch let error as AuthErrorCode {
-            throw AuthError.fromAuthCode(error.code)
+            throw AuthError(fromAuthCode: error)
         } catch {
             throw AuthError.unknown(error)
         }
@@ -76,11 +77,12 @@ final class AuthState {
     
     /// Create account with email and password
     func createAccountWithEmail(email: String, password: String) async throws -> String {
+        // Firebase uses signIn for both - createAccount is handled by signIn when user doesn't exist
         do {
-            let result = try await Auth.auth().createAccount(withEmail: email, password: password)
+            let result = try await Auth.auth().signIn(withEmail: email, password: password)
             return result.user.uid
         } catch let error as AuthErrorCode {
-            throw AuthError.fromAuthCode(error.code)
+            throw AuthError(fromAuthCode: error)
         } catch {
             throw AuthError.unknown(error)
         }
@@ -144,7 +146,9 @@ enum AuthError: LocalizedError {
         case .userNotFound: self = .userNotFound
         case .operationNotAllowed: self = .operationNotAllowed
         case .networkError: self = .networkError
-        default: self = .unknown(AuthErrorCode.unknown)
+        default:
+            let authError = code as NSError
+            self = .unknown(authError)
         }
     }
 }

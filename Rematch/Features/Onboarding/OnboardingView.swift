@@ -7,26 +7,26 @@
 
 import SwiftUI
 import FirebaseAuth
+import Observation
 
 struct OnboardingView: View {
     @State private var step = OnboardingStep.welcome
-    @Environment(AppEnvironment.self) var environment
+    @ObservedObject var environment: AppEnvironment
+    @State private var avatarConfig: AvatarConfig = AvatarConfig()
     
     var body: some View {
         NavigationStack {
-            Group {
-                switch step {
-                case .welcome:
-                    WelcomeView(step: $step)
-                case .auth:
-                    AuthView(step: $step)
-                case .avatar:
-                    AvatarBuilderView(step: $step, avatarConfig: $environment.avatarConfig)
-                case .userTag:
-                    UserTagView(step: $step, avatarConfig: environment.avatarConfig)
-                case .done:
-                    OnboardingCompleteView()
-                }
+            switch step {
+            case .welcome:
+                WelcomeView(step: $step)
+            case .auth:
+                AuthView(step: $step, environment: environment)
+            case .avatar:
+                AvatarBuilderView(step: $step, avatarConfig: $avatarConfig, environment: environment)
+            case .userTag:
+                UserTagView(step: $step, avatarConfig: avatarConfig, environment: environment)
+            case .done:
+                OnboardingCompleteView()
             }
         }
     }
@@ -85,10 +85,10 @@ struct AuthView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var isSignUp = false
-    @State private var error: String?
+    @State private var errorMessage: String?
     @State private var isLoading = false
     
-    @Environment(AppEnvironment.self) var environment
+    let environment: AppEnvironment
     
     var body: some View {
         VStack(spacing: 24) {
@@ -105,8 +105,8 @@ struct AuthView: View {
                 SecureField("Password", text: $password)
                     .textFieldStyle(RoundedBorderTextFieldStyle())
                 
-                if let error = error {
-                    Text(error)
+                if let errorMessage = errorMessage {
+                    Text(errorMessage)
                         .font(.caption)
                         .foregroundColor(.red)
                 }
@@ -134,7 +134,7 @@ struct AuthView: View {
             
             Button(action: {
                 isSignUp.toggle()
-                error = nil
+                errorMessage = nil
             }) {
                 Text(isSignUp ? "Already have an account? Sign In" : "Don't have an account? Sign Up")
                     .font(.subheadline)
@@ -148,7 +148,7 @@ struct AuthView: View {
     
     private func handleAuth() async {
         isLoading = true
-        error = nil
+        errorMessage = nil
         
         do {
             let uid: String
@@ -169,9 +169,9 @@ struct AuthView: View {
             step = .avatar
             
         } catch let authError as AuthError {
-            error = authError.errorDescription ?? "Authentication failed"
+            errorMessage = authError.errorDescription ?? "Authentication failed"
         } catch {
-            error = error.localizedDescription
+            errorMessage = error.localizedDescription
         }
         
         isLoading = false
@@ -183,6 +183,8 @@ struct AuthView: View {
 struct AvatarBuilderView: View {
     @Binding var step: OnboardingStep
     @Binding var avatarConfig: AvatarConfig
+    
+    let environment: AppEnvironment
     
     var body: some View {
         VStack(spacing: 24) {
@@ -248,13 +250,13 @@ struct UserTagView: View {
     @Binding var step: OnboardingStep
     let avatarConfig: AvatarConfig
     
+    let environment: AppEnvironment
+    
     @State private var displayName = ""
     @State private var userTag = ""
     @State private var isTagAvailable: Bool?
     @State private var isLoading = false
     @State private var error: String?
-    
-    @Environment(AppEnvironment.self) var environment
     
     var body: some View {
         VStack(spacing: 24) {
@@ -379,6 +381,5 @@ struct OnboardingCompleteView: View {
 // MARK: - Preview
 
 #Preview {
-    OnboardingView()
-        .environment(AppEnvironment(useInMemory: true))
+    OnboardingView(environment: AppEnvironment(useInMemory: true))
 }

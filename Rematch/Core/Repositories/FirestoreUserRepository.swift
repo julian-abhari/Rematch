@@ -45,13 +45,18 @@ final class FirestoreUserRepository: UserRepository {
             let usersDocRef = self.db.collection("users").document(uid)
             
             // Check if tag is taken
-            let usernamesDoc = transaction.getDocument(usernamesDocRef)
-            if usernamesDoc.exists {
-                errorPointer?.pointee = NSError(
-                    domain: "UserRepository",
-                    code: 1001,
-                    userInfo: [NSLocalizedDescriptionKey: "User tag already taken"]
-                )
+            do {
+                let usernamesDoc = try transaction.getDocument(usernamesDocRef)
+                if usernamesDoc.exists {
+                    errorPointer?.pointee = NSError(
+                        domain: "UserRepository",
+                        code: 1001,
+                        userInfo: [NSLocalizedDescriptionKey: "User tag already taken"]
+                    )
+                    return nil
+                }
+            } catch {
+                errorPointer?.pointee = error as NSError
                 return nil
             }
             
