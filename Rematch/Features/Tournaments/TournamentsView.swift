@@ -27,8 +27,8 @@ struct TournamentsView: View {
                         
                         if filteredTournaments.isEmpty {
                             EmptyStateView(
-                                message: emptyMessage,
-                                description: emptyDescription
+                                title: emptyMessage,
+                                message: emptyDescription.isEmpty ? nil : emptyDescription
                             )
                         } else {
                             ForEach(filteredTournaments) { tournament in
@@ -48,21 +48,21 @@ struct TournamentsView: View {
                     }
                 }
             }
-            .navigationTitle("Tournaments")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        viewModel.showCreateSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
+        }
+        .navigationTitle("Tournaments")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    viewModel.showCreateSheet = true
+                } label: {
+                    Image(systemName: "plus")
                 }
             }
-            .sheet(isPresented: $viewModel.showCreateSheet) {
-                CreateTournamentView(viewModel: viewModel.createViewModel) { tournament in
-                    Task {
-                        try? await viewModel.repository.createTournament(tournament)
-                    }
+        }
+        .sheet(isPresented: $viewModel.showCreateSheet) {
+            CreateTournamentView(viewModel: viewModel.createViewModel) { tournament in
+                Task {
+                    try? await viewModel.repository.createTournament(tournament)
                 }
             }
         }
