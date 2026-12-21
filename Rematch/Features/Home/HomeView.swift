@@ -194,6 +194,7 @@ struct MatchRow: View {
             .background(Color.secondary.opacity(0.05))
             .cornerRadius(8)
         }
+        .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText)")
     }
     
     private var matchResultText: String {
@@ -263,6 +264,7 @@ struct FriendMatchRow: View {
         .padding()
         .background(Color.secondary.opacity(0.05))
         .cornerRadius(8)
+        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Unknown Game")")
     }
     
     private var matchResultText: String {

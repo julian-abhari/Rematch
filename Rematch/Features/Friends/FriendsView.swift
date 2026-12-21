@@ -257,6 +257,7 @@ struct SearchResultCard: View {
                     .cornerRadius(8)
             }
             .disabled(isAdding)
+            .accessibilityLabel("Add \(user.displayName) as friend")
         }
         .padding()
         .background(Color.secondary.opacity(0.05))
@@ -339,6 +340,7 @@ struct FriendRequestCard: View {
                         .padding(8)
                 }
                 .disabled(isProcessing)
+                .accessibilityLabel("Accept friend request from \(request.fromUid)")
                 
                 Button(action: onDecline) {
                     Image(systemName: "xmark")
@@ -347,6 +349,7 @@ struct FriendRequestCard: View {
                         .padding(8)
                 }
                 .disabled(isProcessing)
+                .accessibilityLabel("Decline friend request from \(request.fromUid)")
             }
         }
         .padding()
@@ -413,6 +416,7 @@ struct FriendCard: View {
         .padding()
         .background(Color.secondary.opacity(0.05))
         .cornerRadius(12)
+        .accessibilityLabel("Friend: \(friend.displayName), @\(friend.userTag)")
     }
 }
 

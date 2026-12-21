@@ -35,6 +35,7 @@ struct EmptyStateView: View {
                 .font(.title2)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
             
             if let message = message {
                 Text(message)
@@ -53,6 +54,7 @@ struct EmptyStateView: View {
                         .background(Color.accentColor)
                         .cornerRadius(10)
                 }
+                .accessibilityHint("Taps to create new content")
             }
         }
         .padding()

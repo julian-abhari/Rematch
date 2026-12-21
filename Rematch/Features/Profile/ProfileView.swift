@@ -44,6 +44,7 @@ struct ProfileView: View {
                                     Image(systemName: "doc.on.doc")
                                         .font(.caption)
                                         .foregroundColor(.accentColor)
+                                        .accessibilityLabel("Copy user tag to clipboard")
                                 }
                             }
                             
@@ -200,6 +201,7 @@ struct ProfileMenuItem: View {
             .background(Color.secondary.opacity(0.05))
             .cornerRadius(10)
         }
+        .accessibilityLabel(title)
     }
 }
 
