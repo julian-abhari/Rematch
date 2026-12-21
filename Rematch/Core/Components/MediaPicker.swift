@@ -7,6 +7,7 @@
 
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct PendingMediaItem: Identifiable {
     let id = UUID()
@@ -23,6 +24,7 @@ struct MediaPicker: View {
     @Binding var items: [PendingMediaItem]
     @State private var selectedItems: [PhotosPickerItem] = []
     @State private var showingCamera = false
+    @State private var cameraUnavailable = false
     
     let maxSelection: Int
     
@@ -42,7 +44,7 @@ struct MediaPicker: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(Color.secondary.opacity(0.1))
-                .cornerRadius(8)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .onChange(of: selectedItems) { oldValue, newValue in
                 Task {
@@ -50,9 +52,9 @@ struct MediaPicker: View {
                 }
             }
             
-            // Camera button
+            // Camera button with guard for availability (B9 fix)
             Button {
-                showingCamera = true
+                checkAndShowCamera()
             } label: {
                 HStack {
                     Image(systemName: "camera")
@@ -61,8 +63,9 @@ struct MediaPicker: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(Color.secondary.opacity(0.1))
-                .cornerRadius(8)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            .disabled(cameraUnavailable)
             
             // Selected items preview
             if !items.isEmpty {
@@ -80,33 +83,44 @@ struct MediaPicker: View {
                 items.append(PendingMediaItem(url: url, type: type))
             }
         }
+        .onAppear {
+            // B9 fix: Check if camera is available (simulator doesn't have one)
+            cameraUnavailable = !UIImagePickerController.isSourceTypeAvailable(.camera)
+        }
+    }
+    
+    // B9 fix: Guard camera availability before showing picker
+    private func checkAndShowCamera() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            cameraUnavailable = true
+            return
+        }
+        showingCamera = true
     }
     
     private func loadSelectedMedia(_ newItems: [PhotosPickerItem]) async {
         for pickerItem in newItems {
             do {
+                // B9 fix: Determine type from supportedContentTypes before loading data
+                let supportedTypes = pickerItem.supportedContentTypes
+                let isVideo = supportedTypes.contains { $0.conforms(to: .movie) }
+                let type: PendingMediaItem.MediaType = isVideo ? .video : .photo
+                
+                // B9 fix: Get proper file extension from the content type
+                let fileExtension = supportedTypes.first?.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg")
+                
+                // Save to temporary location with proper extension (B9 fix: no extension-less files)
+                let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + fileExtension)
+                
                 if let data = try await pickerItem.loadTransferable(type: Data.self) {
-                    // Determine if photo or video
-                    let type: PendingMediaItem.MediaType = isVideo(data: data) ? .video : .photo
-                    
-                    // Save to temporary location
-                    let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                    
-                    if type == .video {
-                        // For video, we need to get the actual file URL
-                        if let url = try? await pickerItem.loadTransferable(type: URL.self) {
-                            try FileManager.default.copyItem(at: url, to: tempUrl)
-                        } else {
-                            // Fallback: save data directly for video
-                            try data.write(to: tempUrl)
-                        }
-                    } else {
-                        // For photos, save the data directly
-                        try data.write(to: tempUrl)
-                    }
-                    
-                    items.append(PendingMediaItem(url: tempUrl, type: type))
+                    // For photos, save the data directly
+                    try data.write(to: tempUrl)
+                } else if let url = try? await pickerItem.loadTransferable(type: URL.self) {
+                    // For videos from iCloud, copy the file
+                    try FileManager.default.copyItem(at: url, to: tempUrl)
                 }
+                
+                items.append(PendingMediaItem(url: tempUrl, type: type))
             } catch {
                 print("Failed to load media: \(error)")
             }
@@ -207,6 +221,8 @@ struct CameraPickerView: UIViewControllerRepresentable {
         let picker = UIImagePickerController()
         picker.delegate = context.coordinator
         picker.sourceType = .camera
+        // B9 fix: Set mediaTypes to allow both photo and video (was missing, causing video capture to fail)
+        picker.mediaTypes = [UTType.image.identifier, UTType.movie.identifier]
         return picker
     }
     

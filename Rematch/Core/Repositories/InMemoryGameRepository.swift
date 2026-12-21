@@ -165,4 +165,11 @@ final class InMemoryGameRepository: GameRepository {
         
         return games.sorted { $0.title < $1.title }
     }
+    
+    func setCoverPath(gameId: String, path: String) async throws {
+        if var game = games[gameId] {
+            game.coverPhotoPath = path
+            games[gameId] = game
+        }
+    }
 }

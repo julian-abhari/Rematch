@@ -110,12 +110,13 @@ final class FirestoreGameRepository: GameRepository {
         )
     }
     
-    /// Search games by title prefix (typeahead)
+    /// Search games by title prefix (typeahead) - B11 fix: correct prefix search
     func searchGames(query: String, limit: Int) async throws -> [Game] {
         guard !query.isEmpty else { return [] }
         
-        let lowerQuery = query.lowercased()
-        let prefixEnd = String(lowerQuery.prefix(1)) + "\u{F8FF}"
+        let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        // B11 fix: Use exact prefix (lowerQuery + "\u{F8FF}") instead of first char only
+        let prefixEnd = lowerQuery + "\u{F8FF}"
         
         let snapshot = try await db.collection("games")
             .whereField("titleLower", isGreaterThanOrEqualTo: lowerQuery)
