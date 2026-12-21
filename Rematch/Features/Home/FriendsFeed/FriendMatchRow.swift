@@ -107,7 +107,7 @@ struct FriendMatchRow: View {
     let entry = FriendFeedEntry(
         match: match,
         primaryActorName: "Alex",
-        primaryAvatarConfig: avatar,
+        primaryActorAvatar: avatar,
         secondaryActorName: "Sam"
     )
     
