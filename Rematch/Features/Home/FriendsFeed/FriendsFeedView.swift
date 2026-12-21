@@ -58,40 +58,10 @@ struct FriendsFeedView: View {
 }
 
 #Preview("Friends Feed - Full Screen") {
-    let viewModel = FriendsFeedSectionViewModel(
+    FriendsFeedView(viewModel: FriendsFeedSectionViewModel(
         fetchFriendsFeed: { _, _ in [] },
         fetchUserName: { _ in "Test User" },
         fetchUserAvatar: { _ in AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue") },
         currentUserId: "user1"
-    )
-    
-    let avatar = AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue")
-    let match1 = Match(
-        participantIds: ["user1", "user2"],
-        participants: [],
-        gameId: "chess",
-        gameTitle: "Chess",
-        mode: .versus,
-        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
-        playedAt: Date().addingTimeInterval(-3600),
-        createdBy: "user1"
-    )
-    
-    let match2 = Match(
-        participantIds: ["user3", "user4"],
-        participants: [],
-        gameId: "catan",
-        gameTitle: "Catan",
-        mode: .versus,
-        result: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
-        playedAt: Date().addingTimeInterval(-7200),
-        createdBy: "user3"
-    )
-    
-    viewModel.entries = [
-        FriendFeedEntry(match: match1, primaryActorName: "Shawn", primaryActorAvatar: avatar, secondaryActorName: "Alex"),
-        FriendFeedEntry(match: match2, primaryActorName: "Sam", primaryActorAvatar: avatar, secondaryActorName: "Jordan")
-    ]
-    
-    FriendsFeedView(viewModel: viewModel)
+    ))
 }

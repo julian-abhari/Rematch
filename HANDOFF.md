@@ -31,3 +31,7 @@ Note: `Firestore.runTransaction` closures are NON-throwing; wrap every throwing 
 - No push, no PRs, don't touch other worktrees. Commit often. No `Co-Authored-By` line or Claude/AI attribution in commit messages. Don't touch signing, bundle ID or deployment target.
 - Context is the constraint: commit after each step, keep reads targeted.
 - Finish with `worker_done`: build tail, unit + emulator test output, `git log --oneline`, public API summary, anything unfinished.
+
+---
+## UPDATE from orchestrator (Agent 3b stopped at ~70% context) — read this first
+The FriendsFeed compile errors are fixed. The build still FAILS, now in `Rematch/Features/Tournaments/TournamentsView.swift` around lines 21-23: "generic parameter 'C'/'R' could not be inferred" and "cannot convert ProgressView<Text, EmptyView> to TableColumn" — SwiftUI is treating a builder expression as a `Table`/`TableColumn`; most likely a stray or mistyped construct (e.g. a `Table`/`Picker`/`ForEach` with a wrong closure shape, a missing `Group`/`VStack`, or an unintended `ProgressView` as a direct child of a Table). Rewrite that section with a simple `List`/`ScrollView` + `VStack` and small subviews with explicit types. Rebuild until green, commit, then continue the remaining list above (tests: `Tools/TournamentEngineTests.swift`, emulator tests, acceptance case, previews/accessibility). Wrap up at ~70% context.

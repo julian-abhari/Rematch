@@ -79,9 +79,9 @@ struct FriendsFeedSection: View {
                 )
             } else {
                 // Show top 3-5 entries (no navigation for now - MatchDetail not implemented)
-                ForEach(Array(viewModel.entries.prefix(5)), { entry in
+                ForEach(Array(viewModel.entries.prefix(5))) { entry in
                     FriendMatchRow(entry: entry)
-                })
+                }
                 
                 if viewModel.entries.count > 5, let onSeeAll = onSeeAllTapped {
                     Button("See all") {
@@ -102,40 +102,19 @@ struct FriendsFeedSection: View {
 }
 
 #Preview("Friends Feed Section - With Data") {
-    let viewModel = FriendsFeedSectionViewModel(
+    FriendsFeedSection(viewModel: FriendsFeedSectionViewModel(
         fetchFriendsFeed: { _, _ in [] },
         fetchUserName: { _ in "Test User" },
         fetchUserAvatar: { _ in AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue") },
         currentUserId: "user1"
-    )
-    
-    // Add preview data
-    let avatar = AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue")
-    let match = Match(
-        participantIds: ["user1", "user2"],
-        participants: [],
-        gameId: "chess",
-        gameTitle: "Chess",
-        mode: .versus,
-        result: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
-        playedAt: Date().addingTimeInterval(-3600),
-        createdBy: "user1"
-    )
-    
-    viewModel.entries = [
-        FriendFeedEntry(match: match, primaryActorName: "Shawn", primaryActorAvatar: avatar, secondaryActorName: "Alex")
-    ]
-    
-    FriendsFeedSection(viewModel: viewModel)
+    ))
 }
 
 #Preview("Friends Feed Section - Empty") {
-    let viewModel = FriendsFeedSectionViewModel(
+    FriendsFeedSection(viewModel: FriendsFeedSectionViewModel(
         fetchFriendsFeed: { _, _ in [] },
         fetchUserName: { _ in "Test User" },
         fetchUserAvatar: { _ in AvatarConfig(species: .raptor, outfit: "casual", expression: .happy, colorway: "blue") },
         currentUserId: "user1"
-    )
-    
-    FriendsFeedSection(viewModel: viewModel)
+    ))
 }

@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import Combine
 
 struct TournamentDetailView: View {
     @ObservedObject var viewModel: TournamentDetailViewModel
@@ -62,11 +63,8 @@ struct TournamentDetailView: View {
                         .foregroundColor(.secondary)
                 } else {
                     ForEach(viewModel.matches) { match in
-                        NavigationLink {
-                            MatchDetail(match: match)
-                        } label: {
-                            MatchRow(match: match)
-                        }
+                        Text("\(match.gameTitle ?? "Unknown Game"): \(match.result.type.rawValue)")
+                            .foregroundColor(.secondary)
                     }
                 }
             }
@@ -111,7 +109,7 @@ struct TournamentDetailView: View {
         HStack(spacing: 12) {
             Image(systemName: "trophy.fill")
                 .font(.title2)
-                .foregroundColor(.gold)
+                .foregroundColor(.yellow)
             
             VStack(alignment: .leading, spacing: 4) {
                 Text("Tournament Complete!")
@@ -165,11 +163,10 @@ struct GameChecklistRow: View {
 }
 
 /// View model for tournament detail
-@Observable
-final class TournamentDetailViewModel {
-    var tournament: Tournament
-    var matches: [Match] = []
-    var participantScores: [(uid: String, name: String, wins: Int, isTop: Bool)] = []
+final class TournamentDetailViewModel: ObservableObject {
+    @Published var tournament: Tournament
+    @Published var matches: [Match] = []
+    @Published var participantScores: [(uid: String, name: String, wins: Int, isTop: Bool)] = []
     
     private let repository: TournamentRepository
     
