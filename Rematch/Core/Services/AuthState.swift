@@ -37,14 +37,16 @@ final class AuthState {
         // Listen to Firebase auth state changes
         authListener = Auth.auth().addStateDidChangeListener { [weak self] _, user in
             Task { @MainActor in
-                self?.status = user != nil ? .signedIn(uid: user.uid) : .signedOut
+                self?.status = user.map { .signedIn(uid: $0.uid) } ?? .signedOut
             }
         }
     }
     
     deinit {
-        if let listener = authListener {
-            Auth.auth().removeStateDidChangeListener(listener)
+        Task { @MainActor in
+            if let listener = authListener {
+                Auth.auth().removeStateDidChangeListener(listener)
+            }
         }
     }
     
@@ -56,8 +58,13 @@ final class AuthState {
         var result = ""
         for _ in 0..<32 {
             var randomValue: UInt8 = 0
-            SecRandomCopyBytes(kSecRandomDefault, 1, &randomValue)
-            result.append(letters[Int(randomValue) % letters.count])
+            let status = SecRandomCopyBytes(kSecRandomDefault, 1, &randomValue)
+            if status == errSecSuccess {
+                let index = Int(randomValue) % letters.count
+                if let idx = letters.index(letters.startIndex, offsetBy: index, limitedBy: letters.endIndex) {
+                    result.append(letters[idx])
+                }
+            }
         }
         return result
     }
@@ -82,8 +89,11 @@ final class AuthState {
             let result = try await Auth.auth().signIn(withEmail: email, password: password)
             return result.user.uid
         } catch {
-            let authCode = AuthErrorCode(_nsError: error as NSError)
-            throw AuthError(fromAuthCode: authCode)
+            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
+                throw AuthError(fromAuthCode: authCode)
+            } else {
+                throw AuthError.unknown(error)
+            }
         }
     }
     
@@ -93,8 +103,11 @@ final class AuthState {
             let result = try await Auth.auth().createUser(withEmail: email, password: password)
             return result.user.uid
         } catch {
-            let authCode = AuthErrorCode(_nsError: error as NSError)
-            throw AuthError(fromAuthCode: authCode)
+            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
+                throw AuthError(fromAuthCode: authCode)
+            } else {
+                throw AuthError.unknown(error)
+            }
         }
     }
     

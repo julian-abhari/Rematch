@@ -123,7 +123,7 @@ final class InMemoryFriendRepository: FriendRepository {
     }
     
     func getPendingRequests(uid: String) async throws -> [FriendRequest] {
-        friendRequests.values.filter { $0.toUid == uid && $0.status == FriendRequestStatus.pending }
+        friendRequests.values.filter { $0.toUid == uid && $0.status == .pending }
     }
     
     func acceptFriendRequest(requestId: String) async throws {
@@ -137,7 +137,7 @@ final class InMemoryFriendRepository: FriendRepository {
         }
         
         // Update status
-        request.status = FriendRequestStatus.accepted
+        request.status = .accepted
         friendRequests[requestId] = request
         
         // Create friendship pair (both directions)
@@ -146,7 +146,7 @@ final class InMemoryFriendRepository: FriendRepository {
     
     func declineFriendRequest(requestId: String) async throws {
         guard var request = friendRequests[requestId] else { return }
-        request.status = FriendRequestStatus.declined
+        request.status = .declined
         friendRequests[requestId] = request
     }
     

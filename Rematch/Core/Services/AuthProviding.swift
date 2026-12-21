@@ -20,44 +20,51 @@ protocol AuthProviding {
 
 /// Firebase implementation of AuthProviding
 final class FirebaseAuthProvider: AuthProviding {
-    private let authState: AuthState
-    
-    init(authState: AuthState) {
-        self.authState = authState
-    }
-    
     var currentUserUid: String? {
-        authState.currentUid
+        Auth.auth().currentUser?.uid
     }
     
     var isSignedIn: Bool {
-        authState.isSignedIn
+        Auth.auth().currentUser != nil
     }
     
     func signInWithEmail(email: String, password: String) async throws -> String {
-        try await authState.signInWithEmail(email: email, password: password)
+        do {
+            let result = try await Auth.auth().signIn(withEmail: email, password: password)
+            return result.user.uid
+        } catch {
+            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
+                throw AuthError(fromAuthCode: authCode)
+            } else {
+                throw AuthError.unknown(error)
+            }
+        }
     }
     
     func createUserWithEmail(email: String, password: String, displayName: String?) async throws -> String {
-        let uid = try await authState.createAccountWithEmail(email: email, password: password)
-        
-        // Update display name if provided
-        if let displayName = displayName {
-            guard let user = Auth.auth().currentUser else {
-                throw AuthError.unknown(NSError(domain: "Auth", code: -1, userInfo: [NSLocalizedDescriptionKey: "No user after sign-up"]))
+        do {
+            let result = try await Auth.auth().createUser(withEmail: email, password: password)
+            let uid = result.user.uid
+            
+            // Update display name if provided
+            if let displayName = displayName {
+                let profileChangeRequest = result.user.createProfileChangeRequest()
+                profileChangeRequest.displayName = displayName
+                try await profileChangeRequest.commitChanges()
             }
             
-            let profileChangeRequest = user.createProfileChangeRequest()
-            profileChangeRequest.displayName = displayName
-            
-            try await profileChangeRequest.commitChanges()
+            return uid
+        } catch {
+            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
+                throw AuthError(fromAuthCode: authCode)
+            } else {
+                throw AuthError.unknown(error)
+            }
         }
-        
-        return uid
     }
     
     func signOut() throws {
-        try authState.signOut()
+        try Auth.auth().signOut()
     }
 }
 

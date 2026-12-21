@@ -6,19 +6,20 @@
 //
 
 import Foundation
+import SwiftUI
+import Combine
 
 /// App-wide environment with injectable dependencies
-@Observable
-final class AppEnvironment {
+final class AppEnvironment: ObservableObject {
     // Repositories
-    var userRepository: UserRepository
-    var friendRepository: FriendRepository
-    var gameRepository: GameRepository
-    var matchRepository: MatchRepository
-    var tournamentRepository: TournamentRepository
+    @Published var userRepository: UserRepository
+    @Published var friendRepository: FriendRepository
+    @Published var gameRepository: GameRepository
+    @Published var matchRepository: MatchRepository
+    @Published var tournamentRepository: TournamentRepository
     
     // Services
-    var storageService: StorageService
+    @Published var storageService: StorageService
 
     // Auth provider (protocol-based for testing)
     let authProvider: AuthProviding

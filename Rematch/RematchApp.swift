@@ -21,12 +21,11 @@ struct RematchApp: App {
 /// Root view with auth gate
 struct RootView: View {
     @EnvironmentObject var environment: AppEnvironment
-    @StateObject private var authState = AuthState.shared
     
     var body: some View {
         Group {
             // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
-            if !authState.isSignedIn {
+            if !environment.authProvider.isSignedIn {
                 OnboardingView(environment: environment)
             } else {
                 TabNavigationView()
@@ -74,7 +73,7 @@ struct TabNavigationView: View {
                 }
         }
         .sheet(isPresented: $showNewMatchSheet) {
-            NewMatchSheet()
+            NewMatchSheet(environment: environment)
         }
     }
 }
