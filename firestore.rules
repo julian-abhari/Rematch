@@ -8,24 +8,19 @@ service cloud.firestore {
       return request.auth != null;
     }
     
-    /// Get current user's document
-    function me() {
-      return get(/databases/$(db)/documents/users/$(request.auth.uid)).data;
-    }
-    
     /// Check if authenticated user is a participant in the document
     function isParticipant(d) {
       return signedIn() && request.auth.uid in d.participantIds;
     }
     
-    /// Check if authenticated user is a friend of any participant
-    function friendOfParticipant(d) {
-      return signedIn() && me().friendIds.hasAny(d.participantIds);
+    /// Check if authenticated user is a friend of any participant (safe - checks existence first)
+    function hasFriendAccess(d) {
+      return signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid)) && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.friendIds.hasAny(d.participantIds);
     }
     
-    /// Check if participant IDs only contain the user and their friends
-    function onlyMeAndFriends(ids) {
-      return ids.removeAll([request.auth.uid]).hasOnly(me().friendIds);
+    /// Check if participant IDs only contain the user and their friends (safe - checks existence first)
+    function canAddParticipants(ids) {
+      return signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid)) && ids.removeAll([request.auth.uid]).hasOnly(get(/databases/$(db)/documents/users/$(request.auth.uid)).data.friendIds);
     }
     
     // User profiles
@@ -48,8 +43,10 @@ service cloud.firestore {
     // Friend requests
     match /friendRequests/{id} {
       allow create: if signedIn() && request.resource.data.fromUid == request.auth.uid;
-      allow read, update: if signedIn() &&
+      allow read: if signedIn() &&
         (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+      allow update: if signedIn() && 
+        resource.data.toUid == request.auth.uid;
     }
     
     // Global game catalog
@@ -61,17 +58,21 @@ service cloud.firestore {
     
     // Matches - participants and their friends can read, participants can write
     match /matches/{id} {
-      allow read: if isParticipant(resource.data) || friendOfParticipant(resource.data);
+      allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
       allow create: if isParticipant(request.resource.data)
-                    && onlyMeAndFriends(request.resource.data.participantIds);
-      allow update, delete: if isParticipant(resource.data);
+                    && canAddParticipants(request.resource.data.participantIds);
+      allow update: if isParticipant(resource.data) && (
+                        request.resource.data.participantIds == resource.data.participantIds || 
+                        canAddParticipants(request.resource.data.participantIds)
+                    );
+      allow delete: if isParticipant(resource.data);
     }
     
     // Tournaments - participants and their friends can read, participants can write
     match /tournaments/{id} {
-      allow read: if isParticipant(resource.data) || friendOfParticipant(resource.data);
+      allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
       allow create: if isParticipant(request.resource.data)
-                    && onlyMeAndFriends(request.resource.data.participantIds);
+                    && canAddParticipants(request.resource.data.participantIds);
       allow update, delete: if isParticipant(resource.data);
     }
   }
