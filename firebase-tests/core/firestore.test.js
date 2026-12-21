@@ -211,7 +211,7 @@ describe("Firestore Security Rules", () => {
       const daveCtx = testEnv.authenticatedContext("dave");
 
       await assertOperationSucceeds(
-        db(daveCtx).collection("friendRequests").doc("dave_new_request").set({
+        db(daveCtx).collection("friendRequests").doc("dave_bob").set({
           fromUid: "dave",
           toUid: "bob",
           status: "pending",
@@ -431,5 +431,94 @@ describe("Firestore Security Rules", () => {
         db(carolCtx).collection("matches").doc("m1").delete()
       );
     });
+  });
+});
+
+// ---- friendIds hardening (review finding: owner could write arbitrary friendIds) ----
+describe("friendIds can only grow via an ACCEPTED friend request", () => {
+  async function seed(requests = {}) {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const d = ctx.firestore();
+      await d.collection("users").doc("alice").set({ displayName: "Alice", friendIds: ["bob"] });
+      await d.collection("users").doc("bob").set({ displayName: "Bob", friendIds: ["alice"] });
+      await d.collection("users").doc("carol").set({ displayName: "Carol", friendIds: [] });
+      await d.collection("users").doc("dave").set({ displayName: "Dave", friendIds: [] });
+      for (const [id, data] of Object.entries(requests)) {
+        await d.collection("friendRequests").doc(id).set(data);
+      }
+    });
+  }
+
+  it("user cannot add a stranger to their own friendIds (no request)", async () => {
+    await seed();
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationFails(alice.collection("users").doc("alice").update({ friendIds: ["bob", "carol"] }));
+  });
+
+  it("user cannot add someone with only a PENDING request", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "pending" } });
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationFails(alice.collection("users").doc("alice").update({ friendIds: ["bob", "carol"] }));
+  });
+
+  it("user cannot add someone whose request was DECLINED", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "declined" } });
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationFails(alice.collection("users").doc("alice").update({ friendIds: ["bob", "carol"] }));
+  });
+
+  it("user can add the counterpart of an ACCEPTED request (appended)", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "accepted" } });
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationSucceeds(alice.collection("users").doc("alice").update({ friendIds: ["bob", "carol"] }));
+  });
+
+  it("sender can mirror the accepter into their own friendIds after acceptance", async () => {
+    await seed({ dave_alice: { fromUid: "dave", toUid: "alice", status: "accepted" } });
+    const dave = db(testEnv.authenticatedContext("dave"));
+    await assertOperationSucceeds(dave.collection("users").doc("dave").update({ friendIds: ["alice"] }));
+  });
+
+  it("accepted request does not let a THIRD user add someone else", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "accepted" } });
+    const dave = db(testEnv.authenticatedContext("dave"));
+    await assertOperationFails(dave.collection("users").doc("dave").update({ friendIds: ["alice"] }));
+  });
+
+  it("cannot add two friends at once, even if both are accepted", async () => {
+    await seed({
+      carol_alice: { fromUid: "carol", toUid: "alice", status: "accepted" },
+      dave_alice: { fromUid: "dave", toUid: "alice", status: "accepted" },
+    });
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationFails(alice.collection("users").doc("alice").update({ friendIds: ["bob", "carol", "dave"] }));
+  });
+
+  it("user can unfriend (remove from own friendIds)", async () => {
+    await seed();
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationSucceeds(alice.collection("users").doc("alice").update({ friendIds: [] }));
+  });
+
+  it("user cannot edit another user's friendIds", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "accepted" } });
+    const carol = db(testEnv.authenticatedContext("carol"));
+    await assertOperationFails(carol.collection("users").doc("alice").update({ friendIds: ["bob", "carol"] }));
+  });
+
+  it("other profile fields stay owner-writable without touching friendIds", async () => {
+    await seed();
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationSucceeds(alice.collection("users").doc("alice").update({ displayName: "Alice B" }));
+  });
+
+  it("requester cannot self-accept; non-recipient cannot change request; fromUid/toUid are immutable", async () => {
+    await seed({ carol_alice: { fromUid: "carol", toUid: "alice", status: "pending" } });
+    const carol = db(testEnv.authenticatedContext("carol"));
+    const alice = db(testEnv.authenticatedContext("alice"));
+    await assertOperationFails(carol.collection("friendRequests").doc("carol_alice").update({ status: "accepted" }));
+    await assertOperationFails(alice.collection("friendRequests").doc("carol_alice").update({ status: "accepted", toUid: "dave" }));
+    await assertOperationSucceeds(alice.collection("friendRequests").doc("carol_alice").update({ status: "accepted" }));
   });
 });

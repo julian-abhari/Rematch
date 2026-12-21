@@ -33,6 +33,27 @@ service cloud.firestore {
       return canAddParticipants(ids) && ids.removeAll([request.auth.uid]).size() >= 1;
     }
     
+    /// A friendRequest between a and b exists in either direction and is accepted
+    function acceptedBetween(a, b) {
+      return (exists(/databases/$(db)/documents/friendRequests/$(a + '_' + b))
+                && get(/databases/$(db)/documents/friendRequests/$(a + '_' + b)).data.status == 'accepted')
+          || (exists(/databases/$(db)/documents/friendRequests/$(b + '_' + a))
+                && get(/databases/$(db)/documents/friendRequests/$(b + '_' + a)).data.status == 'accepted');
+    }
+
+    /// Owner may not give themselves arbitrary friends
+    function friendIdsChangeAllowed(uid) {
+      let oldIds = resource.data.get('friendIds', []);
+      let newIds = request.resource.data.get('friendIds', []);
+      return newIds == oldIds
+          || (newIds.size() < oldIds.size() && oldIds.toSet().hasAll(newIds.toSet()))
+          || (oldIds.size() == 0 && newIds.size() == 1
+              && acceptedBetween(uid, newIds[0]))
+          || (oldIds.size() > 0 && newIds.size() == oldIds.size() + 1
+              && newIds[0:oldIds.size()] == oldIds
+              && acceptedBetween(uid, newIds[oldIds.size()]));
+    }
+
     // User profiles - friendIds restricted to prevent arbitrary changes
     match /users/{uid} {
       allow read: if signedIn();
@@ -40,12 +61,12 @@ service cloud.firestore {
       // On create, user can set any fields (owner writes their own doc)
       allow create: if signedIn() && request.auth.uid == uid;
       
-      // On update, friendIds is read-only for security - changes happen via friend request acceptance
-      // All other fields are owner-writable
-      allow update: if signedIn() && request.auth.uid == uid && 
-        // friendIds cannot be directly modified - must stay unchanged
-        (!request.resource.data.keys().hasAny(['friendIds']) || 
-         resource.data.friendIds == request.resource.data.friendIds);
+      // On update: all fields owner-writable EXCEPT friendIds, which may only
+      //  - stay unchanged,
+      //  - shrink (unfriend), or
+      //  - grow by exactly ONE uid appended at the end, where an ACCEPTED friendRequest
+      //    exists between that uid and the owner (in either direction).
+      allow update: if signedIn() && request.auth.uid == uid && friendIdsChangeAllowed(uid);
       
       // Allow delete by owner (for account deletion)
       allow delete: if signedIn() && request.auth.uid == uid;
@@ -63,30 +84,28 @@ service cloud.firestore {
       
       allow create: if signedIn() && 
         request.resource.data.uid == request.auth.uid &&
-        tag.matches('^[a-z0-9._]{3,20}$') &&
-        request.resource.data.tagLower == tag;
+        tag.matches('^[a-z0-9._]{3,20}$');
       
       // Owner can delete their own username lock (for account deletion)
-      allow update, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      // Locks are immutable: no updates (a tag can't be reassigned), only delete by the owner
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
     
     // Friend requests - strict validation to prevent self-accept and bypass attacks
-    match /friendRequests/{fromUid}_{toUid} {
-      // Document ID must be fromUid_toUid format
-      allow create: if signedIn() && 
+    match /friendRequests/{id} {
+      // Document id must be fromUid_toUid; sender is the caller; cannot friend yourself; starts pending
+      allow create: if signedIn() &&
         request.auth.uid == request.resource.data.fromUid &&
         request.resource.data.toUid != request.resource.data.fromUid &&
-        request.resource.data.toUid == toUid &&
-        request.resource.data.fromUid == fromUid &&
+        id == request.resource.data.fromUid + '_' + request.resource.data.toUid &&
         request.resource.data.status == 'pending';
       
       allow read: if signedIn() &&
         (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
       
-      // Only recipient can update, and only status field to accepted/declined
-      allow update: if signedIn() && 
+      // Only the recipient can update, only `status`, only to accepted/declined
+      allow update: if signedIn() &&
         resource.data.toUid == request.auth.uid &&
-        // Only status can change, and only to accepted or declined
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
         request.resource.data.status in ['accepted', 'declined'];
     }
