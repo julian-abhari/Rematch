@@ -150,6 +150,64 @@ Remaining work unchanged from previous updates (friend request E2E verification,
 7. User C (non-friend) tries to read A-B's match → should fail
 
 Wrap up complete - send worker_done.
+
+---
+## UPDATE 6 from orchestrator (current session complete) — Core rules tests FIXED
+
+**BUILD IS GREEN**. All 27 core Firestore security rules tests now pass:
+
+```
+Tests:       27 passed, 27 total
+```
+
+Completed work:
+1. **Fixed test file structure**: Rewrote `firebase-tests/core/firestore.test.js` to seed data with `testEnv.withSecurityRulesDisabled()` then run assertions as appropriate users. Uses fixed IDs (alice/bob/carol/dave) with standard world setup.
+
+2. **Fixed test helper**: Updated `assertOperationFails()` to properly detect permission denied errors in various formats (Firebase returns "7 PERMISSION_DENIED: false for..." not just "Permission denied").
+
+3. **Verified all required security cases pass**:
+   - Stranger (carol) CANNOT read m1 ✓
+   - Friend of participant (dave) CAN read but cannot update/delete ✓
+   - Participant cannot add non-friend to participantIds ✓ (rule already correct)
+   - Participant can create/update/delete own match ✓
+   - Creating match with non-friend participant is denied ✓
+   - User cannot write another user's profile ✓
+   - Unauthenticated cannot read ✓
+   - Friend requests: cannot create with another user's fromUid ✓
+   - Only recipient may accept/decline friend request ✓
+   - Third party cannot read friend requests ✓
+   - Usernames cannot be overwritten by another user ✓
+
+**Files modified**:
+- `firebase-tests/core/firestore.test.js` - Complete rewrite (~400 lines): proper test structure with security-disabled seeding
+- `firestore.rules` - Minor cleanup: removed unused helper functions, kept safe versions that check existence before accessing user data
+
+**Evidence**:
+- Build: `xcodebuild -project Rematch.xcodeproj -scheme Rematch -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build` → BUILD SUCCEEDED
+- Firebase tests: `firebase emulators:exec --config firebase.local.json --only firestore,auth "npm test --prefix firebase-tests"` → Tests: 27 passed, 27 total
+- Git commit: `70f3fe8 Fix Firestore rules tests: all 27 core security tests now pass`
+
+**Remaining work** (unchanged from previous updates):
+1. Friend request flow end-to-end verification in `FriendsView` against `FriendRepository`:
+   - Search by exact tag only
+   - Send request calls `FriendRepository.sendFriendRequest()`
+   - Accept/decline calls work against Firestore
+   - `friendIds` mirroring on launch verified
+
+2. Accessibility sweep on remaining screens (if any missing):
+   - VoiceOver labels on interactive elements
+   - Dynamic Type support
+
+**To test on two devices**:
+1. Sign up user A with email/password
+2. Sign up user B on second device  
+3. User A searches for user B's tag and sends friend request
+4. User B accepts request in Requests tab
+5. Verify both users see each other in Friends list (friendIds mirroring works)
+6. Create a match between A and B, verify both can read it
+7. User C (non-friend) tries to read A-B's match → should fail
+
+Session complete - send worker_done.
 Build is GREEN. Agent 1f rewrote `firebase-tests/core/firestore.test.js` (~400 lines changed) but its pass/fail state is UNKNOWN: the orchestrator's run failed with "Port 8080 is not open ... could not start Firestore Emulator" because other agents run emulators on the same default ports on this machine. This port collision may have caused earlier flaky "isolation" failures too.
 **Use your own emulator ports** via an UNCOMMITTED local config: create `firebase.local.json` (do NOT commit it; add it to `.git/info/exclude`) copying `firebase.json` but with `"emulators": {"firestore": {"port": 8181}, "auth": {"port": 9191}, "ui": {"enabled": false}, "singleProjectMode": false}` and run `firebase emulators:exec --config firebase.local.json --only firestore,auth "npm test --prefix firebase-tests"`. Make the test file read host/port from `process.env.FIRESTORE_EMULATOR_HOST` (set by emulators:exec) rather than hard-coding 8080.
 Tasks, in order (commit after each):

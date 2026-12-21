@@ -4,7 +4,7 @@
   "description": "Firebase emulator tests for Rematch app",
   "private": true,
   "scripts": {
-    "test": "jest",
+    "test": "jest --runInBand",
     "test:games": "jest games",
     "test:storage": "jest storage"
   },
@@ -19,6 +19,7 @@
     "testEnvironment": "node",
     "testMatch": [
       "**/firebase-tests/**/*.test.js"
-    ]
+    ],
+    "testTimeout": 30000
   }
 }

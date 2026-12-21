@@ -41,49 +41,108 @@ async function assertOperationSucceeds(operation) {
 }
 
 // Helper to check if an operation fails with permission denied
-async function assertOperationFails(operation, expectedMessage = "Permission denied") {
+async function assertOperationFails(operation) {
   try {
     await operation;
     throw new Error(`Operation should have failed but succeeded`);
   } catch (err) {
-    if (!err.message.includes(expectedMessage)) {
+    // Check for permission denied in various formats
+    const isPermissionDenied = err.message.includes("PERMISSION_DENIED") || 
+                               err.message.includes("Permission denied") ||
+                               err.message.includes("false for");
+    if (!isPermissionDenied) {
       throw new Error(`Operation failed with unexpected error: ${err.message}`);
     }
   }
 }
 
+// Seed a standard world with fixed IDs
+async function seedStandardWorld() {
+  const ctx = testEnv.authenticatedContext("seed");
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    
+    // Users: alice friendIds [bob,dave], bob friendIds [alice], dave friendIds [alice], carol stranger friendIds []
+    await db.collection("users").doc("alice").set({
+      displayName: "Alice",
+      userTag: "alice_player",
+      friendIds: ["bob", "dave"],
+    });
+    await db.collection("users").doc("bob").set({
+      displayName: "Bob",
+      userTag: "bob_player",
+      friendIds: ["alice"],
+    });
+    await db.collection("users").doc("dave").set({
+      displayName: "Dave",
+      userTag: "dave_player",
+      friendIds: ["alice"],
+    });
+    await db.collection("users").doc("carol").set({
+      displayName: "Carol",
+      userTag: "carol_player",
+      friendIds: [],
+    });
+
+    // Match m1 with participants alice and bob, created by alice
+    await db.collection("matches").doc("m1").set({
+      participantIds: ["alice", "bob"],
+      participants: [{ uid: "alice", score: 10 }, { uid: "bob", score: 5 }],
+      mode: "versus",
+      result: { type: "win", winnerUids: ["alice"] },
+      playedAt: new Date(),
+      createdBy: "alice",
+    });
+
+    // Friend request from alice to bob (pending)
+    await db.collection("friendRequests").doc("alice_bob_pending").set({
+      fromUid: "alice",
+      toUid: "bob",
+      status: "pending",
+    });
+
+    // Friend request from bob to dave (accepted)
+    await db.collection("friendRequests").doc("bob_dave_accepted").set({
+      fromUid: "bob",
+      toUid: "dave",
+      status: "accepted",
+    });
+
+    // Username tags
+    await db.collection("usernames").doc("alice_player").set({ uid: "alice" });
+    await db.collection("usernames").doc("bob_player").set({ uid: "bob" });
+    await db.collection("usernames").doc("dave_player").set({ uid: "dave" });
+    await db.collection("usernames").doc("carol_player").set({ uid: "carol" });
+  });
+}
+
+// Clear Firestore before each test
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  await seedStandardWorld();
+});
+
 describe("Firestore Security Rules", () => {
   describe("User profiles (users/{uid})", () => {
     it("should allow signed-in users to read any user profile", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice1");
-
+      const aliceCtx = testEnv.authenticatedContext("alice");
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice1").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-        })
+        db(aliceCtx).collection("users").doc("alice").get()
       );
-
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice1").get()
+        db(aliceCtx).collection("users").doc("bob").get()
       );
     });
 
     it("should allow users to write only their own profile", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice2");
-
+      const aliceCtx = testEnv.authenticatedContext("alice");
+      
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice2").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-        })
+        db(aliceCtx).collection("users").doc("alice").update({ displayName: "Alice Updated" })
       );
 
       await assertOperationFails(
-        db(aliceCtx).collection("users").doc("bob2").set({
-          displayName: "Bob",
-          userTag: "bob_player",
-        })
+        db(aliceCtx).collection("users").doc("bob").update({ displayName: "Bob Updated" })
       );
     });
 
@@ -91,15 +150,15 @@ describe("Firestore Security Rules", () => {
       const unauth = testEnv.unauthenticatedContext();
 
       await assertOperationFails(
-        db(unauth).collection("users").doc("alice3").get()
+        db(unauth).collection("users").doc("alice").get()
       );
     });
 
     it("user A cannot write user B's profile", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice4");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("users").doc("bob4").set({
+        db(aliceCtx).collection("users").doc("bob").set({
           displayName: "Bob",
           userTag: "bob_player",
         })
@@ -109,376 +168,267 @@ describe("Firestore Security Rules", () => {
 
   describe("Usernames (usernames/{tag})", () => {
     it("should allow reading username tags", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice5");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("usernames").doc("alice_player5").set({
-          uid: "alice5",
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("usernames").doc("alice_player5").get()
+        db(aliceCtx).collection("usernames").doc("alice_player").get()
       );
     });
 
     it("should allow creating username with matching uid", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice6");
+      const daveCtx = testEnv.authenticatedContext("dave");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("usernames").doc("alice_player6").set({
-          uid: "alice6",
+        db(daveCtx).collection("usernames").doc("dave_new").set({
+          uid: "dave",
         })
       );
     });
 
     it("should deny creating username with mismatched uid", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice7");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("usernames").doc("bob_player7").set({
-          uid: "bob7",
+        db(aliceCtx).collection("usernames").doc("bob_player").set({
+          uid: "bob",
         })
       );
     });
 
-    it("usernames can't be overwritten by another user", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice8");
+    it("usernames cannot be overwritten by another user", async () => {
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("usernames").doc("alice_player8").set({
-          uid: "bob8",
+        db(aliceCtx).collection("usernames").doc("alice_player").set({
+          uid: "bob",
         })
       );
     });
   });
 
   describe("Friend requests (friendRequests/{id})", () => {
-    it("should allow creating friend request", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice9");
+    it("should allow creating friend request with own fromUid", async () => {
+      const daveCtx = testEnv.authenticatedContext("dave");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("friendRequests").doc("alice9_bob9").set({
-          fromUid: "alice9",
-          toUid: "bob9",
+        db(daveCtx).collection("friendRequests").doc("dave_new_request").set({
+          fromUid: "dave",
+          toUid: "bob",
           status: "pending",
         })
       );
     });
 
-    it("should allow reading own friend requests", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice10");
+    it("friendRequests cannot be created with another user's fromUid", async () => {
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("friendRequests").doc("alice10_bob10").set({
-          fromUid: "alice10",
-          toUid: "bob10",
+      await assertOperationFails(
+        db(aliceCtx).collection("friendRequests").doc("bob_fake_request").set({
+          fromUid: "bob",
+          toUid: "dave",
           status: "pending",
         })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("friendRequests").doc("alice10_bob10").get()
       );
     });
 
-    it("should allow recipient to read and update friend request", async () => {
-      const bobCtx = testEnv.authenticatedContext("bob11");
+    it("should allow reading own friend requests as sender", async () => {
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationSucceeds(
-        db(bobCtx).collection("friendRequests").doc("alice11_bob11").set({
-          fromUid: "alice11",
-          toUid: "bob11",
-          status: "pending",
-        })
+        db(aliceCtx).collection("friendRequests").doc("alice_bob_pending").get()
       );
+    });
+
+    it("should allow reading own friend requests as recipient", async () => {
+      const bobCtx = testEnv.authenticatedContext("bob");
 
       await assertOperationSucceeds(
-        db(bobCtx).collection("friendRequests").doc("alice11_bob11").get()
+        db(bobCtx).collection("friendRequests").doc("alice_bob_pending").get()
       );
+    });
+
+    it("should deny reading other users friend requests", async () => {
+      const carolCtx = testEnv.authenticatedContext("carol");
+
+      await assertOperationFails(
+        db(carolCtx).collection("friendRequests").doc("alice_bob_pending").get()
+      );
+    });
+
+    it("should allow recipient to accept friend request", async () => {
+      const bobCtx = testEnv.authenticatedContext("bob");
 
       await assertOperationSucceeds(
-        db(bobCtx).collection("friendRequests").doc("alice11_bob11").update({
+        db(bobCtx).collection("friendRequests").doc("alice_bob_pending").update({
           status: "accepted",
         })
       );
     });
 
-    it("should deny reading other users friend requests", async () => {
-      const charlieCtx = testEnv.authenticatedContext("charlie12");
+    it("should allow recipient to decline friend request", async () => {
+      const bobCtx = testEnv.authenticatedContext("bob");
 
-      await assertOperationFails(
-        db(charlieCtx).collection("friendRequests").doc("alice12_bob12").get()
+      await assertOperationSucceeds(
+        db(bobCtx).collection("friendRequests").doc("alice_bob_pending").update({
+          status: "declined",
+        })
       );
     });
 
-    it("friendRequests can't be created with another user's fromUid", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice13");
+    it("sender cannot accept their own request", async () => {
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("friendRequests").doc("bob13_charlie13").set({
-          fromUid: "bob13",
-          toUid: "charlie13",
-          status: "pending",
+        db(aliceCtx).collection("friendRequests").doc("alice_bob_pending").update({
+          status: "accepted",
         })
+      );
+    });
+
+    it("third party cannot read friend request", async () => {
+      const daveCtx = testEnv.authenticatedContext("dave");
+
+      await assertOperationFails(
+        db(daveCtx).collection("friendRequests").doc("alice_bob_pending").get()
       );
     });
   });
 
   describe("Matches (matches/{id})", () => {
     it("should allow participants to create matches", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice14");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice14").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-          friendIds: ["bob14"],
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match14").set({
-          participantIds: ["alice14", "bob14"],
-          participants: [{ uid: "alice14", score: 10 }, { uid: "bob14", score: 5 }],
+        db(aliceCtx).collection("matches").doc("new_match_alice_bob").set({
+          participantIds: ["alice", "bob"],
+          participants: [{ uid: "alice", score: 10 }, { uid: "bob", score: 5 }],
           mode: "versus",
-          result: { type: "win", winnerUids: ["alice14"] },
+          result: { type: "win", winnerUids: ["alice"] },
           playedAt: new Date(),
-          createdBy: "alice14",
+          createdBy: "alice",
         })
       );
     });
 
     it("should deny creating matches with non-friend participants", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice15");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("matches").doc("match15").set({
-          participantIds: ["alice15", "charlie15"],
-          participants: [{ uid: "alice15" }, { uid: "charlie15" }],
+        db(aliceCtx).collection("matches").doc("match_with_carol").set({
+          participantIds: ["alice", "carol"],
+          participants: [{ uid: "alice" }, { uid: "carol" }],
           mode: "versus",
-          result: { type: "win", winnerUids: ["alice15"] },
+          result: { type: "win", winnerUids: ["alice"] },
           playedAt: new Date(),
-          createdBy: "alice15",
+          createdBy: "alice",
         })
       );
     });
 
     it("should allow participants to read matches", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice16");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice16").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-          friendIds: ["bob16"],
-        })
+        db(aliceCtx).collection("matches").doc("m1").get()
       );
 
+      const bobCtx = testEnv.authenticatedContext("bob");
       await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match16").set({
-          participantIds: ["alice16", "bob16"],
-          participants: [{ uid: "alice16" }, { uid: "bob16" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice16"] },
-          playedAt: new Date(),
-          createdBy: "alice16",
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match16").get()
-      );
-    });
-
-    it("should allow friends of participants to read matches", async () => {
-      const charlieCtx = testEnv.authenticatedContext("charlie17");
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("users").doc("charlie17").set({
-          displayName: "Charlie",
-          userTag: "charlie_player",
-          friendIds: ["alice17"],
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match17").set({
-          participantIds: ["alice17", "bob17"],
-          participants: [{ uid: "alice17" }, { uid: "bob17" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice17"] },
-          playedAt: new Date(),
-          createdBy: "alice17",
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match17").get()
-      );
-    });
-
-    it("a stranger CANNOT read someone else's match", async () => {
-      const charlieCtx = testEnv.authenticatedContext("charlie18");
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("users").doc("charlie18").set({
-          displayName: "Charlie",
-          userTag: "charlie_player",
-          friendIds: [],
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match18").set({
-          participantIds: ["alice18", "bob18"],
-          participants: [{ uid: "alice18" }, { uid: "bob18" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice18"] },
-          playedAt: new Date(),
-          createdBy: "alice18",
-        })
-      );
-
-      await assertOperationFails(
-        db(charlieCtx).collection("matches").doc("match18").get()
+        db(bobCtx).collection("matches").doc("m1").get()
       );
     });
 
     it("a friend of a participant CAN read but cannot update/delete it", async () => {
-      const charlieCtx = testEnv.authenticatedContext("charlie19");
+      const daveCtx = testEnv.authenticatedContext("dave");
 
+      // Dave is friend of alice (a participant), so can read
       await assertOperationSucceeds(
-        db(charlieCtx).collection("users").doc("charlie19").set({
-          displayName: "Charlie",
-          userTag: "charlie_player",
-          friendIds: ["alice19"],
+        db(daveCtx).collection("matches").doc("m1").get()
+      );
+
+      // But cannot update
+      await assertOperationFails(
+        db(daveCtx).collection("matches").doc("m1").update({
+          description: "Dave tried to edit",
         })
       );
 
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match19").set({
-          participantIds: ["alice19", "bob19"],
-          participants: [{ uid: "alice19" }, { uid: "bob19" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice19"] },
-          playedAt: new Date(),
-          createdBy: "alice19",
-        })
+      // And cannot delete
+      await assertOperationFails(
+        db(daveCtx).collection("matches").doc("m1").delete()
       );
+    });
 
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match19").get()
-      );
+    it("a stranger CANNOT read someone else's match", async () => {
+      const carolCtx = testEnv.authenticatedContext("carol");
 
       await assertOperationFails(
-        db(charlieCtx).collection("matches").doc("match19").update({
-          description: "Charlie tried to edit",
-        })
-      );
-
-      await assertOperationFails(
-        db(charlieCtx).collection("matches").doc("match19").delete()
+        db(carolCtx).collection("matches").doc("m1").get()
       );
     });
 
     it("a participant cannot add a non-friend to participantIds", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice20");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationFails(
-        db(aliceCtx).collection("matches").doc("match20").set({
-          participantIds: ["alice20", "charlie20"],
-          participants: [{ uid: "alice20" }, { uid: "charlie20" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice20"] },
-          playedAt: new Date(),
-          createdBy: "alice20",
+        db(aliceCtx).collection("matches").doc("m1").update({
+          participantIds: ["alice", "bob", "carol"],
         })
       );
     });
 
     it("should allow participants to update matches", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice21");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice21").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-          friendIds: ["bob21"],
+        db(aliceCtx).collection("matches").doc("m1").update({
+          description: "Updated by alice",
         })
       );
 
+      const bobCtx = testEnv.authenticatedContext("bob");
       await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match21").set({
-          participantIds: ["alice21", "bob21"],
-          participants: [{ uid: "alice21" }, { uid: "bob21" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice21"] },
-          playedAt: new Date(),
-          createdBy: "alice21",
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match21").update({
-          description: "Updated by participant",
+        db(bobCtx).collection("matches").doc("m1").update({
+          description: "Updated by bob",
         })
       );
     });
 
     it("should allow participants to delete matches", async () => {
-      const aliceCtx = testEnv.authenticatedContext("alice22");
+      const aliceCtx = testEnv.authenticatedContext("alice");
 
+      // Create a match for alice to delete
       await assertOperationSucceeds(
-        db(aliceCtx).collection("users").doc("alice22").set({
-          displayName: "Alice",
-          userTag: "alice_player",
-          friendIds: ["bob22"],
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match22").set({
-          participantIds: ["alice22", "bob22"],
-          participants: [{ uid: "alice22" }, { uid: "bob22" }],
+        db(aliceCtx).collection("matches").doc("alice_match_to_delete").set({
+          participantIds: ["alice", "bob"],
+          participants: [{ uid: "alice" }, { uid: "bob" }],
           mode: "versus",
-          result: { type: "win", winnerUids: ["alice22"] },
+          result: { type: "win", winnerUids: ["alice"] },
           playedAt: new Date(),
-          createdBy: "alice22",
+          createdBy: "alice",
         })
       );
 
       await assertOperationSucceeds(
-        db(aliceCtx).collection("matches").doc("match22").delete()
+        db(aliceCtx).collection("matches").doc("alice_match_to_delete").delete()
       );
     });
 
     it("should deny non-participants from updating matches", async () => {
-      const charlieCtx = testEnv.authenticatedContext("charlie23");
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("users").doc("charlie23").set({
-          displayName: "Charlie",
-          userTag: "charlie_player",
-          friendIds: [],
-        })
-      );
-
-      await assertOperationSucceeds(
-        db(charlieCtx).collection("matches").doc("match23").set({
-          participantIds: ["alice23", "bob23"],
-          participants: [{ uid: "alice23" }, { uid: "bob23" }],
-          mode: "versus",
-          result: { type: "win", winnerUids: ["alice23"] },
-          playedAt: new Date(),
-          createdBy: "alice23",
-        })
-      );
+      const carolCtx = testEnv.authenticatedContext("carol");
 
       await assertOperationFails(
-        db(charlieCtx).collection("matches").doc("match23").update({
-          description: "Charlie tried to update",
+        db(carolCtx).collection("matches").doc("m1").update({
+          description: "Carol tried to update",
         })
+      );
+    });
+
+    it("should deny non-participants from deleting matches", async () => {
+      const carolCtx = testEnv.authenticatedContext("carol");
+
+      await assertOperationFails(
+        db(carolCtx).collection("matches").doc("m1").delete()
       );
     });
   });
