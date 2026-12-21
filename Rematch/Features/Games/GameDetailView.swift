@@ -382,7 +382,7 @@ extension MatchResult.Kind {
     }
 }
 
-struct Co-opProgressPlaceholder: View {
+struct CoopProgressPlaceholder: View {
     var body: some View {
         VStack(spacing: 12) {
             Divider()

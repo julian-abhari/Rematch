@@ -88,7 +88,7 @@ final class FirestoreGameRepository: GameRepository {
         guard !query.isEmpty else { return [] }
         
         let lowerQuery = query.lowercased()
-        let prefixEnd = String(lowerQuery.prefix(1)) + "\uf8ff"
+        let prefixEnd = String(lowerQuery.prefix(1)) + "\u{F8FF}"
         
         let snapshot = try await db.collection("games")
             .whereField("titleLower", isGreaterThanOrEqualTo: lowerQuery)

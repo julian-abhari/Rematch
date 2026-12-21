@@ -13,9 +13,14 @@ service cloud.firestore {
       return get(/databases/$(db)/documents/users/$(request.auth.uid)).data;
     }
     
-    /// Check if authenticated user is a participant in the document
+    /// Check if authenticated user is a participant in the document (for reads)
     function isParticipant(d) {
-      return signedIn() && request.auth.uid in d.participantIds;
+      return signedIn() && d != null && request.auth.uid in d.participantIds;
+    }
+    
+    /// Check if authenticated user is a participant in the request resource (for creates/updates)
+    function isRequestParticipant() {
+      return signedIn() && request.auth.uid in request.resource.data.participantIds;
     }
     
     /// Check if authenticated user is a friend of any participant
@@ -75,7 +80,7 @@ service cloud.firestore {
     // Matches - participants and their friends can read, participants can write
     match /matches/{id} {
       allow read: if isParticipant(resource.data) || friendOfParticipant(resource.data);
-      allow create: if isParticipant(request.resource.data)
+      allow create: if isRequestParticipant()
                     && onlyMeAndFriends(request.resource.data.participantIds);
       allow update, delete: if isParticipant(resource.data);
     }
@@ -83,7 +88,7 @@ service cloud.firestore {
     // Tournaments - participants and their friends can read, participants can write
     match /tournaments/{id} {
       allow read: if isParticipant(resource.data) || friendOfParticipant(resource.data);
-      allow create: if isParticipant(request.resource.data)
+      allow create: if isRequestParticipant()
                     && onlyMeAndFriends(request.resource.data.participantIds);
       allow update, delete: if isParticipant(resource.data);
     }
