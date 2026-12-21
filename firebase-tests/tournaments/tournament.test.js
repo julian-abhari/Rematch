@@ -153,27 +153,35 @@ describe("Tournament Security Rules", () => {
 
     it("should allow friends of participants to read the tournament", async () => {
       // Need a fourth user who is friend with a participant
-      await charlieDb.collection("users").doc("dave").set({
-        displayName: "Dave",
-        userTag: "dave_ptero",
-        userTagLower: "dave_ptero",
-        friendIds: ["alice"],  // Dave is friends with Alice
-        onboardingComplete: true,
-        createdAt: new Date(),
-      });
+      // Seed test data with security rules disabled since we're creating users and updating other users' profiles
+      await testEnv.withSecurityRulesDisabled(async (env) => {
+        const adminDb = env.firestore();
+        
+        // Create dave user with alice in friendIds
+        await adminDb.collection("users").doc("dave").set({
+          displayName: "Dave",
+          userTag: "dave_ptero",
+          userTagLower: "dave_ptero",
+          friendIds: ["alice"],  // Dave is friends with Alice
+          onboardingComplete: true,
+          createdAt: new Date(),
+        });
 
-      await aliceDb.collection("users").doc("alice").update({
-        friendIds: ["bob", "dave"]
-      });
+        // Update alice to add dave as friend
+        await adminDb.collection("users").doc("alice").update({
+          friendIds: ["bob", "dave"]
+        });
 
-      await aliceDb.collection("tournaments").doc("test-tournament-2").set({
-        participantIds: ["alice", "bob"],
-        title: "Game Night",
-        gameIds: ["chess"],
-        coveredGameIds: [],
-        status: "upcoming",
-        createdBy: "alice",
-        createdAt: new Date(),
+        // Create the tournament
+        await adminDb.collection("tournaments").doc("test-tournament-2").set({
+          participantIds: ["alice", "bob"],
+          title: "Game Night",
+          gameIds: ["chess"],
+          coveredGameIds: [],
+          status: "upcoming",
+          createdBy: "alice",
+          createdAt: new Date(),
+        });
       });
 
       const daveDb = testEnv.authenticatedContext("dave").firestore();
