@@ -6,15 +6,21 @@ const {
   assertFails,
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
+const fs = require("fs");
+const path = require("path");
 
 describe("Firestore Security Rules", () => {
   let testEnv;
 
   beforeAll(async () => {
+    // Read rules file content directly to avoid path resolution issues
+    const rulesPath = path.join(__dirname, "../../firestore.rules");
+    const rulesContent = fs.readFileSync(rulesPath, "utf8");
+    
     testEnv = await initializeTestEnvironment({
       projectId: "rematch-test",
       firestore: {
-        rules: require.resolve("../../firestore.rules"),
+        rules: rulesContent,
       },
     });
   });
