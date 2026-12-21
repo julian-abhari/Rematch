@@ -84,10 +84,10 @@ service cloud.firestore {
           resource.data.gameIds != request.resource.data.gameIds) &&
         // coveredGameIds can only grow, never shrink (computed from matches)
         (request.resource.data.keys().hasAny(['coveredGameIds']) ? 
-          request.resource.data.coveredGameIds.size() >= (resource.data.coveredGameIds?.size() ?? 0) : true) &&
+          request.resource.data.coveredGameIds.size() >= resource.data.get('coveredGameIds', []).size() : true) &&
         // history can only grow (append-only)
         (request.resource.data.keys().hasAny(['history']) ? 
-          request.resource.data.history.size() >= (resource.data.history?.size() ?? 0) : true);
+          request.resource.data.history.size() >= resource.data.get('history', []).size() : true);
       allow delete: if isParticipant(resource.data);
     }
   }
