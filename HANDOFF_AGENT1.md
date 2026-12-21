@@ -46,3 +46,9 @@ Still TO DO, in this order (commit after each):
 4. Match history filters (game, result, tournament) and verify New Match save writes through `MatchRepository` with `// TODO(integration): tournament transaction` at the save site.
 5. Rules + emulator tests (`firebase-tests/core/`, `// ==== core ====` sections). `npm install --prefix firebase-tests` first; `node_modules` is gitignored.
 Handoff rule: at ~70% context, commit, update this file, and send worker_done.
+
+---
+## UPDATE 2 from orchestrator (Agent 1c stopped at ~71% context) — read this first
+Build currently FAILS with ONE error: `Rematch/Features/Home/HomeView.swift:221` — "missing return in getter expected to return 'String'" (a computed property/function with a branch that never returns). Fix it first, rebuild until green, commit.
+Done by Agent 1c (verify quality, don't redo): `HomeView` rewritten (~278 lines changed), `FriendsView` (+406 lines: search/request UI), `ProfileView` (+205), `AuthState` (nonce helper for Sign in with Apple added, button/flow wiring needs verification in `OnboardingView`/auth screen), `RematchApp.swift` tweaks.
+Still TO DO: (1) verify Sign in with Apple end to end (nonce SHA256 to Apple, raw nonce to Firebase `OAuthProvider.appleCredential`, `SignInWithAppleButton` present on the auth screen); (2) friend request/accept/decline wiring against `FriendRepository` incl. friendIds mirroring on launch; sign out + delete account actually calling auth/user repos; (3) match history filters; (4) rules + emulator tests in `firebase-tests/core/` (a `core` folder exists; check its content, run `firebase emulators:exec --only firestore,auth "npm test --prefix firebase-tests"`); (5) previews/empty/loading/error/accessibility sweep on your screens. Use `git diff 7915991 HEAD --stat` to see what changed. Wrap up at ~65% context this time (commit, update this file, worker_done) — earlier agents ran out of room.
