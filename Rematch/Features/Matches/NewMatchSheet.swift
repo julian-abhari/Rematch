@@ -279,7 +279,7 @@ struct NewMatchSheet: View {
                         Task { await saveMatch() }
                     }
                     .disabled(selectedFriend == nil || isSaving)
-                    .primaryStyle()
+                    .buttonStyle(.borderedProminent)
                 }
                 
                 if let errorMessage = errorMessage {
@@ -451,8 +451,8 @@ struct FriendChip: View {
             VStack(spacing: 4) {
                 DinoAvatarView(
                     config: friend.avatar,
-                    size: 50,
-                    expression: isSelected ? .happy : .neutral
+                    expression: isSelected ? .happy : .neutral,
+                    size: 50
                 )
                 Text(friend.displayName)
                     .font(.caption)
