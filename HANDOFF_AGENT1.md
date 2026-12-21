@@ -35,3 +35,14 @@ The previous agent created `FirestoreGameRepository.swift` (65 lines) and `Fires
 - No push, no PRs, don't touch other worktrees. Commit often (small commits). No `Co-Authored-By` line and no Claude/AI attribution in commit messages. Don't touch signing/bundle ID/deployment target.
 - Context is the constraint: commit after each milestone-sized step and keep reads targeted.
 - End with `worker_done`: build tail, emulator test output, `git log --oneline`, and a list of what to test on two devices.
+
+---
+## UPDATE from orchestrator (after Agent 1b stopped at ~73% context) — read this first
+Build is GREEN at commit "WIP snapshot before handoff". Done since the list above: `MatchDetailView.swift`, `NewMatchSheet.swift` (M2 UI, first version, verify it against the requirements), `FirestoreMatchRepository`.
+Still TO DO, in this order (commit after each):
+1. **Home** is still the M0 placeholder (`Features/Home/HomeView.swift`): rival header with friend chips, head-to-head, streak, co-op team record row, my recent matches (~10) → Match Detail, empty states. Use simple local stat helpers; Agent 3 is adding `Core/Services/Stats/*` and `FriendsFeedSection` that get mounted at merge time.
+2. **Sign in with Apple is only a placeholder in `AuthState`** — implement it for real (random nonce, SHA256 of nonce to Apple, raw nonce to Firebase `OAuthProvider.appleCredential`, `SignInWithAppleButton`). The entitlement already exists.
+3. **Friends / Profile**: `FriendsView` and `ProfileView` are placeholders — friend search by exact tag, request/accept/decline, sign out, delete account, tag copy.
+4. Match history filters (game, result, tournament) and verify New Match save writes through `MatchRepository` with `// TODO(integration): tournament transaction` at the save site.
+5. Rules + emulator tests (`firebase-tests/core/`, `// ==== core ====` sections). `npm install --prefix firebase-tests` first; `node_modules` is gitignored.
+Handoff rule: at ~70% context, commit, update this file, and send worker_done.
