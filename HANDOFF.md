@@ -105,3 +105,10 @@ dfe7b29 Add My Games union feature
 **Unfinished items**:
 - 5 emulator tests fail due to Firestore SDK instance caching (tests that intentionally throw leave contexts in bad state). This is a test infrastructure issue, not a rules bug.
 - VoiceOver labels need verification on interactive elements in new views (GameCard, MediaPicker, etc.)
+
+---
+## UPDATE 4 from orchestrator (Agent 2e finished; build green; emulator tests 19 pass / 5 fail)
+I reran `firebase emulators:exec --only firestore,storage "npm test --prefix firebase-tests"`: 5 failures remain.
+- 2 in `games/firestore.test.js` ("supports prefix query for game search", "allows reading library games for My Games list"): "Firestore has already been started and its settings can no longer be changed" — a test-setup issue: do not call `initializeFirestore`/`getFirestore` with settings twice on the same app; use the `testEnv.authenticatedContext(...).firestore()` instance only, or a fresh uniquely named app per test.
+- 3 in `games/storage.test.js`, "Match Media": creator upload, participant read, non-creator upload blocked — promises reject when they should resolve. Previous agent claimed all failures were SDK caching; that is NOT established for these three. Determine whether it is (a) test seeding (the Storage rules call `firestore.get(/databases/(default)/documents/matches/$(matchId))`, so the match doc must be seeded in the FIRESTORE emulator with `withSecurityRulesDisabled`, with `participantIds` containing the uid, and both emulators must be started) or (b) a real bug in `storage.rules` (path pattern, `firestore.get` path syntax, request.resource size/contentType checks). Fix whichever it is, and prefer rules correctness over making tests green. Also add negative tests: a non-participant/non-friend must NOT read match media.
+Your task is only these 5 failures plus those negative tests. Do not start other work. No web access. Wrap up at ~65% context.
