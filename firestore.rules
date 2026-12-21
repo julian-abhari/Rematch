@@ -23,9 +23,10 @@ service cloud.firestore {
       return signedIn() && me().friendIds.hasAny(d.participantIds);
     }
     
-    /// Check if participant IDs only contain the user and their friends
+    /// Check if participant IDs only contain the user and their friends (and at least 2 total)
     function onlyMeAndFriends(ids) {
-      return ids.removeAll([request.auth.uid]).hasOnly(me().friendIds);
+      let otherIds = ids.removeAll([request.auth.uid]);
+      return otherIds.size() >= 1 && otherIds.hasOnly(me().friendIds);
     }
     
     // User profiles
@@ -67,26 +68,27 @@ service cloud.firestore {
       allow update, delete: if isParticipant(resource.data);
     }
     
+    // ==== tournaments ====
     // Tournaments - participants and their friends can read, participants can write
     match /tournaments/{id} {
       allow read: if isParticipant(resource.data) || friendOfParticipant(resource.data);
       allow create: if isParticipant(request.resource.data)
                     && onlyMeAndFriends(request.resource.data.participantIds);
-      allow update, delete: if isParticipant(resource.data);
-    }
-    
-    // ==== tournaments ====
-    // Additional validation rules for tournament updates
-    match /tournaments/{id} {
       allow update: if isParticipant(resource.data) &&
         // Prevent changing participantIds after creation (tournaments are immutable in participants)
-        !request.resource.data.hasChanged("participantIds") &&
+        !(request.resource.data.keys().hasAny(['participantIds']) && 
+          resource.data.participantIds != request.resource.data.participantIds) &&
         // Prevent changing gameIds after tournament is started (games are locked)
-        (resource.data.status == "upcoming" || !request.resource.data.hasChanged("gameIds")) &&
+        !(resource.data.status != "upcoming" && 
+          request.resource.data.keys().hasAny(['gameIds']) && 
+          resource.data.gameIds != request.resource.data.gameIds) &&
         // coveredGameIds can only grow, never shrink (computed from matches)
-        request.resource.data.coveredGameIds.size() >= resource.data.coveredGameIds.size() &&
+        (request.resource.data.keys().hasAny(['coveredGameIds']) ? 
+          request.resource.data.coveredGameIds.size() >= (resource.data.coveredGameIds?.size() ?? 0) : true) &&
         // history can only grow (append-only)
-        request.resource.data.history.size() >= resource.data.history.size()
+        (request.resource.data.keys().hasAny(['history']) ? 
+          request.resource.data.history.size() >= (resource.data.history?.size() ?? 0) : true);
+      allow delete: if isParticipant(resource.data);
     }
   }
 }

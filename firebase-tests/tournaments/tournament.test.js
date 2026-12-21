@@ -1,7 +1,7 @@
 /**
  * Tournament Firestore Rules Tests
  * 
- * Run with: firebase emulators:exec --only firestore "npm test"
+ * Run with: firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"
  */
 
 import {
@@ -9,6 +9,15 @@ import {
   assertFails,
   assertSucceeds,
 } from "@firebase/rules-unit-testing";
+import { readFileSync } from "fs";
+import { fileURLToPath } from "url";
+import { dirname, join } from "path";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Read rules file content directly
+const rulesContent = readFileSync(join(__dirname, "../../firestore.rules"), "utf8");
 
 describe("Tournament Security Rules", () => {
   let testEnv;
@@ -18,20 +27,16 @@ describe("Tournament Security Rules", () => {
     testEnv = await initializeTestEnvironment({
       projectId: "rematch-test",
       firestore: {
-        rules: require.resolve("../../firestore.rules"),
+        rules: rulesContent,
       },
     });
   });
 
   beforeEach(async () => {
-    // Setup test users and friend relationships
-    await testEnv.auth.createUser({ uid: "alice", email: "alice@test.com" });
-    await testEnv.auth.createUser({ uid: "bob", email: "bob@test.com" });
-    await testEnv.auth.createUser({ uid: "charlie", email: "charlie@test.com" });
-
-    aliceDb = testEnv.firestore();
-    bobDb = await testEnv.authenticatedContext("bob").firestore();
-    charlieDb = await testEnv.authenticatedContext("charlie").firestore();
+    // Get authenticated database contexts for each user
+    aliceDb = testEnv.authenticatedContext("alice").firestore();
+    bobDb = testEnv.authenticatedContext("bob").firestore();
+    charlieDb = testEnv.authenticatedContext("charlie").firestore();
 
     // Set up user documents with friend relationships
     await aliceDb.collection("users").doc("alice").set({
@@ -67,14 +72,11 @@ describe("Tournament Security Rules", () => {
   });
 
   afterAll(async () => {
-    await testEnv.teardown();
+    await testEnv.cleanup();
   });
 
   describe("Tournament Creation", () => {
     it("should allow a user to create a tournament with themselves and friends as participants", async () => {
-      const aliceContext = await testEnv.authenticatedContext("alice");
-      const db = aliceContext.firestore();
-
       const tournamentData = {
         participantIds: ["alice", "bob"],
         title: "Game Night",
@@ -91,14 +93,11 @@ describe("Tournament Security Rules", () => {
       };
 
       await assertSucceeds(
-        db.collection("tournaments").add(tournamentData)
+        aliceDb.collection("tournaments").add(tournamentData)
       );
     });
 
     it("should reject tournament creation with non-friend participants", async () => {
-      const aliceContext = await testEnv.authenticatedContext("alice");
-      const db = aliceContext.firestore();
-
       const tournamentData = {
         participantIds: ["alice", "charlie"],  // Charlie is not Alice's friend
         title: "Invalid Tournament",
@@ -110,15 +109,12 @@ describe("Tournament Security Rules", () => {
       };
 
       await assertFails(
-        db.collection("tournaments").add(tournamentData),
+        aliceDb.collection("tournaments").add(tournamentData),
         "permission-denied"
       );
     });
 
     it("should reject tournament creation without at least 2 participants", async () => {
-      const aliceContext = await testEnv.authenticatedContext("alice");
-      const db = aliceContext.firestore();
-
       const tournamentData = {
         participantIds: ["alice"],  // Only one participant
         title: "Invalid Tournament",
@@ -129,9 +125,8 @@ describe("Tournament Security Rules", () => {
         createdAt: new Date(),
       };
 
-      // This should fail the onlyMeAndFriends check (empty array after removing self)
       await assertFails(
-        db.collection("tournaments").add(tournamentData),
+        aliceDb.collection("tournaments").add(tournamentData),
         "permission-denied"
       );
     });
@@ -151,9 +146,6 @@ describe("Tournament Security Rules", () => {
         createdAt: new Date(),
       });
 
-      const bobContext = await testEnv.authenticatedContext("bob");
-      const bobDb = bobContext.firestore();
-
       await assertSucceeds(
         bobDb.collection("tournaments").doc(tournamentId).get()
       );
@@ -161,8 +153,15 @@ describe("Tournament Security Rules", () => {
 
     it("should allow friends of participants to read the tournament", async () => {
       // Need a fourth user who is friend with a participant
-      await testEnv.auth.createUser({ uid: "dave", email: "dave@test.com" });
-      
+      await charlieDb.collection("users").doc("dave").set({
+        displayName: "Dave",
+        userTag: "dave_ptero",
+        userTagLower: "dave_ptero",
+        friendIds: ["alice"],  // Dave is friends with Alice
+        onboardingComplete: true,
+        createdAt: new Date(),
+      });
+
       await aliceDb.collection("users").doc("alice").update({
         friendIds: ["bob", "dave"]
       });
@@ -177,9 +176,7 @@ describe("Tournament Security Rules", () => {
         createdAt: new Date(),
       });
 
-      const daveContext = await testEnv.authenticatedContext("dave");
-      const daveDb = daveContext.firestore();
-
+      const daveDb = testEnv.authenticatedContext("dave").firestore();
       await assertSucceeds(
         daveDb.collection("tournaments").doc("test-tournament-2").get()
       );
@@ -217,9 +214,6 @@ describe("Tournament Security Rules", () => {
         createdBy: "alice",
         createdAt: new Date(),
       });
-
-      const bobContext = await testEnv.authenticatedContext("bob");
-      const bobDb = bobContext.firestore();
 
       await assertSucceeds(
         bobDb.collection("tournaments").doc(tournamentId).update({
