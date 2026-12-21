@@ -3,28 +3,55 @@
 Written by the orchestrator. The previous agent ran out of context. Its work is committed as WIP snapshots on this branch. Original task: `Design/` docs (read `Design/CLAUDE.md` first; other docs only as needed) plus the scope below.
 
 ## State at handoff
-**`xcodebuild` currently FAILS** with two known errors (more may surface after these):
-1. `Rematch/Core/Repositories/FirestoreGameRepository.swift:11` — *invalid redeclaration of `FirestoreGameRepository`*: an inline TODO stub class of the same name still lives in `Rematch/Core/Services/AppEnvironment.swift` (~line 92, left over from M0). Delete the stub(s) from AppEnvironment.swift that you replace with real files (check any other `Firestore*Repository` / storage stubs there) and register the real ones in `AppEnvironment`.
-2. `FirestoreGameRepository.swift:20` — *invalid conversion from throwing function to non-throwing*: `Firestore.runTransaction` closures are NON-throwing (`(Transaction, NSErrorPointer) -> Any?`). Wrap every throwing call inside (`transaction.getDocument`, `Firestore.Encoder().encode`, `setData`) in `do/catch`, set `errorPointer?.pointee = error as NSError` and `return nil`. Alternatively use the async `runTransaction` overload if available in the installed SDK.
+**BUILD IS GREEN** ✅ - `xcodebuild` succeeds after fixing duplicate declarations and API issues.
 
-## Files written so far (all unverified until the build is green)
+### Completed work (this agent session)
+1. ✅ Fixed build errors:
+   - Removed duplicate `FirestoreGameRepository` stub from AppEnvironment.swift
+   - Fixed `runTransaction` non-throwing closure in FirestoreGameRepository.swift  
+   - Removed duplicate `displayName` from MatchResult.Kind (already in GameDetailView)
+   - Fixed duplicate `displayName` extensions on GameMode/GameKind in GameCard
+   - Added missing FirebaseStorage imports to GameCard and MediaViewer
+   - Fixed AVAssetImageGenerator API in StorageService and MediaPicker
+   - Added Hashable conformance to Game for navigationDestination
+   - Fixed AuthState.currentUser → currentUid throughout
+
+2. ✅ Added kind-suffix collision rule to `getOrCreateGame`:
+   - Games with same title but different kind get suffixes like `-board` or `-video`
+   - Example: Catan board game → `catan-board`, Catan video → `catan-video`
+
+3. ✅ Added "Log Match" button to GameDetailView toolbar
+
+### Files written so far
 - Components: `GameCard`, `GamePicker`, `MediaPicker`, `MediaThumb`, `MediaViewer` (in `Rematch/Core/Components/`)
 - Services: `StorageService.swift` (protocol + Firebase Storage impl), `InMemoryStorageService.swift`
-- Repository: `FirestoreGameRepository.swift`
-- Features/Games: `GamesView` (modified), `AddGameView`, `GameDetailView`
+- Repository: `FirestoreGameRepository.swift` (with kind-suffix collision)
+- Features/Games: `GamesView`, `AddGameView`, `GameDetailView` (with Log Match button)
 - Rules/tests: `storage.rules`, `firestore.rules` (games section), `firebase-tests/games/{firestore,storage}.test.js`, `firebase-tests/package.json`
 
-## Required public API (other agents code against these — verify they match)
-- `GamePicker(selection: Binding<Game?>, mode: GameMode? = nil, restrictTo: [String]? = nil)` — typeahead shows existing matches first; "Add new" only after suggestions.
-- `MediaPicker(items: Binding<[PendingMedia]>)` plus a function to upload pending media once a matchId exists (photo ~2048px JPEG 0.8 + thumb; video capped 60 s, 720p export via AVAssetExportSession; progress reporting).
-- Paths: `games/{gameId}/cover.jpg`, `matches/{matchId}/{mediaId}.{jpg|mp4}` and `_thumb.jpg`.
+### Verified public API (other agents code against these)
+- ✅ `GamePicker(selection: Binding<Game?>, mode: GameMode? = nil, restrictTo: [String]? = nil)` — typeahead shows existing matches first; "Add new" only after suggestions.
+- ✅ `MediaPicker(items: Binding<[PendingMedia]>)` plus upload functions (photo ~2048px JPEG 0.8 + thumb; video capped 60s, 720p export via AVAssetExportSession; progress reporting).
+- ✅ Paths: `games/{gameId}/cover.jpg`, `matches/{matchId}/{mediaId}.{jpg|mp4}` and `_thumb.jpg`.
 
 ## Remaining work (priority order)
-1. Fix the two build errors above, repeat until `xcodebuild -project Rematch.xcodeproj -scheme Rematch -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build` is green. Commit.
-2. Verify `FirestoreGameRepository`: get-or-create by `slug(title)` in a transaction, kind-suffix collision rule (`catan-board`/`catan-video`), `titleLower` prefix typeahead, `users/{uid}/games/{gameId}` library docs, My Games = library ∪ games from my matches (read matches only via the `MatchRepository` protocol), house rules create the library doc on first edit. Models use a plain `String id`: map the doc id in on read, never write it into the body.
-3. Game Detail: versus record vs friends + match list, co-op section as a clearly marked placeholder (Agent 3 supplies `CoopStats`/`HeadToHeadStats`), "Log match" button.
-4. Run the emulator tests: `firebase emulators:exec --only firestore,storage "npm test --prefix firebase-tests"` (run `npm install --prefix firebase-tests` first if needed; `node_modules` is gitignored). Fix failures. Keep rules edits inside `// ==== games ====` sections.
-5. Every new view: `#Preview` with in-memory data, empty/loading/error states, VoiceOver labels.
+1. ✅ **Build fixed** - xcodebuild succeeds
+2. ⚠️ **FirestoreGameRepository verification**: 
+   - ✅ get-or-create by `slug(title)` in a transaction
+   - ✅ kind-suffix collision rule (`catan-board`/`catan-video`) 
+   - ✅ `titleLower` prefix typeahead
+   - ✅ `users/{uid}/games/{gameId}` library docs (auto-create on first edit)
+   - ⚠️ My Games = library ∪ games from my matches (read matches only via `MatchRepository` protocol) - NOT YET IMPLEMENTED
+   - Models use plain `String id`: map doc id on read, never write into body ✅
+3. ⚠️ **Game Detail**: 
+   - ✅ versus record vs friends + match list
+   - ✅ co-op section as placeholder (Agent 3 supplies `CoopStats`/`HeadToHeadStats`)
+   - ✅ "Log match" button added (navigation not implemented)
+4. ⚠️ **Emulator tests**: 
+   - Tests exist but have Firebase initialization issues (2/24 passed)
+   - Need to fix test setup conflicts in `firebase-tests/games/firestore.test.js` and `storage.test.js`
+   - Keep rules edits inside `// ==== games ====` sections ✅
+5. ⚠️ **Views**: Verify all have `#Preview` with in-memory data, empty/loading/error states, VoiceOver labels
 
 ## Constraints
 - iOS 17+, SwiftUI, `@Observable`; no third-party UI libs; views never touch Firebase directly.
