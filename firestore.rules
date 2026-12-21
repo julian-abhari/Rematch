@@ -74,5 +74,19 @@ service cloud.firestore {
                     && onlyMeAndFriends(request.resource.data.participantIds);
       allow update, delete: if isParticipant(resource.data);
     }
+    
+    // ==== tournaments ====
+    // Additional validation rules for tournament updates
+    match /tournaments/{id} {
+      allow update: if isParticipant(resource.data) &&
+        // Prevent changing participantIds after creation (tournaments are immutable in participants)
+        !request.resource.data.hasChanged("participantIds") &&
+        // Prevent changing gameIds after tournament is started (games are locked)
+        (resource.data.status == "upcoming" || !request.resource.data.hasChanged("gameIds")) &&
+        // coveredGameIds can only grow, never shrink (computed from matches)
+        request.resource.data.coveredGameIds.size() >= resource.data.coveredGameIds.size() &&
+        // history can only grow (append-only)
+        request.resource.data.history.size() >= resource.data.history.size()
+    }
   }
 }

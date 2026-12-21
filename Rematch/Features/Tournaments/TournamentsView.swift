@@ -2,101 +2,150 @@
 //  TournamentsView.swift
 //  Rematch
 //
-//  Tournaments tab placeholder view
+//  Tournaments tab - list of user's tournaments by status
 //
 
 import SwiftUI
 
 struct TournamentsView: View {
     @State private var selectedSegment = 0
+    @ObservedObject var viewModel: TournamentsViewModel
+    
+    init(viewModel: TournamentsViewModel) {
+        self.viewModel = viewModel
+    }
     
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    // Segment picker
-                    Picker("Status", selection: $selectedSegment) {
-                        Text("Upcoming").tag(0)
-                        Text("Ongoing").tag(1)
-                        Text("Completed").tag(2)
-                    }
-                    .pickerStyle(SegmentedPickerStyle())
-                    .padding(.horizontal)
-                    
-                    // Tournament cards
-                    if selectedSegment == 1 {
-                        TournamentCardPreview(
-                            title: "Friday Showdown",
-                            games: 2,
-                            totalGames: 5,
-                            status: .ongoing,
-                            recurrence: .weekly
-                        )
-                    } else if selectedSegment == 2 {
-                        TournamentCardPreview(
-                            title: "Quick Matches",
-                            games: 1,
-                            totalGames: 1,
-                            status: .completed,
-                            recurrence: .none,
-                            winner: "V. Locity"
-                        )
-                    } else {
-                        EmptyStateView(
-                            title: "No upcoming tournaments",
-                            message: "Create a tournament to challenge your friends!"
-                        )
+            Group {
+                if viewModel.isLoading {
+                    ProgressView("Loading tournaments...")
+                } else {
+                    List {
+                        let filteredTournaments = filteredTournamentsList
+                        
+                        if filteredTournaments.isEmpty {
+                            EmptyStateView(
+                                message: emptyMessage,
+                                description: emptyDescription
+                            )
+                        } else {
+                            ForEach(filteredTournaments) { tournament in
+                                NavigationLink {
+                                    TournamentDetailView(
+                                        tournament: tournament,
+                                        viewModel: TournamentDetailViewModel(
+                                            tournament: tournament,
+                                            repository: viewModel.repository
+                                        )
+                                    )
+                                } label: {
+                                    TournamentCard(tournament: tournament)
+                                }
+                            }
+                        }
                     }
                 }
-                .padding()
             }
             .navigationTitle("Tournaments")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        viewModel.showCreateSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $viewModel.showCreateSheet) {
+                CreateTournamentView(viewModel: viewModel.createViewModel) { tournament in
+                    Task {
+                        try? await viewModel.repository.createTournament(tournament)
+                    }
+                }
+            }
         }
     }
-}
-
-struct TournamentCardPreview: View {
-    let title: String
-    let games: Int
-    let totalGames: Int
-    let status: TournamentStatus
-    let recurrence: Recurrence
-    var winner: String? = nil
     
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title)
-                    .font(.headline)
-                
-                Spacer()
-                
-                if status == .completed, let winner = winner {
-                    Text("Winner: \(winner)")
-                        .font(.caption)
-                        .foregroundColor(.green)
-                } else {
-                    BadgeView(text: recurrence.displayName, color: .blue)
-                }
-            }
-            
-            if status == .ongoing {
-                HStack {
-                    Text("\(games)/\(totalGames) games")
-                        .font(.subheadline)
-                    Spacer()
-                }
-                
-                ProgressView(value: Double(games), total: Double(totalGames))
-                    .progressViewStyle(LinearProgressViewStyle(tint: .accentColor))
-            }
+    private var filteredTournamentsList: [Tournament] {
+        switch selectedSegment {
+        case 0:
+            viewModel.tournaments.filter { $0.status == .upcoming }
+        case 1:
+            viewModel.tournaments.filter { $0.status == .ongoing }
+        case 2:
+            viewModel.tournaments.filter { $0.status == .completed }
+        default:
+            []
         }
-        .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(12)
+    }
+    
+    private var emptyMessage: String {
+        switch selectedSegment {
+        case 0:
+            "No upcoming tournaments"
+        case 1:
+            "No ongoing tournaments"
+        case 2:
+            "No completed tournaments"
+        default:
+            "No tournaments"
+        }
+    }
+    
+    private var emptyDescription: String {
+        switch selectedSegment {
+        case 0:
+            "Create a tournament to challenge your friends!"
+        case 1, 2:
+            "Tournaments will appear here as you play"
+        default:
+            ""
+        }
     }
 }
 
-#Preview("Ongoing") {
-    TournamentsView()
+/// View model for tournaments list
+@Observable
+final class TournamentsViewModel {
+    var tournaments: [Tournament] = []
+    var isLoading: Bool = false
+    var showCreateSheet: Bool = false
+    
+    let repository: TournamentRepository
+    let createViewModel: TournamentCreateViewModel
+    
+    init(repository: TournamentRepository) {
+        self.repository = repository
+        self.createViewModel = TournamentCreateViewModel()
+    }
+    
+    func loadTournaments(for uid: String) async {
+        isLoading = true
+        do {
+            tournaments = try await repository.getTournaments(for: uid)
+        } catch {
+            print("Failed to load tournaments: \(error)")
+        }
+        isLoading = false
+    }
+}
+
+#Preview("Tournaments - Ongoing") {
+    let repository = InMemoryTournamentRepository()
+    let viewModel = TournamentsViewModel(repository: repository)
+    
+    // Load seed data
+    Task {
+        await viewModel.loadTournaments(for: "user_raptor_001")
+    }
+    
+    return TournamentsView(viewModel: viewModel)
+}
+
+#Preview("Tournaments - Empty") {
+    let viewModel = TournamentsViewModel(repository: InMemoryTournamentRepository())
+    viewModel.tournaments = []  // Clear to show empty state
+    
+    return TournamentsView(viewModel: viewModel)
 }
