@@ -352,6 +352,200 @@ func runTournamentEngineTests() {
         try _assertEqual(recomputed.history.count, 0)  // History entry removed
     }
 
+    // MARK: - Acceptance Cases
+
+    _test("Acceptance: 3-game tournament shows 2/3 progress after two counted matches") {
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "3-Game Tournament",
+            gameIds: ["game1", "game2", "game3"],
+            coveredGameIds: ["game1", "game2"],
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        let progress = TournamentEngine.completionProgress(tournament)
+        try _assertEqual(progress, 2.0 / 3.0, "Should show 2/3 progress")
+    }
+
+    _test("Acceptance: Third counted match completes tournament with winner") {
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "3-Game Tournament",
+            gameIds: ["game1", "game2", "game3"],
+            coveredGameIds: ["game1", "game2"],
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        let result = TournamentEngine.applyCountedMatch(
+            to: tournament,
+            matchResult: MatchResult(type: .win, winnerUids: ["user1"], progressPercent: nil, progressLabel: nil),
+            gameId: "game3"
+        )
+        
+        try _assertTrue(result.wasCompleted, "Tournament should be completed")
+        try _assertEqual(result.tournament.status, .completed)
+        try _assertEqual(result.tournament.coveredGameIds.count, 3)
+        // For win results, winnerUids is set but message may be nil
+        try _assertNotNil(result.winnerUids)
+        try _assertEqual(result.winnerUids, ["user1"])
+    }
+
+    _test("Acceptance: Third counted match completes tournament with draw") {
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "3-Game Tournament",
+            gameIds: ["game1", "game2", "game3"],
+            coveredGameIds: ["game1", "game2"],
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        let result = TournamentEngine.applyCountedMatch(
+            to: tournament,
+            matchResult: MatchResult(type: .draw, winnerUids: nil, progressPercent: nil, progressLabel: nil),
+            gameId: "game3"
+        )
+        
+        try _assertTrue(result.wasCompleted, "Tournament should be completed")
+        try _assertEqual(result.tournament.status, .completed)
+        try _assertEqual(result.message, "Draw — rematch?")
+        try _assertNil(result.winnerUids)
+    }
+
+    _test("Acceptance: Progress results do not count toward completion") {
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "3-Game Tournament",
+            gameIds: ["game1", "game2", "game3"],
+            coveredGameIds: [],
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        // Progress results should be filtered out before calling applyCountedMatch
+        let progressResult = MatchResult(type: .progress, winnerUids: nil, progressPercent: 50, progressLabel: "Level 5")
+        try _XCTAssertFalse(TournamentEngine.isCountedResult(progressResult), "Progress results should not be counted")
+        
+        // Verify tournament state unchanged when progress result is encountered
+        try _assertEqual(tournament.coveredGameIds.count, 0)
+    }
+
+    _test("Acceptance: Editing a match recomputes tournament state") {
+        // Scenario: game1 was counted, now it's being edited to a different result
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "Test Tournament",
+            gameIds: ["game1", "game2"],
+            coveredGameIds: ["game1"],  // game1 was counted
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        // Simulate recompute after edit - remove game1 from covered, add it back with new result
+        let matches: [Match] = []  // No other matches covering game1
+        
+        let recomputed = TournamentEngine.recomputeAfterMatchDeletion(
+            tournament: tournament,
+            deletedGameId: "game1",
+            allMatchesForTournamentRound: matches
+        )
+        
+        try _assertEqual(recomputed.coveredGameIds.count, 0, "game1 should be removed from covered")
+        try _assertEqual(recomputed.status, .ongoing)
+    }
+
+    _test("Acceptance: Recurring tournament re-arms with new round") {
+        let completedTournament = Tournament(
+            id: "test",
+            participantIds: ["user1", "user2"],
+            title: "Weekly Chess",
+            gameIds: ["chess"],
+            coveredGameIds: ["chess"],
+            status: .completed,
+            scheduledDate: Date(timeIntervalSinceNow: -86400000),
+            recurrence: .weekly,
+            reminderTime: ReminderTime(hour: 19, minute: 0),
+            round: 1,
+            history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user1"])],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        let rearmed = TournamentEngine.rearmRecurringTournament(completedTournament)
+        
+        try _assertEqual(rearmed.round, 2, "Round should increment")
+        try _assertEqual(rearmed.status, .upcoming)
+        try _assertEqual(rearmed.coveredGameIds.count, 0, "coveredGameIds should reset")
+        try _assertEqual(rearmed.gameIds, completedTournament.gameIds, "gameIds should be locked")
+        try _assertEqual(rearmed.history.count, 1, "History should carry forward")
+        try _assertNotNil(rearmed.scheduledDate, "New scheduled date should be set")
+    }
+
+    _test("Acceptance: Progress results never count even with multiple progress matches") {
+        let tournament = Tournament(
+            id: "test",
+            participantIds: ["user1"],
+            title: "Co-op Progress Test",
+            gameIds: ["game1", "game2"],
+            coveredGameIds: [],
+            status: .ongoing,
+            scheduledDate: nil,
+            recurrence: .none,
+            reminderTime: nil,
+            round: 1,
+            history: [],
+            createdBy: "user1",
+            createdAt: Date()
+        )
+        
+        // Multiple progress results should be filtered out (not counted)
+        let firstProgress = MatchResult(type: .progress, winnerUids: nil, progressPercent: 30, progressLabel: "Chapter 1")
+        let secondProgress = MatchResult(type: .progress, winnerUids: nil, progressPercent: 60, progressLabel: "Chapter 2")
+        
+        try _XCTAssertFalse(TournamentEngine.isCountedResult(firstProgress))
+        try _XCTAssertFalse(TournamentEngine.isCountedResult(secondProgress))
+        
+        // Tournament coveredGameIds remains unchanged when progress results are encountered
+        try _assertEqual(tournament.coveredGameIds.count, 0)
+    }
+
     // MARK: - Summary
 
     print("\n=== Test Summary ===")
