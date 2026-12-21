@@ -80,6 +80,29 @@ No web access (it blocks on human approval). Wrap up at ~65% context.
 - List of public APIs added/modified
 
 **Last commits:**
+```
+b7bc392 Mount FriendsFeedSection on Home view
+50fa6e6 Add VoiceOver labels and accessibility improvements
+db2c060 Add acceptance cases for TournamentEngine
+6e39474 Fix emulator test: seed users with security rules disabled
+```
+
+**Test evidence:**
+- Unit tests (TournamentEngine): 22/22 passing
+- Emulator tests: 16/16 passing
+
+**Public APIs added/modified:**
+- `Tournament`: Added Hashable conformance
+- `TournamentsView`: Added accessibility labels, new preview variants (Loading)
+- `TournamentCard`: Added progress bar accessibility label
+- `TournamentDetailView`: Added accessibility labels for winner banner, scoreboard, checklist rows, history entries
+- `GameChecklistRow`: Added accessibility label for Log Match button
+- `CreateTournamentView`: Added accessibility labels for form fields and buttons
+- `FriendsFeedSection`: Added accessibility labels for loading, retry, See all
+- `HomeView`: Mounted real FriendsFeedSection component
+
+**Unfinished work:**
+- Confetti + haptic on tournament completion (UI polish, can be added later)
 State: build GREEN. `bash Tools/run-engine-tests.sh` passes 15/15 against the REAL TournamentEngine sources (3d's harness works; keep it). Emulator tests: `firebase-tests/tournaments/tournament.test.js` now 15/16 pass after the orchestrator fixed a compile error in `firestore.rules` (`?.`/`??` are not valid in rules; now `resource.data.get('coveredGameIds', []).size()`). Do not reintroduce them.
 Run emulator tests on YOUR OWN port (other agents collide on defaults). `firebase.local.json` already exists here (uncommitted, firestore port 8381): `firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"`.
 Tasks, in order (commit after each):
