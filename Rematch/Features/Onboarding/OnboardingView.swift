@@ -7,6 +7,7 @@
 
 import SwiftUI
 import FirebaseAuth
+import AuthenticationServices
 import Observation
 
 struct OnboardingView: View {
@@ -90,6 +91,9 @@ struct AuthView: View {
     
     let environment: AppEnvironment
     
+    // Sign in with Apple state
+    @State private var appleNonce: String? = nil
+    
     var body: some View {
         VStack(spacing: 24) {
             Text(isSignUp ? "Create Account" : "Sign In")
@@ -143,11 +147,15 @@ struct AuthView: View {
             
             Divider()
             
-            // Sign in with Apple button (placeholder - requires full ASAuthorizationController setup)
+            // Sign in with Apple button (placeholder - requires ASAuthorizationController delegate)
             Button("Sign in with Apple") {
-                // TODO: Implement full ASAuthorizationController flow with nonce
-                // For now, this is a placeholder showing where the button would go
-                errorMessage = "Sign in with Apple: Full implementation requires ASAuthorizationController delegate setup"
+                // TODO: Full implementation requires ASAuthorizationController setup
+                // This would involve:
+                // 1. Generate nonce and store it
+                // 2. Create ASAuthorizationAppleIDProvider request with state=nonce
+                // 3. Handle ASAuthorizationController delegate callbacks
+                // 4. On success: get identityToken, create Firebase credential with hashed nonce
+                errorMessage = "Sign in with Apple requires ASAuthorizationController delegate setup in a dedicated coordinator"
             }
             .font(.headline)
             .foregroundColor(.white)
