@@ -11,6 +11,7 @@ import Combine
 struct TournamentsView: View {
     @State private var selectedSegment = 0
     @ObservedObject var viewModel: TournamentsViewModel
+    @EnvironmentObject var environment: AppEnvironment
     
     init(viewModel: TournamentsViewModel) {
         self.viewModel = viewModel
@@ -18,46 +19,79 @@ struct TournamentsView: View {
     
     var body: some View {
         NavigationStack {
-            Group {
-                if viewModel.isLoading {
-                    ProgressView("Loading tournaments...")
-                        .accessibilityLabel("Loading tournaments")
-                } else {
-                    List {
-                        let filteredTournaments = filteredTournamentsList
-                        
-                        if filteredTournaments.isEmpty {
-                            EmptyStateView(
-                                title: emptyMessage,
-                                message: emptyDescription.isEmpty ? nil : emptyDescription
-                            )
-                        } else {
-                            ForEach(filteredTournaments) { tournament in
-                                NavigationLink(value: tournament) {
-                                    TournamentCard(tournament: tournament)
+            VStack(spacing: 0) {
+                // Segmented control for filtering
+                Picker("Status", selection: $selectedSegment) {
+                    Text("Upcoming").tag(0)
+                    Text("Active").tag(1)
+                    Text("Completed").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+                
+                Group {
+                    if viewModel.isLoading {
+                        ProgressView("Loading tournaments...")
+                            .accessibilityLabel("Loading tournaments")
+                    } else {
+                        List {
+                            let filteredTournaments = filteredTournamentsList
+                            
+                            if filteredTournaments.isEmpty {
+                                EmptyStateView(
+                                    title: emptyMessage,
+                                    message: emptyDescription.isEmpty ? nil : emptyDescription
+                                )
+                            } else {
+                                ForEach(filteredTournaments) { tournament in
+                                    NavigationLink(value: tournament) {
+                                        TournamentCard(tournament: tournament)
+                                    }
+                                    .accessibilityLabel("\(tournament.title), \(statusAccessibilityText(for: tournament.status)), progress \(tournament.coveredGameIds.count) of \(tournament.gameIds.count)")
                                 }
-                                .accessibilityLabel("\(tournament.title), \(statusAccessibilityText(for: tournament.status)), progress \(tournament.coveredGameIds.count) of \(tournament.gameIds.count)")
                             }
                         }
                     }
                 }
             }
-        }
-        .navigationTitle("Tournaments")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    viewModel.showCreateSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                        .accessibilityLabel("Create new tournament")
+            .navigationTitle("Tournaments")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        viewModel.showCreateSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .accessibilityLabel("Create new tournament")
+                    }
+                }
+            }
+            .navigationDestination(for: Tournament.self) { tournament in
+                TournamentDetailView(tournament: tournament, viewModel: TournamentDetailViewModel(tournament: tournament, repository: environment.tournamentRepository))
+            }
+            .task {
+                // Load tournaments on appear
+                if let uid = environment.authProvider.currentUserUid {
+                    await viewModel.loadTournaments(for: uid)
+                }
+            }
+            .refreshable {
+                if let uid = environment.authProvider.currentUserUid {
+                    await viewModel.loadTournaments(for: uid)
                 }
             }
         }
         .sheet(isPresented: $viewModel.showCreateSheet) {
             CreateTournamentView(viewModel: viewModel.createViewModel) { tournament in
                 Task {
-                    try? await viewModel.repository.createTournament(tournament)
+                    do {
+                        try await viewModel.repository.createTournament(tournament)
+                        // Refresh the list after creating
+                        if let uid = environment.authProvider.currentUserUid {
+                            await viewModel.loadTournaments(for: uid)
+                        }
+                    } catch {
+                        print("Failed to create tournament: \(error)")
+                    }
                 }
             }
         }

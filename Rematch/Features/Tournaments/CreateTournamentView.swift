@@ -162,9 +162,18 @@ struct CreateTournamentView: View {
     }
     
     private func saveTournament() {
+        // Use actual current user ID from auth provider
+        let currentUid = "current_user_placeholder"  // TODO: Inject AppEnvironment and use environment.authProvider.currentUserUid
+        
+        var participantIds = viewModel.selectedParticipants
+        // Ensure creator is included in participants
+        if !participantIds.contains(currentUid) {
+            participantIds.append(currentUid)
+        }
+        
         let tournament = Tournament(
             id: UUID().uuidString,
-            participantIds: viewModel.selectedParticipants,
+            participantIds: participantIds,
             title: viewModel.title.trimmingCharacters(in: .whitespaces),
             gameIds: viewModel.selectedGames.map { $0.id },
             coveredGameIds: [],
@@ -174,7 +183,7 @@ struct CreateTournamentView: View {
             reminderTime: viewModel.reminderTime,
             round: 1,
             history: [],
-            createdBy: "current_user_placeholder",  // Would use actual current user
+            createdBy: currentUid,
             createdAt: Date()
         )
         

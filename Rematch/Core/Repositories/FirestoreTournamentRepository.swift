@@ -15,20 +15,22 @@ final class FirestoreTournamentRepository: TournamentRepository {
     
     func createTournament(_ tournament: Tournament) async throws {
         let data = try encode(tournament)
-        try await db.collection("tournaments").document(tournament.id).setData(data)
+        var dataWithId = data
+        dataWithId["id"] = tournament.id.isEmpty ? UUID().uuidString : tournament.id
+        try await db.collection("tournaments").document(dataWithId["id"] as! String).setData(dataWithId)
     }
     
     func getTournament(id: String) async throws -> Tournament? {
         let doc = try await db.collection("tournaments").document(id).getDocument()
         guard doc.exists else { return nil }
-        var tournament = try decode(doc.data()!)
-        tournament.id = doc.documentID  // FIX: Use document ID, not empty string
-        return tournament
+        return try decode(doc.data()!, id: doc.documentID)
     }
     
     func updateTournament(_ tournament: Tournament) async throws {
         let data = try encode(tournament)
-        try await db.collection("tournaments").document(tournament.id).setData(data, merge: true)
+        var dataWithId = data
+        dataWithId["id"] = tournament.id
+        try await db.collection("tournaments").document(tournament.id).setData(dataWithId)
     }
     
     func getTournaments(for uid: String) async throws -> [Tournament] {
@@ -38,9 +40,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .getDocuments()
         
         return snapshot.documents.compactMap { document -> Tournament? in
-            var tournament = try self.decode(document.data())
-            tournament.id = document.documentID  // FIX: Use document ID
-            return tournament
+            try self.decode(document.data(), id: document.documentID)
         }
     }
     
@@ -52,9 +52,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .getDocuments()
         
         return snapshot.documents.compactMap { document -> Tournament? in
-            var tournament = try self.decode(document.data())
-            tournament.id = document.documentID  // FIX: Use document ID
-            return tournament
+            try self.decode(document.data(), id: document.documentID)
         }
     }
     
@@ -85,21 +83,77 @@ final class FirestoreTournamentRepository: TournamentRepository {
               TournamentEngine.isCountedResult(match.result),
               let gameId = match.gameId else { return }
         
-        guard var tournament = try await getTournament(id: tournamentId) else { return }
-        
-        let result = TournamentEngine.applyCountedMatch(
-            to: tournament,
-            matchResult: match.result,
-            gameId: gameId
-        )
-        
-        if result.tournament.coveredGameIds != tournament.coveredGameIds ||
-           result.tournament.status != tournament.status {
-            try await updateTournament(result.tournament)
+        // Use a Firestore transaction for idempotent update
+        try await db.runTransaction { transaction, errorPointer in
+            // Fetch the tournament document
+            let tournamentRef = self.db.collection("tournaments").document(tournamentId)
+            let tournamentDoc = try transaction.getDocument(tournamentRef)
             
-            if result.wasCompleted && tournament.recurrence != .none {
-                let nextRound = TournamentEngine.rearmRecurringTournament(result.tournament)
-                try await createTournament(nextRound)
+            guard let data = tournamentDoc.data(),
+                  var tournament = try? self.decode(data, id: tournamentRef.documentID) else {
+                return
+            }
+            
+            // Get all counted matches for this tournament round to compute state from scratch
+            let allMatchesSnapshot = try? self.db.collection("matches")
+                .whereField("tournamentId", isEqualTo: tournamentId)
+                .whereField("tournamentRound", isEqualTo: match.tournamentRound ?? 1)
+                .getDocuments()
+            
+            // Compute coveredGameIds from ALL counted matches (idempotent)
+            let coveredFromMatches = Set(allMatchesSnapshot?.documents.compactMap { doc -> String? in
+                guard let d = doc.data(),
+                      let resultDict = d["result"] as? [String: Any],
+                      let typeRaw = resultDict["type"] as? String,
+                      let resultType = MatchResult.Kind(rawValue: typeRaw),
+                      TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)),
+                      let gid = d["gameId"] as? String else { return nil }
+                return gid
+            } ?? [])
+            
+            let oldCoveredGameIds = tournament.coveredGameIds
+            let oldStatus = tournament.status
+            
+            // Update coveredGameIds
+            tournament.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
+            
+            // Check if tournament should complete
+            let allGamesCovered = tournament.gameIds.allSatisfy { tournament.coveredGameIds.contains($0) }
+            var wasCompleted = false
+            
+            if allGamesCovered && tournament.status == .ongoing {
+                tournament.status = .completed
+                tournament.completedAt = Date()
+                wasCompleted = true
+                
+                // Add history entry (use current match result for winner info)
+                let winnerUids: [String]? = switch match.result.type {
+                case .win: match.result.winnerUids
+                case .draw, .coopWin, .coopLoss, .progress: nil
+                }
+                
+                let historyEntry = TournamentHistoryEntry(
+                    round: tournament.round,
+                    completedAt: Date(),
+                    winnerUids: winnerUids
+                )
+                tournament.history.append(historyEntry)
+            }
+            
+            // Only write if something changed (idempotent)
+            if oldCoveredGameIds != tournament.coveredGameIds || oldStatus != tournament.status {
+                var tournamentData = try self.encode(tournament)
+                tournamentData["id"] = tournament.id
+                transaction.setData(tournamentData, forDocument: tournamentRef)
+                
+                // Handle recurring re-arm if completed (only on completion, not on re-compute)
+                if wasCompleted && tournament.recurrence != .none {
+                    let nextRound = TournamentEngine.rearmRecurringTournament(tournament)
+                    var nextData = try self.encode(nextRound)
+                    nextData["id"] = nextRound.id
+                    let nextRef = self.db.collection("tournaments").document(nextRound.id)
+                    transaction.setData(nextData, forDocument: nextRef)
+                }
             }
         }
     }
@@ -115,9 +169,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .order(by: "createdAt", descending: true)
                 .addSnapshotListener { snapshot, error in
                     let tournaments = snapshot?.documents.compactMap { document -> Tournament? in
-                        var tournament = try? self.decode(document.data())
-                        tournament?.id = document.documentID  // FIX: Use document ID
-                        return tournament
+                        try? self.decode(document.data(), id: document.documentID)
                     } ?? []
                     continuation.yield(tournaments)
                 }
@@ -131,8 +183,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .document(id)
                 .addSnapshotListener { document, error in
                     if let data = document?.data(),
-                       var tournament = try? self.decode(data) {
-                        tournament.id = document!.documentID  // FIX: Use document ID
+                       let tournament = try? self.decode(data, id: document!.documentID) {
                         continuation.yield(tournament)
                     }
                 }
@@ -185,7 +236,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
         return data
     }
     
-    private func decode(_ data: [String: Any]) throws -> Tournament {
+    private func decode(_ data: [String: Any], id documentId: String) throws -> Tournament {
         let participantIds = data["participantIds"] as? [String] ?? []
         let title = data["title"] as? String ?? ""
         let gameIds = data["gameIds"] as? [String] ?? []
@@ -230,7 +281,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
         }
         
         return Tournament(
-            id: data["id"] as? String ?? "",
+            id: documentId,  // FIX: Use the actual document ID passed in
             participantIds: participantIds,
             title: title,
             gameIds: gameIds,
