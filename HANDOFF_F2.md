@@ -1,11 +1,41 @@
 # HANDOFF_F2 — Matches / Home / Friends / Profile / Design system
 
-## Written by the orchestrator (Agent F2 was stopped at 70% context without writing a handoff)
-STATE (verified by orchestrator with xcodebuild): THE BUILD IS BROKEN. Errors:
-- `Features/Matches/MatchesView.swift:49` missing argument `friends` in a call (NewMatchSheet initializer changed; update the call site)
-- `Features/Matches/NewMatchSheet.swift:138,145` cannot find `myUid` in scope
-- `Features/Matches/NewMatchSheet.swift:450` argument `expression` must precede argument `size` (DinoAvatarView initializer argument order)
-Fix the build FIRST and commit, then read `git diff julian-abhari/integration..HEAD` to see what F2 started: `Core/Design/Theme.swift` exists (spacing/radius/CardStyle/PrimaryButtonStyle/Haptics: verify what is there and document the API at the top), `NewMatchSheet.swift` was heavily reworked (friend picker, winner buttons — verify real uids are stored, not "me"/"friend"), `RematchApp.swift` changed (verify the center New Match tab opens the sheet). Treat everything as UNVERIFIED until you have run it in the simulator (`-useInMemory`).
+## Agent F2b Status (Dec 21, 2026)
+**BUILD FIXED** - All build errors resolved and verified with xcodebuild:
+- `Rematch/Features/Matches/MatchesView.swift:49` - Added `friends` parameter to MatchRow call
+- `Rematch/Features/Matches/NewMatchSheet.swift:138,145` - Added `myUid` computed property
+- `Rematch/Features/Matches/NewMatchSheet.swift:282` - Changed `.primaryStyle()` to `.buttonStyle(.borderedProminent)`
+- `Rematch/Features/Matches/NewMatchSheet.swift:455` - Fixed DinoAvatarView parameter order in FriendChip
+- `Rematch/Features/Matches/MatchesView.swift` - Wired up "Add" button to open NewMatchSheet sheet
+
+**Build verification:** `xcodebuild -project Rematch.xcodeproj -scheme Rematch -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build -derivedDataPath /private/tmp/f2_dd` → **BUILD SUCCEEDED**
+
+**Simulator launch:** App launches with `-useInMemory` flag (bundle ID: Julian-abhari.Rematch). Screenshot captured at `/private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_f2/launch.png`
+
+## State of Previous Agent's Work (UNVERIFIED)
+The following changes from the previous agent need verification:
+- `Core/Design/Theme.swift` - Check if spacing/radius/CardStyle/PrimaryButtonStyle/Haptics exist
+- `NewMatchSheet.swift` - Friend picker, winner buttons with REAL uids (not "me"/"friend")
+- `RematchApp.swift` - Center New Match tab opens the sheet
+
+## Remaining Tasks (from review_auth.md)
+See `Design/reviews/review_auth.md` for full list. Priority items:
+1. **Auth flow** - Verify RootView → OnboardingView → tabs works (signed out → Onboarding, signed in → tabs)
+2. **New Match sheet** - Verify friend picker works, real uids stored, co-op/versus modes correct
+3. **Home hero** - Compute rivalry card from real data (head-to-head, streak, team record)
+4. **MatchDetailView** - Real edit/delete functionality (inject environment, participant-only actions)
+5. **Friends/Profile polish** - Error surfacing, refresh after accept, resolve request senders
+6. **Design system** - Verify Theme.swift exists and apply to screens
+7. **Firestore decode** - Fix Timestamp/NSNumber decoding in FirestoreMatchRepository
+8. **Listener leaks** - Remove snapshot listener leaks in observeMatches/observeFriends
+
+## Known Issues (from review_auth.md, not yet fixed)
+- AuthState not @Observable - sign-in/sign-out may not re-render root
+- Home doesn't refresh after new match saved
+- MatchRow treats `participantIds.first` as "me" instead of current uid
+- FirestoreMatchRepository decode issues with Timestamp types
+- Listener leaks in snapshot observers
+
 
 ## Task list (the original spec; do it in this order)
 See the full spec below.
