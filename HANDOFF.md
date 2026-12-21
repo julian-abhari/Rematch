@@ -1,0 +1,33 @@
+# Handoff: Agent 3 (M5 Tournaments + M6 Co-op + M7 Friends feed) — for a fresh agent
+
+Written by the orchestrator. The previous agent ran out of context. Its work is committed as WIP snapshots on this branch. Original task: `Design/` docs (read `Design/CLAUDE.md` first; other docs only as needed).
+
+## State at handoff
+**`xcodebuild` currently FAILS** with one known error (more may surface after it):
+- `Rematch/Core/Services/AppEnvironment.swift:277` — *initializer for conditional binding must have Optional type, not 'Date'* (an `if let`/`guard let` on a non-optional `Date`). Fix the binding.
+Also: `AppEnvironment.swift` was heavily edited (+246 lines). The M0 version had inline TODO stubs for Firestore repositories there; make sure nothing is declared twice with the separate real files, and keep your edits to that shared file minimal (two other agents edit it too).
+Note: `Firestore.runTransaction` closures are NON-throwing; wrap every throwing call inside in `do/catch`, set `errorPointer?.pointee = error as NSError`, `return nil`.
+
+## Files written so far (unverified until the build is green)
+- Services: `TournamentEngine.swift` (pure completion logic), `ReminderScheduler.swift`, `FriendsFeedService.swift`, `Stats/{CoopStats,HeadToHeadStats,StreakStats}.swift`
+- Components: `TournamentGameSelector`, `CoopProgressBar`
+- Features: `Tournaments/{TournamentsView,TournamentCard,CreateTournamentView,TournamentDetailView}`, `Home/FriendsFeed/{FriendMatchRow,FriendsFeedSection,FriendsFeedView}`
+- Repo: `FirestoreTournamentRepository` (check it exists as its own file and compiles)
+- Tests: `Tools/TournamentEngineTests.swift` (579 lines, not yet run), `firebase-tests/tournaments/tournament.test.js`, `firebase-tests/{package.json,jest.config.js}`
+- Docs: `Design/INTEGRATION_TOURNAMENTS.md` (how Agent 1's match save should call the tournament transaction)
+- Rules/indexes: tournaments sections in `firestore.rules`, `firestore.indexes.json`
+
+## Remaining work (priority order)
+1. Fix the build error, repeat until `xcodebuild -project Rematch.xcodeproj -scheme Rematch -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build` is green. Commit.
+2. Run and fix the pure-logic tests (`Tools/TournamentEngineTests.swift`; run it however the file documents, or with `swiftc`). Acceptance: a 3-game tournament shows 2/3 after two counted matches; the third completes it with a winner or "Draw — rematch?"; `progress` results never count; recompute on match edit/delete; recurring tournaments re-arm (round+1, `coveredGameIds=[]`, next `scheduledDate`, history entry).
+3. Run emulator tests: `firebase emulators:exec --only firestore "npm test --prefix firebase-tests"` (`npm install --prefix firebase-tests` first if needed; `node_modules` is gitignored). Keep rules edits inside `// ==== tournaments ====` sections.
+4. Verify `FriendsFeedService`: chunks `friendIds` into ≤30 for `array-contains-any`, merges, sorts by `playedAt` desc, drops matches I'm in. `FriendsFeedSection(viewModel:)` must be a one-line mount for Home.
+5. Every view: `#Preview` with in-memory data, empty/loading/error states, VoiceOver labels. Confetti + haptic on tournament completion.
+
+## Constraints
+- iOS 17+, SwiftUI, `@Observable`; no third-party UI libs; views never touch Firebase directly.
+- Stay in your lane (Tournaments, co-op/stats helpers, friends-feed pieces). Don't edit Home beyond `Features/Home/FriendsFeed/`, nor Matches, Friends, Profile, Games, Onboarding, `FirestoreMatchRepository`.
+- Copy `GoogleService-Info.plist` from `/Users/julian/Documents/Computer Science/Programming/Swift/Rematch/Rematch/GoogleService-Info.plist` into `Rematch/` if missing; never commit or print it.
+- No push, no PRs, don't touch other worktrees. Commit often. No `Co-Authored-By` line or Claude/AI attribution in commit messages. Don't touch signing, bundle ID or deployment target.
+- Context is the constraint: commit after each step, keep reads targeted.
+- Finish with `worker_done`: build tail, unit + emulator test output, `git log --oneline`, public API summary, anything unfinished.
