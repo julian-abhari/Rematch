@@ -21,7 +21,9 @@ final class FirestoreTournamentRepository: TournamentRepository {
     func getTournament(id: String) async throws -> Tournament? {
         let doc = try await db.collection("tournaments").document(id).getDocument()
         guard doc.exists else { return nil }
-        return try decode(doc.data()!)
+        var tournament = try decode(doc.data()!)
+        tournament.id = doc.documentID  // FIX: Use document ID, not empty string
+        return tournament
     }
     
     func updateTournament(_ tournament: Tournament) async throws {
@@ -35,8 +37,10 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .order(by: "createdAt", descending: true)
             .getDocuments()
         
-        return try snapshot.documents.compactMap { document -> Tournament? in
-            try self.decode(document.data())
+        return snapshot.documents.compactMap { document -> Tournament? in
+            var tournament = try self.decode(document.data())
+            tournament.id = document.documentID  // FIX: Use document ID
+            return tournament
         }
     }
     
@@ -47,8 +51,10 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .order(by: "createdAt", descending: true)
             .getDocuments()
         
-        return try snapshot.documents.compactMap { document -> Tournament? in
-            try self.decode(document.data())
+        return snapshot.documents.compactMap { document -> Tournament? in
+            var tournament = try self.decode(document.data())
+            tournament.id = document.documentID  // FIX: Use document ID
+            return tournament
         }
     }
     
@@ -109,7 +115,9 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .order(by: "createdAt", descending: true)
                 .addSnapshotListener { snapshot, error in
                     let tournaments = snapshot?.documents.compactMap { document -> Tournament? in
-                        try? self.decode(document.data())
+                        var tournament = try? self.decode(document.data())
+                        tournament?.id = document.documentID  // FIX: Use document ID
+                        return tournament
                     } ?? []
                     continuation.yield(tournaments)
                 }
@@ -123,7 +131,8 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .document(id)
                 .addSnapshotListener { document, error in
                     if let data = document?.data(),
-                       let tournament = try? self.decode(data) {
+                       var tournament = try? self.decode(data) {
+                        tournament.id = document!.documentID  // FIX: Use document ID
                         continuation.yield(tournament)
                     }
                 }
