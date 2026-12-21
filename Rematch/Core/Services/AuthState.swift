@@ -62,8 +62,8 @@ final class AuthState {
     
     /// Create a Firebase credential from Apple ID token and raw nonce
     func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential {
-        let hashedNonce = hashNonce(rawNonce)
-        return OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: hashedNonce, fullName: nil)
+        // Firebase needs the RAW nonce; only Apple's request gets the SHA256 hash
+        return OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: rawNonce, fullName: nil)
     }
     
     // MARK: - Email/Password Auth

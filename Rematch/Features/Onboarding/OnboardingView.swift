@@ -147,16 +147,12 @@ struct AuthView: View {
             
             Divider()
             
-            // Sign in with Apple button (placeholder - requires ASAuthorizationController delegate)
-            Button("Sign in with Apple") {
-                // TODO: Full implementation requires ASAuthorizationController setup
-                // This would involve:
-                // 1. Generate nonce and store it
-                // 2. Create ASAuthorizationAppleIDProvider request with state=nonce
-                // 3. Handle ASAuthorizationController delegate callbacks
-                // 4. On success: get identityToken, create Firebase credential with hashed nonce
-                errorMessage = "Sign in with Apple requires ASAuthorizationController delegate setup in a dedicated coordinator"
-            }
+            // Sign in with Apple button - full implementation
+            SignInWithAppleButton(.signIn,
+                                  onRequest: { request in
+                handleAppleSignInRequest(request)
+            },
+                                  onCompletion: handleAppleSignInCompletion)
             .font(.headline)
             .foregroundColor(.white)
             .frame(maxWidth: .infinity)
@@ -199,6 +195,79 @@ struct AuthView: View {
         }
         
         isLoading = false
+    }
+    
+    // MARK: - Sign in with Apple
+    
+    private func handleAppleSignInRequest(_ request: ASAuthorizationAppleIDRequest) {
+        // Generate and store raw nonce
+        appleNonce = environment.authState.generateNonce()
+        
+        // Configure request with scopes and hashed nonce
+        request.requestedScopes = [.email, .fullName]
+        if let rawNonce = appleNonce {
+            request.nonce = environment.authState.hashNonce(rawNonce)
+        }
+    }
+    
+    private func handleAppleSignInCompletion(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let authorization):
+            guard let appleIDCredential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+                errorMessage = "Invalid credential from Apple"
+                return
+            }
+            
+            // Get identity token and decode to String
+            guard let identityToken = appleIDCredential.identityToken,
+                  let idTokenString = String(data: identityToken, encoding: .utf8) else {
+                errorMessage = "Failed to decode identity token"
+                return
+            }
+            
+            // Get raw nonce and create Firebase credential
+            guard let rawNonce = appleNonce else {
+                errorMessage = "Missing nonce for Firebase credential"
+                return
+            }
+            
+            let credential = environment.authState.createAppleCredential(
+                idToken: idTokenString,
+                rawNonce: rawNonce
+            )
+            
+            // Sign in to Firebase
+            Task {
+                await handleAppleFirebaseSignIn(credential: credential, fullName: appleIDCredential.fullName)
+            }
+            
+        case .failure(let error):
+            errorMessage = error.localizedDescription
+        }
+    }
+    
+    private func handleAppleFirebaseSignIn(credential: OAuthCredential, fullName: PersonNameComponents?) {
+        isLoading = true
+        errorMessage = nil
+        
+        Task {
+            do {
+                let result = try await Auth.auth().signIn(with: credential)
+                let uid = result.user.uid
+                
+                // Proceed to avatar step (Apple only sends fullName on first sign-in)
+                step = .avatar
+                
+            } catch let authError as AuthError {
+                errorMessage = authError.errorDescription ?? "Apple sign-in failed"
+            } catch let error as AuthErrorCode {
+                errorMessage = AuthError(fromAuthCode: error).errorDescription ?? "Apple sign-in failed"
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            
+            isLoading = false
+        }
     }
 }
 
