@@ -108,25 +108,33 @@ struct AddGameView: View {
             
             do {
                 // Create the game in the global catalog
-                let game = try await appEnv.gameRepository.getOrCreateGame(
+                var game = try await appEnv.gameRepository.getOrCreateGame(
                     title: title.trimmingCharacters(in: .whitespaces),
                     kind: selectedKind,
                     mode: selectedMode,
                     createdBy: uid
                 )
                 
-                // Upload cover photo if provided
+                // Upload cover photo if provided and attach path to game (B8 fix)
                 if let imageData = coverImageData {
                     guard let image = UIImage(data: imageData) else {
                         throw AddGameError.invalidImage
                     }
                     
-                    if let coverUrl = try? await appEnv.storageService.uploadGameCover(
-                        image: image,
-                        gameId: game.id
-                    ) {
-                        // Note: In real implementation, we'd update the game with cover path
-                        // This would require a separate updateGame method
+                    do {
+                        let coverPath = try await appEnv.storageService.uploadGameCover(
+                            image: image,
+                            gameId: game.id
+                        )
+                        
+                        // B8 fix: Update the game with cover path after successful upload
+                        try await appEnv.gameRepository.setCoverPath(gameId: game.id, path: coverPath)
+                        
+                        // Update local game object to reflect the new cover path
+                        game.coverPhotoPath = coverPath
+                    } catch {
+                        print("Warning: Failed to upload cover photo: \(error)")
+                        // Continue without cover - game is still saved
                     }
                 }
                 

@@ -38,4 +38,7 @@ protocol GameRepository {
     
     /// Get user's "My Games" - union of library games and games from their matches
     func getMyGames(uid: String, matchRepository: MatchRepository) async throws -> [Game]
+    
+    /// Update game cover photo path (creator only, allowed by storage rules)
+    func setCoverPath(gameId: String, path: String) async throws
 }

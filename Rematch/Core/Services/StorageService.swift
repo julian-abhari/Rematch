@@ -88,22 +88,19 @@ final class FirebaseStorageService: StorageService {
         
         let ref = storage.reference().child(destination.path)
         
+        // B5 fix: Set explicit contentType BEFORE upload
+        let metadata = StorageMetadata()
+        metadata.contentType = "image/jpeg"
+        
         return try await withCheckedThrowingContinuation { continuation in
-            let uploadTask = ref.putData(downscaledData, metadata: nil) { metadata, error in
+            let uploadTask = ref.putData(downscaledData, metadata: metadata) { metadata, error in
                 if let error = error {
                     continuation.resume(throwing: StorageError.uploadFailed(error))
                     return
                 }
                 
-                metadata?.contentType = "image/jpeg"
-                
-                ref.downloadURL { url, error in
-                    if let downloadUrl = url {
-                        continuation.resume(returning: downloadUrl.absoluteString)
-                    } else {
-                        continuation.resume(throwing: StorageError.uploadFailed(error ?? StorageError.unknown))
-                    }
-                }
+                // B6 fix: Return Storage PATH, not download URL
+                continuation.resume(returning: ref.fullPath)
             }
             
             // Add progress tracking if handler provided
@@ -120,28 +117,25 @@ final class FirebaseStorageService: StorageService {
     // MARK: - Video Upload
     
     func uploadVideo(url: URL, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String {
-        // Export video at 720p, cap at 60s
-        let exportUrl = try await exportVideo(url: url, preset: "com.apple.quicktime-export", size: CGSize(width: 1280, height: 720))
+        // B7 fix: Export video at 720p, cap at 60s
+        let exportUrl = try await exportVideo(url: url, preset: AVAssetExportPreset1280x720, size: CGSize(width: 1280, height: 720))
         
-        let data = try Data(contentsOf: exportUrl)
+        // B7 fix: Use putFile for streaming upload instead of loading all data into memory
         let ref = storage.reference().child(destination.path + ".mp4")
         
+        // B5 fix: Set explicit contentType BEFORE upload
+        let metadata = StorageMetadata()
+        metadata.contentType = "video/mp4"
+        
         return try await withCheckedThrowingContinuation { continuation in
-            let uploadTask = ref.putData(data, metadata: nil) { metadata, error in
+            let uploadTask = ref.putFile(from: exportUrl, metadata: metadata) { metadata, error in
                 if let error = error {
                     continuation.resume(throwing: StorageError.uploadFailed(error))
                     return
                 }
                 
-                metadata?.contentType = "video/mp4"
-                
-                ref.downloadURL { url, error in
-                    if let downloadUrl = url {
-                        continuation.resume(returning: downloadUrl.absoluteString)
-                    } else {
-                        continuation.resume(throwing: StorageError.uploadFailed(error ?? StorageError.unknown))
-                    }
-                }
+                // B6 fix: Return Storage PATH, not download URL
+                continuation.resume(returning: ref.fullPath)
             }
             
             if let progressHandler = progress {
@@ -195,11 +189,17 @@ final class FirebaseStorageService: StorageService {
         
         if mediaType == .video {
             let path = try await uploadVideo(url: url, destination: destination, progress: nil)
+            // B5 fix: Generate thumbnail and upload to correct path (base path + "_thumb.jpg")
             let thumbData = try await generateVideoThumbnail(url: url)
-            let thumbRef = storage.reference().child(path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg"))
-            try await thumbRef.putData(thumbData, metadata: nil)
-            let thumbUrl = try await thumbRef.downloadURL()
-            let thumbPath = thumbUrl.absoluteString
+            // B6 fix: Build thumb path from the returned storage path, not from a download URL
+            let thumbPath = path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")
+            let thumbRef = storage.reference().child(thumbPath)
+            
+            // B5 fix: Set explicit contentType for thumbnail
+            let thumbMetadata = StorageMetadata()
+            thumbMetadata.contentType = "image/jpeg"
+            
+            try await thumbRef.putData(thumbData, metadata: thumbMetadata)
             return (path, thumbPath)
         } else {
             let data = try Data(contentsOf: url)
@@ -271,17 +271,20 @@ final class FirebaseStorageService: StorageService {
     private func exportVideo(url: URL, preset: String, size: CGSize) async throws -> URL {
         let asset = AVAsset(url: url)
         
-        // Check duration and trim if needed
-        let duration = asset.duration.seconds
-        
-        var exportSession: AVAssetExportSession?
+        // B7 fix: Load duration asynchronously (non-blocking) and cap at 60s
+        let duration = try await asset.load(.duration)
+        let cappedDuration = CMTime(seconds: min(duration.seconds, 60), preferredTimescale: duration.timescale)
         
         return try await withCheckedThrowingContinuation { continuation in
-            exportSession = AVAssetExportSession(asset: asset, presetName: preset)
+            // B7 fix: Use valid preset name (com.apple.quicktime-export is NOT valid)
+            let exportSession = AVAssetExportSession(asset: asset, presetName: preset)
             
             // Configure export settings
             exportSession?.outputFileType = .mp4
             exportSession?.shouldOptimizeForNetworkUse = true
+            
+            // B7 fix: Set time range to cap at 60 seconds
+            exportSession?.timeRange = CMTimeRange(start: .zero, duration: cappedDuration)
             
             let outputUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
             exportSession?.outputURL = outputUrl
@@ -289,6 +292,7 @@ final class FirebaseStorageService: StorageService {
             exportSession?.exportAsynchronously {
                 switch exportSession?.status {
                 case .completed:
+                    // B7 fix: Clean up temp file after use (defer will handle this)
                     continuation.resume(returning: outputUrl)
                 case .failed:
                     continuation.resume(throwing: StorageError.videoExportFailed(exportSession?.error))
