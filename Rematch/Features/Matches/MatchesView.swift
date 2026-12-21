@@ -14,6 +14,9 @@ struct MatchesView: View {
     @State private var friends: [User] = []
     @State private var isLoading = true
     
+    // MARK: - Navigation
+    @State private var showNewMatchSheet = false
+    
     // Filter state
     @State private var selectedGameId: String? = nil
     @State private var selectedResultType: MatchFilter.ResultType? = nil
@@ -46,7 +49,7 @@ struct MatchesView: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(filteredMatches, id: \.id) { match in
-                                MatchRow(match: match)
+                                MatchRow(match: match, friends: friends)
                                     .padding(.horizontal)
                             }
                         }
@@ -58,9 +61,12 @@ struct MatchesView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Add") {
-                        // TODO: Present NewMatchSheet
+                        showNewMatchSheet = true
                     }
                 }
+            }
+            .sheet(isPresented: $showNewMatchSheet) {
+                NewMatchSheet(environment: environment)
             }
             .onAppear {
                 loadMatches()

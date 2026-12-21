@@ -12,6 +12,11 @@ struct NewMatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let environment: AppEnvironment
     
+    // Current user uid (computed to handle optional safely)
+    private var myUid: String {
+        environment.authProvider.currentUserUid ?? ""
+    }
+    
     @State private var selectedFriend: User?
     @State private var mode: GameMode = .versus
     @State private var resultType: MatchResult.Kind = .win
