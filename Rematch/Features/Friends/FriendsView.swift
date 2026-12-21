@@ -28,6 +28,7 @@ struct FriendsView: View {
                         searchedUser: $searchedUser,
                         isSearching: isSearching,
                         searchError: searchError,
+                        environment: environment,
                         onSearch: { await searchUser() }
                     )
                     .tabItem {
@@ -138,6 +139,7 @@ struct SearchTab: View {
     @Binding var searchedUser: User?
     @State var isSearching: Bool
     @State var searchError: String?
+    let environment: AppEnvironment
     let onSearch: () async -> Void
     
     var body: some View {
