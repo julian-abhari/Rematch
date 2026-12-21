@@ -116,18 +116,16 @@ struct GamePicker: View {
         }
         
         Task {
-            // This would call the repository in real implementation
-            // For now, we'll use a placeholder
+            // Use in-memory repository for demo/preview mode
+            let repo = InMemoryGameRepository()
             do {
-                if let repo = (UIApplication.shared.delegate as? AppDelegate)?.appEnvironment.gameRepository {
-                    let results = try await repo.searchGames(query: query, limit: 10)
-                    
-                    // Filter by mode if specified
-                    let filtered = mode != nil ? results.filter { $0.mode == mode } : results
-                    
-                    await MainActor.run {
-                        self.suggestedGames = filtered
-                    }
+                let results = try await repo.searchGames(query: query, limit: 10)
+                
+                // Filter by mode if specified
+                let filtered = mode != nil ? results.filter { $0.mode == mode } : results
+                
+                await MainActor.run {
+                    self.suggestedGames = filtered
                 }
             } catch {
                 await MainActor.run {

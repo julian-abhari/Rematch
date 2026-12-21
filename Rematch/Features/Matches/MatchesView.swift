@@ -175,7 +175,7 @@ struct MatchesView: View {
         isLoading = true
         
         Task {
-            guard let uid = environment.authState.currentUid else {
+            guard let uid = environment.authProvider.currentUserUid else {
                 isLoading = false
                 return
             }

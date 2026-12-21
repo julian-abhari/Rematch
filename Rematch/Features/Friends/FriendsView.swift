@@ -87,7 +87,7 @@ struct FriendsView: View {
         do {
             try await environment.friendRepository.acceptFriendRequest(requestId: requestId)
             // Refresh pending requests
-            if let uid = environment.authState.currentUid {
+            if let uid = environment.authProvider.currentUserUid {
                 pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
             }
         } catch {
@@ -99,7 +99,7 @@ struct FriendsView: View {
         do {
             try await environment.friendRepository.declineFriendRequest(requestId: requestId)
             // Refresh pending requests
-            if let uid = environment.authState.currentUid {
+            if let uid = environment.authProvider.currentUserUid {
                 pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
             }
         } catch {
@@ -108,7 +108,7 @@ struct FriendsView: View {
     }
     
     private func loadFriendsData() {
-        guard let uid = environment.authState.currentUid else { return }
+        guard let uid = environment.authProvider.currentUserUid else { return }
         
         isLoadingFriends = true
         
@@ -197,7 +197,7 @@ struct SearchTab: View {
     }
     
     private func addFriend(_ user: User) async {
-        guard let myUid = environment.authState.currentUid else { return }
+        guard let myUid = environment.authProvider.currentUserUid else { return }
         
         do {
             try await environment.friendRepository.sendFriendRequest(fromUid: myUid, toUserTag: user.userTag)

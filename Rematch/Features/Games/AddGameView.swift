@@ -104,7 +104,7 @@ struct AddGameView: View {
         isSubmitting = true
         
         Task {
-            let uid = appEnv.authState.currentUid ?? "anonymous"
+            let uid = appEnv.authProvider.currentUserUid ?? "anonymous"
             
             do {
                 // Create the game in the global catalog

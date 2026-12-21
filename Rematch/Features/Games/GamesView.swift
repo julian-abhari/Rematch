@@ -97,7 +97,7 @@ struct GamesView: View {
         do {
             // Get "My Games" - union of library games and games from matches
             let myGamesList = try await appEnv.gameRepository.getMyGames(
-                uid: appEnv.authState.currentUid ?? "demo",
+                uid: "demo_user",  // In-memory mode uses demo uid
                 matchRepository: appEnv.matchRepository
             )
             

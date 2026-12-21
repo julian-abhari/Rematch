@@ -16,6 +16,11 @@ protocol AuthProviding {
     func signInWithEmail(email: String, password: String) async throws -> String
     func createUserWithEmail(email: String, password: String, displayName: String?) async throws -> String
     func signOut() throws
+    
+    // Nonce generation for Sign in with Apple (FirebaseAuthProvider only)
+    func generateNonce() -> String
+    func hashNonce(_ nonce: String) -> String
+    func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential
 }
 
 /// Firebase implementation of AuthProviding
@@ -65,6 +70,20 @@ final class FirebaseAuthProvider: AuthProviding {
     
     func signOut() throws {
         try Auth.auth().signOut()
+    }
+    
+    // MARK: - Sign in with Apple (nonce helpers)
+    
+    func generateNonce() -> String {
+        AuthState.shared.generateNonce()
+    }
+    
+    func hashNonce(_ nonce: String) -> String {
+        AuthState.shared.hashNonce(nonce)
+    }
+    
+    func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential {
+        AuthState.shared.createAppleCredential(idToken: idToken, rawNonce: rawNonce)
     }
 }
 
@@ -131,9 +150,19 @@ final class InMemoryAuthProvider: AuthProviding {
         signedInUid = nil
     }
     
-    /// Get seeded user data for in-memory mode
-    func getUser(uid: String) -> InMemoryUser? {
-        seededUsers[uid]
+    // MARK: - Sign in with Apple (nonce helpers - stubs for in-memory)
+    
+    func generateNonce() -> String {
+        "in_memory_nonce"
+    }
+    
+    func hashNonce(_ nonce: String) -> String {
+        "in_memory_hash"
+    }
+    
+    func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential {
+        // In-memory mode doesn't need real credentials
+        OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: rawNonce, fullName: nil)
     }
 }
 

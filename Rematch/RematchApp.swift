@@ -41,7 +41,7 @@ struct TabNavigationView: View {
     
     var body: some View {
         TabView {
-            HomeView()
+            HomeView(environment: environment)
                 .tabItem {
                     Label("Home", systemImage: "house")
                 }
@@ -57,17 +57,22 @@ struct TabNavigationView: View {
                     Label("New Match", systemImage: "plus")
                 }
             
-            TournamentsView()
+            MatchesView(environment: environment)
+                .tabItem {
+                    Label("Matches", systemImage: "list.bullet")
+                }
+            
+            TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
                 .tabItem {
                     Label("Tournaments", systemImage: "trophy")
                 }
             
-            FriendsView()
+            FriendsView(environment: environment)
                 .tabItem {
                     Label("Friends", systemImage: "person.2")
                 }
             
-            ProfileView()
+            ProfileView(environment: environment)
                 .tabItem {
                     Label("Me", systemImage: "person")
                 }

@@ -243,7 +243,7 @@ struct NewMatchSheet: View {
         errorMessage = nil
         
         Task {
-            guard let myUid = environment.authState.currentUid else {
+            guard let myUid = environment.authProvider.currentUserUid else {
                 errorMessage = "Not signed in"
                 isLoadingFriends = false
                 return
@@ -272,7 +272,7 @@ struct NewMatchSheet: View {
     // MARK: - Save
     
     private func saveMatch() async {
-        guard let myUid = environment.authState.currentUid,
+        guard let myUid = environment.authProvider.currentUserUid,
               let friend = selectedFriend else {
             errorMessage = "Please select a friend"
             return

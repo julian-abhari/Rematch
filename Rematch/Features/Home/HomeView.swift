@@ -55,7 +55,7 @@ struct HomeView: View {
         isLoading = true
         errorMessage = nil
         
-        guard let uid = environment.authState.currentUid else {
+        guard let uid = environment.authProvider.currentUserUid else {
             errorMessage = "Not signed in"
             isLoading = false
             return

@@ -117,7 +117,7 @@ struct ProfileView: View {
         isLoading = true
         errorMessage = nil
         
-        guard let uid = environment.authState.currentUid else {
+        guard let uid = environment.authProvider.currentUserUid else {
             user = nil
             isLoading = false
             return
@@ -137,7 +137,7 @@ struct ProfileView: View {
     
     private func handleSignOut() async {
         do {
-            try environment.authState.signOut()
+            try environment.authProvider.signOut()
             // AuthState listener will update the UI
         } catch {
             errorMessage = "Failed to sign out"
@@ -145,7 +145,7 @@ struct ProfileView: View {
     }
     
     private func handleDeleteAccount() async {
-        guard let uid = environment.authState.currentUid else { return }
+        guard let uid = environment.authProvider.currentUserUid else { return }
         
         do {
             // First, clean up Firestore (user document and usernames lock)
@@ -155,7 +155,7 @@ struct ProfileView: View {
             try await Auth.auth().currentUser?.delete()
             
             // Sign out after successful deletion
-            try environment.authState.signOut()
+            try environment.authProvider.signOut()
             
         } catch let error as AuthErrorCode {
             errorMessage = "Failed to delete account: \(error.localizedDescription)"

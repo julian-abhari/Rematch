@@ -212,12 +212,12 @@ struct AuthView: View {
     
     private func handleAppleSignInRequest(_ request: ASAuthorizationAppleIDRequest) {
         // Generate and store raw nonce
-        appleNonce = environment.authState.generateNonce()
+        appleNonce = environment.authProvider.generateNonce()
         
         // Configure request with scopes and hashed nonce
         request.requestedScopes = [.email, .fullName]
         if let rawNonce = appleNonce {
-            request.nonce = environment.authState.hashNonce(rawNonce)
+            request.nonce = environment.authProvider.hashNonce(rawNonce)
         }
     }
     
@@ -242,10 +242,9 @@ struct AuthView: View {
                 return
             }
             
-            let credential = environment.authState.createAppleCredential(
+            let credential = environment.authProvider.createAppleCredential(
                 idToken: idTokenString,
-                rawNonce: rawNonce,
-                fullName: appleIDCredential.fullName
+                rawNonce: rawNonce
             )
             
             // Sign in to Firebase with fullName passed through
@@ -510,7 +509,7 @@ struct UserTagView: View {
         guard !Task.isCancelled else { return }
         
         do {
-            let available = try await environment.userRepository.isUserTagAvailable(userTag: trimmedTag)
+            let available = try await environment.userRepository.isUserTagAvailable(trimmedTag)
             isTagAvailable = available
         } catch {
             isTagAvailable = false
