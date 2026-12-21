@@ -42,8 +42,9 @@ describe("Storage Rules - Games and Media", () => {
   });
 
   beforeEach(async () => {
-    // Clear storage data between tests
+    // Clear both storage and Firestore data between tests
     await testEnv.clearStorage();
+    await testEnv.clearFirestoreDB();
   });
 
   afterAll(async () => {
