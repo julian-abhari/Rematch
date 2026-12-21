@@ -92,6 +92,16 @@ final class InMemoryUserRepository: UserRepository {
         return users[uid]
     }
     
+    func deleteUser(uid: String) async throws {
+        guard let user = users[uid] else { return }
+        
+        // Remove from users
+        users.removeValue(forKey: uid)
+        
+        // Remove from userTags
+        userTags.removeValue(forKey: user.userTag.lowercased())
+    }
+    
     func observeUser(uid: String) -> AsyncStream<User> {
         AsyncStream { continuation in
             Task {

@@ -147,16 +147,19 @@ struct ProfileView: View {
         guard let uid = environment.authState.currentUid else { return }
         
         do {
-            // Delete from Firebase Auth
+            // First, clean up Firestore (user document and usernames lock)
+            try await environment.userRepository.deleteUser(uid: uid)
+            
+            // Then delete from Firebase Auth
             try await Auth.auth().currentUser?.delete()
             
-            // Firestore cleanup will be handled by security rules or Cloud Functions
-            // In production, you'd want to delete user document and usernames lock
+            // Sign out after successful deletion
+            try environment.authState.signOut()
             
         } catch let error as AuthErrorCode {
             errorMessage = "Failed to delete account: \(error.localizedDescription)"
         } catch {
-            errorMessage = "Failed to delete account"
+            errorMessage = "Failed to delete account: \(error.localizedDescription)"
         }
     }
     

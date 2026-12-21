@@ -24,6 +24,9 @@ protocol UserRepository {
     /// Get user by tag (for friend lookup)
     func getUserByTag(_ userTag: String) async throws -> User?
     
+    /// Delete user account (Firestore cleanup + usernames lock removal)
+    func deleteUser(uid: String) async throws
+    
     /// Listen to user profile changes (live updates)
     func observeUser(uid: String) -> AsyncStream<User>
 }

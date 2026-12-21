@@ -122,6 +122,36 @@ final class FirestoreUserRepository: UserRepository {
         return try await getUser(uid: uid)
     }
     
+    /// Delete user account (Firestore cleanup + usernames lock removal)
+    func deleteUser(uid: String) async throws {
+        // Get user document first to get the userTag
+        let user = try await getUser(uid: uid)
+        
+        // Delete in a transaction to ensure consistency
+        try await db.runTransaction { (transaction, errorPointer) -> Any? in
+            let userDocRef = self.db.collection("users").document(uid)
+            let usernamesDocRef = self.db.collection("usernames").document(user.userTag.lowercased())
+            
+            // Delete user document
+            do {
+                try transaction.deleteDocument(userDocRef)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            
+            // Delete username lock document
+            do {
+                try transaction.deleteDocument(usernamesDocRef)
+            } catch {
+                errorPointer?.pointee = error as NSError
+                return nil
+            }
+            
+            return nil
+        }
+    }
+    
     /// Observe user changes (for real-time updates)
     func observeUser(uid: String) -> AsyncStream<User> {
         AsyncStream { continuation in
