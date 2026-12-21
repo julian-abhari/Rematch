@@ -25,6 +25,12 @@ afterAll(async () => {
   await testEnv.cleanup();
 });
 
+const _dbCache = new WeakMap();
+function db(ctx) {
+  if (!_dbCache.has(ctx)) _dbCache.set(ctx, ctx.firestore());
+  return _dbCache.get(ctx);
+}
+
 // Helper to check if an operation succeeds
 async function assertOperationSucceeds(operation) {
   try {
@@ -52,14 +58,14 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice1");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice1").set({
+        db(aliceCtx).collection("users").doc("alice1").set({
           displayName: "Alice",
           userTag: "alice_player",
         })
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice1").get()
+        db(aliceCtx).collection("users").doc("alice1").get()
       );
     });
 
@@ -67,14 +73,14 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice2");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice2").set({
+        db(aliceCtx).collection("users").doc("alice2").set({
           displayName: "Alice",
           userTag: "alice_player",
         })
       );
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("users").doc("bob2").set({
+        db(aliceCtx).collection("users").doc("bob2").set({
           displayName: "Bob",
           userTag: "bob_player",
         })
@@ -85,7 +91,7 @@ describe("Firestore Security Rules", () => {
       const unauth = testEnv.unauthenticatedContext();
 
       await assertOperationFails(
-        unauth.firestore().collection("users").doc("alice3").get()
+        db(unauth).collection("users").doc("alice3").get()
       );
     });
 
@@ -93,7 +99,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice4");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("users").doc("bob4").set({
+        db(aliceCtx).collection("users").doc("bob4").set({
           displayName: "Bob",
           userTag: "bob_player",
         })
@@ -106,13 +112,13 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice5");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("usernames").doc("alice_player5").set({
+        db(aliceCtx).collection("usernames").doc("alice_player5").set({
           uid: "alice5",
         })
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("usernames").doc("alice_player5").get()
+        db(aliceCtx).collection("usernames").doc("alice_player5").get()
       );
     });
 
@@ -120,7 +126,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice6");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("usernames").doc("alice_player6").set({
+        db(aliceCtx).collection("usernames").doc("alice_player6").set({
           uid: "alice6",
         })
       );
@@ -130,7 +136,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice7");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("usernames").doc("bob_player7").set({
+        db(aliceCtx).collection("usernames").doc("bob_player7").set({
           uid: "bob7",
         })
       );
@@ -140,7 +146,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice8");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("usernames").doc("alice_player8").set({
+        db(aliceCtx).collection("usernames").doc("alice_player8").set({
           uid: "bob8",
         })
       );
@@ -152,7 +158,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice9");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("friendRequests").doc("alice9_bob9").set({
+        db(aliceCtx).collection("friendRequests").doc("alice9_bob9").set({
           fromUid: "alice9",
           toUid: "bob9",
           status: "pending",
@@ -164,7 +170,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice10");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("friendRequests").doc("alice10_bob10").set({
+        db(aliceCtx).collection("friendRequests").doc("alice10_bob10").set({
           fromUid: "alice10",
           toUid: "bob10",
           status: "pending",
@@ -172,7 +178,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("friendRequests").doc("alice10_bob10").get()
+        db(aliceCtx).collection("friendRequests").doc("alice10_bob10").get()
       );
     });
 
@@ -180,7 +186,7 @@ describe("Firestore Security Rules", () => {
       const bobCtx = testEnv.authenticatedContext("bob11");
 
       await assertOperationSucceeds(
-        bobCtx.firestore().collection("friendRequests").doc("alice11_bob11").set({
+        db(bobCtx).collection("friendRequests").doc("alice11_bob11").set({
           fromUid: "alice11",
           toUid: "bob11",
           status: "pending",
@@ -188,11 +194,11 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        bobCtx.firestore().collection("friendRequests").doc("alice11_bob11").get()
+        db(bobCtx).collection("friendRequests").doc("alice11_bob11").get()
       );
 
       await assertOperationSucceeds(
-        bobCtx.firestore().collection("friendRequests").doc("alice11_bob11").update({
+        db(bobCtx).collection("friendRequests").doc("alice11_bob11").update({
           status: "accepted",
         })
       );
@@ -202,7 +208,7 @@ describe("Firestore Security Rules", () => {
       const charlieCtx = testEnv.authenticatedContext("charlie12");
 
       await assertOperationFails(
-        charlieCtx.firestore().collection("friendRequests").doc("alice12_bob12").get()
+        db(charlieCtx).collection("friendRequests").doc("alice12_bob12").get()
       );
     });
 
@@ -210,7 +216,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice13");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("friendRequests").doc("bob13_charlie13").set({
+        db(aliceCtx).collection("friendRequests").doc("bob13_charlie13").set({
           fromUid: "bob13",
           toUid: "charlie13",
           status: "pending",
@@ -224,7 +230,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice14");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice14").set({
+        db(aliceCtx).collection("users").doc("alice14").set({
           displayName: "Alice",
           userTag: "alice_player",
           friendIds: ["bob14"],
@@ -232,7 +238,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match14").set({
+        db(aliceCtx).collection("matches").doc("match14").set({
           participantIds: ["alice14", "bob14"],
           participants: [{ uid: "alice14", score: 10 }, { uid: "bob14", score: 5 }],
           mode: "versus",
@@ -247,7 +253,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice15");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("matches").doc("match15").set({
+        db(aliceCtx).collection("matches").doc("match15").set({
           participantIds: ["alice15", "charlie15"],
           participants: [{ uid: "alice15" }, { uid: "charlie15" }],
           mode: "versus",
@@ -262,7 +268,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice16");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice16").set({
+        db(aliceCtx).collection("users").doc("alice16").set({
           displayName: "Alice",
           userTag: "alice_player",
           friendIds: ["bob16"],
@@ -270,7 +276,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match16").set({
+        db(aliceCtx).collection("matches").doc("match16").set({
           participantIds: ["alice16", "bob16"],
           participants: [{ uid: "alice16" }, { uid: "bob16" }],
           mode: "versus",
@@ -281,7 +287,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match16").get()
+        db(aliceCtx).collection("matches").doc("match16").get()
       );
     });
 
@@ -289,7 +295,7 @@ describe("Firestore Security Rules", () => {
       const charlieCtx = testEnv.authenticatedContext("charlie17");
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("users").doc("charlie17").set({
+        db(charlieCtx).collection("users").doc("charlie17").set({
           displayName: "Charlie",
           userTag: "charlie_player",
           friendIds: ["alice17"],
@@ -297,7 +303,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match17").set({
+        db(charlieCtx).collection("matches").doc("match17").set({
           participantIds: ["alice17", "bob17"],
           participants: [{ uid: "alice17" }, { uid: "bob17" }],
           mode: "versus",
@@ -308,7 +314,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match17").get()
+        db(charlieCtx).collection("matches").doc("match17").get()
       );
     });
 
@@ -316,7 +322,7 @@ describe("Firestore Security Rules", () => {
       const charlieCtx = testEnv.authenticatedContext("charlie18");
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("users").doc("charlie18").set({
+        db(charlieCtx).collection("users").doc("charlie18").set({
           displayName: "Charlie",
           userTag: "charlie_player",
           friendIds: [],
@@ -324,7 +330,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match18").set({
+        db(charlieCtx).collection("matches").doc("match18").set({
           participantIds: ["alice18", "bob18"],
           participants: [{ uid: "alice18" }, { uid: "bob18" }],
           mode: "versus",
@@ -335,7 +341,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationFails(
-        charlieCtx.firestore().collection("matches").doc("match18").get()
+        db(charlieCtx).collection("matches").doc("match18").get()
       );
     });
 
@@ -343,7 +349,7 @@ describe("Firestore Security Rules", () => {
       const charlieCtx = testEnv.authenticatedContext("charlie19");
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("users").doc("charlie19").set({
+        db(charlieCtx).collection("users").doc("charlie19").set({
           displayName: "Charlie",
           userTag: "charlie_player",
           friendIds: ["alice19"],
@@ -351,7 +357,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match19").set({
+        db(charlieCtx).collection("matches").doc("match19").set({
           participantIds: ["alice19", "bob19"],
           participants: [{ uid: "alice19" }, { uid: "bob19" }],
           mode: "versus",
@@ -362,17 +368,17 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match19").get()
+        db(charlieCtx).collection("matches").doc("match19").get()
       );
 
       await assertOperationFails(
-        charlieCtx.firestore().collection("matches").doc("match19").update({
+        db(charlieCtx).collection("matches").doc("match19").update({
           description: "Charlie tried to edit",
         })
       );
 
       await assertOperationFails(
-        charlieCtx.firestore().collection("matches").doc("match19").delete()
+        db(charlieCtx).collection("matches").doc("match19").delete()
       );
     });
 
@@ -380,7 +386,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice20");
 
       await assertOperationFails(
-        aliceCtx.firestore().collection("matches").doc("match20").set({
+        db(aliceCtx).collection("matches").doc("match20").set({
           participantIds: ["alice20", "charlie20"],
           participants: [{ uid: "alice20" }, { uid: "charlie20" }],
           mode: "versus",
@@ -395,7 +401,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice21");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice21").set({
+        db(aliceCtx).collection("users").doc("alice21").set({
           displayName: "Alice",
           userTag: "alice_player",
           friendIds: ["bob21"],
@@ -403,7 +409,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match21").set({
+        db(aliceCtx).collection("matches").doc("match21").set({
           participantIds: ["alice21", "bob21"],
           participants: [{ uid: "alice21" }, { uid: "bob21" }],
           mode: "versus",
@@ -414,7 +420,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match21").update({
+        db(aliceCtx).collection("matches").doc("match21").update({
           description: "Updated by participant",
         })
       );
@@ -424,7 +430,7 @@ describe("Firestore Security Rules", () => {
       const aliceCtx = testEnv.authenticatedContext("alice22");
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("users").doc("alice22").set({
+        db(aliceCtx).collection("users").doc("alice22").set({
           displayName: "Alice",
           userTag: "alice_player",
           friendIds: ["bob22"],
@@ -432,7 +438,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match22").set({
+        db(aliceCtx).collection("matches").doc("match22").set({
           participantIds: ["alice22", "bob22"],
           participants: [{ uid: "alice22" }, { uid: "bob22" }],
           mode: "versus",
@@ -443,7 +449,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        aliceCtx.firestore().collection("matches").doc("match22").delete()
+        db(aliceCtx).collection("matches").doc("match22").delete()
       );
     });
 
@@ -451,7 +457,7 @@ describe("Firestore Security Rules", () => {
       const charlieCtx = testEnv.authenticatedContext("charlie23");
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("users").doc("charlie23").set({
+        db(charlieCtx).collection("users").doc("charlie23").set({
           displayName: "Charlie",
           userTag: "charlie_player",
           friendIds: [],
@@ -459,7 +465,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationSucceeds(
-        charlieCtx.firestore().collection("matches").doc("match23").set({
+        db(charlieCtx).collection("matches").doc("match23").set({
           participantIds: ["alice23", "bob23"],
           participants: [{ uid: "alice23" }, { uid: "bob23" }],
           mode: "versus",
@@ -470,7 +476,7 @@ describe("Firestore Security Rules", () => {
       );
 
       await assertOperationFails(
-        charlieCtx.firestore().collection("matches").doc("match23").update({
+        db(charlieCtx).collection("matches").doc("match23").update({
           description: "Charlie tried to update",
         })
       );
