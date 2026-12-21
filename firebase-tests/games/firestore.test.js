@@ -1,0 +1,292 @@
+/**
+ * Firebase Firestore Rules Tests for Games
+ * 
+ * Tests cover:
+ * - Global game catalog read/write permissions
+ * - User library (house rules) permissions
+ */
+
+const firebase = require("firebase/app");
+require("firebase/firestore");
+
+const {
+  initializeTestEnvironment,
+} = require("@firebase/rules-unit-testing");
+
+const fs = require("fs");
+const path = require("path");
+
+// Get the project root directory (parent of firebase-tests)
+const PROJECT_ROOT = path.dirname(path.dirname(__dirname));
+
+// Read rules file content
+const FIRESTORE_RULES = fs.readFileSync(path.join(PROJECT_ROOT, "firestore.rules"), "utf8");
+
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+
+describe("Games Firestore Rules", () => {
+  let testEnv;
+
+  beforeAll(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: "demo-fs-games",
+      firestore: {
+        rules: FIRESTORE_RULES,
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await testEnv.cleanup();
+  });
+
+  describe("Global Game Catalog", () => {
+    it("allows any signed-in user to read games", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create a game as Alice
+      await aliceCtx.firestore().collection("games").doc("chess").set({
+        title: "Chess",
+        titleLower: "chess",
+        kind: "board",
+        mode: "versus",
+        createdBy: ALICE_UID,
+        createdAt: firebase.firestore.Timestamp.now(),
+      });
+
+      // Bob should be able to read it
+      const bobCtx = testEnv.authenticatedContext(BOB_UID);
+      const game = await bobCtx.firestore().collection("games").doc("chess").get();
+
+      expect(game.exists).toBe(true);
+      expect(game.data().title).toBe("Chess");
+    });
+
+    it("allows game creation with valid data", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      await expect(
+        aliceCtx.firestore().collection("games").doc("mario-kart").set({
+          title: "Mario Kart",
+          titleLower: "mario kart",
+          kind: "video",
+          mode: "versus",
+          createdBy: ALICE_UID,
+          createdAt: firebase.firestore.Timestamp.now(),
+        })
+      ).resolves.not.toThrow();
+    });
+
+    it("prevents updating createdBy field", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create game first
+      await aliceCtx.firestore().collection("games").doc("test-game").set({
+        title: "Test Game",
+        titleLower: "test game",
+        kind: "board",
+        mode: "versus",
+        createdBy: ALICE_UID,
+        createdAt: firebase.firestore.Timestamp.now(),
+      });
+
+      // Try to change createdBy - should fail
+      const bobCtx = testEnv.authenticatedContext(BOB_UID);
+      
+      await expect(
+        bobCtx.firestore().collection("games").doc("test-game").update({
+          createdBy: BOB_UID,
+        })
+      ).rejects.toThrow();
+    });
+
+    it("allows updating cover photo path", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create game first
+      await aliceCtx.firestore().collection("games").doc("test-game").set({
+        title: "Test Game",
+        titleLower: "test game",
+        kind: "board",
+        mode: "versus",
+        createdBy: ALICE_UID,
+        createdAt: firebase.firestore.Timestamp.now(),
+      });
+
+      // Update cover photo - should succeed
+      await expect(
+        aliceCtx.firestore().collection("games").doc("test-game").update({
+          coverPhotoPath: "games/test-game/cover.jpg",
+        })
+      ).resolves.not.toThrow();
+    });
+
+    it("prevents deletion of global games", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create game first
+      await aliceCtx.firestore().collection("games").doc("test-game").set({
+        title: "Test Game",
+        createdBy: ALICE_UID,
+      });
+
+      // Try to delete - should fail
+      await expect(
+        aliceCtx.firestore().collection("games").doc("test-game").delete()
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("User Game Library (House Rules)", () => {
+    it("allows user to create library entry", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create global game first
+      await aliceCtx.firestore().collection("games").doc("chess").set({
+        title: "Chess",
+        createdBy: ALICE_UID,
+      });
+
+      // Alice can create her library entry
+      await expect(
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+          houseRules: "No castling on first move",
+          addedAt: firebase.firestore.Timestamp.now(),
+        })
+      ).resolves.not.toThrow();
+    });
+
+    it("allows user to read their own library", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create library entry
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "No castling",
+      });
+
+      // Alice can read it
+      const library = await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").get();
+      expect(library.docs.length).toBe(1);
+    });
+
+    it("prevents user from reading another user's library", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+      const bobCtx = testEnv.authenticatedContext(BOB_UID);
+
+      // Alice creates library entry
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "Secret rules",
+      });
+
+      // Bob should not be able to read it
+      await expect(
+        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").get()
+      ).rejects.toThrow();
+    });
+
+    it("allows user to update their house rules", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create library entry
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "Original rules",
+      });
+
+      // Update house rules - should succeed
+      await expect(
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").update({
+          houseRules: "Updated rules",
+        })
+      ).resolves.not.toThrow();
+    });
+
+    it("allows user to delete their library entry", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create library entry
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "Secret rules",
+      });
+
+      // Delete - should succeed
+      await expect(
+        aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").delete()
+      ).resolves.not.toThrow();
+    });
+
+    it("prevents user from modifying another user's library", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+      const bobCtx = testEnv.authenticatedContext(BOB_UID);
+
+      // Alice creates library entry
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "Secret rules",
+      });
+
+      // Bob tries to update - should fail
+      await expect(
+        bobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").update({
+          houseRules: "Hacked rules",
+        })
+      ).rejects.toThrow();
+    });
+  });
+
+  describe("Typeahead Search", () => {
+    it("supports prefix query for game search", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create multiple games
+      const games = [
+        { id: "chess", title: "Chess" },
+        { id: "checkers", title: "Checkers" },
+        { id: "chess-masters", title: "Chess Masters" },
+        { id: "catan", title: "Catan" },
+      ];
+
+      for (const game of games) {
+        await aliceCtx.firestore().collection("games").doc(game.id).set({
+          title: game.title,
+          titleLower: game.title.toLowerCase(),
+          kind: "board",
+          mode: "versus",
+          createdBy: ALICE_UID,
+        });
+      }
+
+      // Query for games starting with "chess"
+      const snapshot = await aliceCtx.firestore()
+        .collection("games")
+        .where("titleLower", ">=", "chess")
+        .where("titleLower", "<", "chesst")
+        .orderBy("titleLower")
+        .get();
+
+      // Should return Chess and Chess Masters
+      expect(snapshot.docs.length).toBe(2);
+    });
+  });
+
+  describe("My Games (Client Union)", () => {
+    it("allows reading library games for My Games list", async () => {
+      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+
+      // Create library entries
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess").set({
+        houseRules: "Rule 1",
+      });
+
+      await aliceCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("catan").set({
+        houseRules: "Rule 2",
+      });
+
+      // Read all library games - should succeed
+      const snapshot = await aliceCtx.firestore()
+        .collection("users").doc(ALICE_UID).collection("games")
+        .get();
+
+      expect(snapshot.docs.length).toBe(2);
+    });
+  });
+});

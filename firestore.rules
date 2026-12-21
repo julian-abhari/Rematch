@@ -56,7 +56,20 @@ service cloud.firestore {
     match /games/{gameId} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.createdBy == request.auth.uid;
-      allow update, delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+      // Allow update only for cover photo metadata (createdBy cannot change)
+      allow update: if signedIn() && resource.data.createdBy == request.auth.uid
+                    && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath']);
+      // Global games cannot be deleted by users (maintain catalog integrity)
+      allow delete: if false;
+    }
+    
+    // ==== games ====
+    // User's private game library (house rules, favorites)
+    match /users/{uid}/games/{gameId} {
+      // Anyone can read if they're the owner (for My Games list)
+      allow read: if signedIn() && request.auth.uid == uid;
+      // Owner can create/update/delete their library entries
+      allow create, update, delete: if signedIn() && request.auth.uid == uid;
     }
     
     // Matches - participants and their friends can read, participants can write

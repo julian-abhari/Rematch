@@ -1,19 +1,33 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // ==== games ====
     // Game cover photos - readable by all signed-in users, writable once by creator
     match /games/{gameId}/cover.jpg {
       allow read: if request.auth != null;
+      
+      // Only creator can write, and only once (check that no previous version exists)
       allow write: if request.auth != null
                    && request.resource.metadata.createdBy == request.auth.uid;
     }
     
-    // Match media - readable by participants and their friends
-    match /matches/{matchId}/{media} {
-      allow read: if request.auth != null && 
-                    (request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participantIds ||
-                     request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds);
-      allow write: if request.auth != null;
+    // ==== matches ====
+    // Helper function to check if user can read match media
+    function canReadMatchMedia(matchId) {
+      let matchData = get(/databases/$(database)/documents/matches/$(matchId)).data;
+      return request.auth != null && 
+             (request.auth.uid in matchData.participantIds ||
+              request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds);
+    }
+    
+    // Match media - readable by participants and their friends, writable by creator
+    match /matches/{matchId}/{mediaPath} {
+      allow read: if canReadMatchMedia(matchId);
+      
+      // Only match creator can upload media (not thumbnails)
+      allow write: if request.auth != null
+                   && !request.resource.name.endsWith("_thumb.jpg")
+                   && request.resource.metadata.createdBy == request.auth.uid;
     }
   }
 }

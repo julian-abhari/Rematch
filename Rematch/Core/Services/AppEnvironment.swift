@@ -17,6 +17,9 @@ final class AppEnvironment: ObservableObject {
     var matchRepository: MatchRepository
     var tournamentRepository: TournamentRepository
     
+    // Services
+    var storageService: StorageService
+    
     // Auth state (scaffold for M1)
     var authState: AuthState
     
@@ -28,6 +31,7 @@ final class AppEnvironment: ObservableObject {
             self.gameRepository = InMemoryGameRepository()
             self.matchRepository = InMemoryMatchRepository()
             self.tournamentRepository = InMemoryTournamentRepository()
+            self.storageService = InMemoryStorageService()
         } else {
             // Firestore implementations (TODO: M1+)
             self.userRepository = FirestoreUserRepository()
@@ -35,6 +39,7 @@ final class AppEnvironment: ObservableObject {
             self.gameRepository = FirestoreGameRepository()
             self.matchRepository = FirestoreMatchRepository()
             self.tournamentRepository = FirestoreTournamentRepository()
+            self.storageService = FirebaseStorageService()
         }
         
         self.authState = AuthState.shared
