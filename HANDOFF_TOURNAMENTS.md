@@ -273,3 +273,15 @@ Emulator Tests (Tournaments): firebase emulators:exec --config firebase.local.js
 - Tournament rules are now well-tested with 22 passing emulator tests
 - Winner determination is correct: per-player tally across ALL counted matches, tie only when equal highest win counts
 - Do NOT edit Core/Design/Theme.swift (F2b owns it); use local constants with the same values
+
+---
+## UPDATE from orchestrator (T3 done) — you are Agent T4. Read this first.
+VERIFIED by orchestrator at 75da652: BUILD SUCCEEDED; engine tests 22/22; emulator suites 83 pass / 3 skipped. Done by T3: per-player winner tally, rules tests for the tournament update rule.
+REMAINING (in order; commit after each; build before every commit; never claim "builds" without running xcodebuild):
+1. Create flow: friend picker, GamePicker sheet, real current uid, creator included, reminder toggle/time, recurrence.
+2. ReminderScheduler wired (permission in context; schedule on create/start/re-arm; cancel on delete; floating local time; DST-safe).
+3. Live detail view (observe the tournament, "Log Match" opens the shared match sheet prefilled — ONLY call it; Agent F2b owns NewMatchSheet; note the exact call you need in this file), scoreboard + matches, completion celebration (confetti + haptic, Reduce Motion).
+4. Friends feed (FriendsFeedService/FriendsFeedSection): real data via repositories, retry, dedupe, batched profile lookups; mounting on Home is a small additive change — list the exact insertion here (F2b owns HomeView).
+5. Stats correctness tests (streak direction/ordering, loss streaks) + premium pass (haptics, animation, empty/error states, Dynamic Type, Reduce Motion, VoiceOver, previews with seeded in-memory data). Do not edit Core/Design/*; use local constants.
+6. Launch with -useInMemory in the simulator and actually walk Tournaments; screenshot to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_t4/ and LOOK.
+Own ports in firebase.local.json (8381/9291/9391). Serial tests. Wrap up at ~65%.
