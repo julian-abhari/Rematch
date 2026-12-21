@@ -228,3 +228,13 @@ b316d29 WIP snapshot (orchestrator backup)
 
 **Build**: ✅ GREEN  
 **Tests**: Not run in this session (see previous handoff for test status)
+
+---
+## UPDATE from orchestrator — you are Agent G2. Read this first.
+Verified by orchestrator: BUILD SUCCEEDED on this branch; G (previous agent) did NOT touch `storage.rules`/`firestore.rules` (keep them strict; the Storage emulator suite uses projectId `demo-no-project`). G finished review items B1-B9 (see above). NOTHING below has been done and is YOUR job, in this order (`Design/reviews/review_games.md` has the details; verify G's claims in the simulator with `-useInMemory` before building on them):
+1. Upload orchestration: match media is uploaded ONLY after the match doc exists; retryable queue, per-item progress UI, cancel, failure state with Retry; no main-thread work for large photos/videos (downsample with ImageIO, cap video at 60s, clean temp files). Thumbnail path correct.
+2. `MediaViewer`: full screen, pinch zoom, swipe between items, share sheet, error state, video playback with controls; `MediaThumb` uses a shared in-memory + disk image cache with downsampling (no full-size decode in lists).
+3. Games UX: "+" add game and an empty state with the dino, real search with add-to-My-Games, working "Log match" from the game detail (opens the shared `NewMatchSheet` with the game prefilled: ONLY call it, another agent (F2b) owns that file; use its existing initializer or a minimal additive parameter and state in this file exactly what you needed), real leaderboard/records/stats on `GameDetailView`, `GameCard` stat logic.
+4. Add emulator tests for anything you touch in rules/storage behavior; add a unit-test-style harness or previews for the pure logic (stats, slug).
+5. Premium pass: consistent spacing (8/12/16/24), continuous radius 16-20, semantic colors (dark mode), Dynamic Type text styles, haptics (`.sensoryFeedback`), `withAnimation(.snappy)`, VoiceOver labels, Reduce Motion, 44pt targets, previews with seeded in-memory data. A shared `Core/Design/Theme.swift` is being added by Agent F2b: do NOT create or edit it; use local constants with the same values until merge.
+Run the build before every commit; run emulator tests on your own ports (firebase.local.json: firestore 8281, storage 9291, auth 9391; uncommitted; serial). Commit after each step, wrap up at ~65%, report evidence (build line, Tests line, screenshots under /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_g2/).
