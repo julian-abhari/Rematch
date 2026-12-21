@@ -12,6 +12,8 @@ import FirebaseFirestore
 
 /// AppDelegate to configure Firebase and enable offline persistence
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    let appEnvironment = AppEnvironment(useInMemory: false)
+    
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil

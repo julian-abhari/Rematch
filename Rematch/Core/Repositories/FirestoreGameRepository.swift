@@ -17,49 +17,83 @@ final class FirestoreGameRepository: GameRepository {
     func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
         let gameId = Game.slugId(from: title)
         
-        try await db.runTransaction { (transaction, errorPointer) -> Any? in
-            let gameDocRef = self.db.collection("games").document(gameId)
-            let docSnapshot = try transaction.getDocument(gameDocRef)
-            
-            if docSnapshot.exists {
-                // Return existing game
-                let data = docSnapshot.data()
-                return Game(
-                    id: data?["id"] as? String ?? gameId,
-                    title: data?["title"] as? String ?? "",
-                    kind: GameKind(rawValue: data?["kind"] as? String ?? "video") ?? .video,
-                    mode: GameMode(rawValue: data?["mode"] as? String ?? "versus") ?? .versus,
-                    coverPhotoPath: data?["coverPhotoPath"] as? String,
-                    createdBy: data?["createdBy"] as? String ?? "",
-                    createdAt: (data?["createdAt"] as? Timestamp)?.dateValue() ?? Date()
-                )
-            } else {
-                // Create new game in transaction
-                let game = Game(
-                    title: title,
-                    kind: kind,
-                    mode: mode,
-                    coverPhotoPath: nil,
-                    createdBy: createdBy,
-                    createdAt: Date()
-                )
+        return try await withCheckedThrowingContinuation { continuation in
+            db.runTransaction({ (transaction, errorPointer) -> Any? in
+                let gameDocRef = self.db.collection("games").document(gameId)
                 
-                var gameData: [String: Any] = [
-                    "id": gameId,
-                    "title": title,
-                    "titleLower": title.lowercased(),
-                    "kind": kind.rawValue,
-                    "mode": mode.rawValue,
-                    "createdBy": createdBy,
-                    "createdAt": FieldValue.serverTimestamp()
-                ]
-                
-                if let coverPath = game.coverPhotoPath {
-                    gameData["coverPhotoPath"] = coverPath
+                do {
+                    let docSnapshot = try transaction.getDocument(gameDocRef)
+                    
+                    if docSnapshot.exists {
+                        // Return existing game
+                        let data = docSnapshot.data()
+                        let game = Game(
+                            id: data?["id"] as? String ?? gameId,
+                            title: data?["title"] as? String ?? "",
+                            kind: GameKind(rawValue: data?["kind"] as? String ?? "video") ?? .video,
+                            mode: GameMode(rawValue: data?["mode"] as? String ?? "versus") ?? .versus,
+                            coverPhotoPath: data?["coverPhotoPath"] as? String,
+                            createdBy: data?["createdBy"] as? String ?? "",
+                            createdAt: (data?["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+                        )
+                        
+                        // Encode game data for transaction
+                        var gameData: [String: Any] = [
+                            "id": gameId,
+                            "title": game.title,
+                            "titleLower": game.title.lowercased(),
+                            "kind": game.kind.rawValue,
+                            "mode": game.mode.rawValue,
+                            "createdBy": game.createdBy,
+                            "createdAt": FieldValue.serverTimestamp()
+                        ]
+                        
+                        if let coverPath = game.coverPhotoPath {
+                            gameData["coverPhotoPath"] = coverPath
+                        }
+                        
+                        transaction.setData(gameData, forDocument: gameDocRef)
+                        return game
+                    } else {
+                        // Create new game in transaction
+                        let game = Game(
+                            title: title,
+                            kind: kind,
+                            mode: mode,
+                            coverPhotoPath: nil,
+                            createdBy: createdBy,
+                            createdAt: Date()
+                        )
+                        
+                        var gameData: [String: Any] = [
+                            "id": gameId,
+                            "title": title,
+                            "titleLower": title.lowercased(),
+                            "kind": kind.rawValue,
+                            "mode": mode.rawValue,
+                            "createdBy": createdBy,
+                            "createdAt": FieldValue.serverTimestamp()
+                        ]
+                        
+                        if let coverPath = game.coverPhotoPath {
+                            gameData["coverPhotoPath"] = coverPath
+                        }
+                        
+                        transaction.setData(gameData, forDocument: gameDocRef)
+                        return game
+                    }
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
                 }
-                
-                transaction.setData(gameData, forDocument: gameDocRef)
-                return game
+            }) { game, error in
+                if let error = error {
+                    continuation.resume(throwing: error)
+                } else if let game = game as? Game {
+                    continuation.resume(returning: game)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "Rematch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown error in getOrCreateGame"]))
+                }
             }
         }
     }

@@ -121,7 +121,7 @@ final class FirebaseStorageService: StorageService {
     
     func uploadVideo(url: URL, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String {
         // Export video at 720p, cap at 60s
-        let exportUrl = try await exportVideo(url: url, preset: .mediumQuality, size: CGSize(width: 1280, height: 720))
+        let exportUrl = try await exportVideo(url: url, preset: "com.apple.quicktime-export", size: CGSize(width: 1280, height: 720))
         
         let data = try Data(contentsOf: exportUrl)
         let ref = storage.reference().child(destination.path + ".mp4")
@@ -161,26 +161,15 @@ final class FirebaseStorageService: StorageService {
         
         let time = CMTime(seconds: 1, preferredTimescale: 60)
         
-        return try await withCheckedThrowingContinuation { continuation in
-            imageGenerator.generateImages(atTime: time) { context, actualTime, image, error in
-                if let error = error {
-                    continuation.resume(throwing: StorageError.thumbnailGenerationFailed(error))
-                    return
-                }
-                
-                guard let cgImage = image else {
-                    continuation.resume(throwing: StorageError.thumbnailGenerationFailed(nil))
-                    return
-                }
-                
-                let uiImage = UIImage(cgImage: cgImage)
-                guard let thumbnailData = uiImage.jpegData(compressionQuality: 0.7) else {
-                    continuation.resume(throwing: StorageError.thumbnailGenerationFailed(nil))
-                    return
-                }
-                
-                continuation.resume(returning: thumbnailData)
+        do {
+            let result = try await imageGenerator.image(at: time)
+            let uiImage = UIImage(cgImage: result.image)
+            guard let thumbnailData = uiImage.jpegData(compressionQuality: 0.7) else {
+                throw StorageError.thumbnailGenerationFailed(nil)
             }
+            return thumbnailData
+        } catch {
+            throw StorageError.thumbnailGenerationFailed(error)
         }
     }
     
@@ -206,12 +195,11 @@ final class FirebaseStorageService: StorageService {
         
         if mediaType == .video {
             let path = try await uploadVideo(url: url, destination: destination, progress: nil)
-            let thumbPath = try await generateVideoThumbnail(url: url).then { data -> String in
-                let thumbRef = storage.reference().child(path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg"))
-                try await thumbRef.putData(data, metadata: nil).then { _ in
-                    try await thumbRef.downloadURL().map { $0.absoluteString }
-                }
-            }
+            let thumbData = try await generateVideoThumbnail(url: url)
+            let thumbRef = storage.reference().child(path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg"))
+            try await thumbRef.putData(thumbData, metadata: nil)
+            let thumbUrl = try await thumbRef.downloadURL()
+            let thumbPath = thumbUrl.absoluteString
             return (path, thumbPath)
         } else {
             let data = try Data(contentsOf: url)
@@ -255,7 +243,11 @@ final class FirebaseStorageService: StorageService {
         let scale = image.size.width > image.size.height ? image.size.width / CGFloat(maxSize) : image.size.height / CGFloat(maxSize)
         
         guard scale < 1.0 else {
-            return image.jpegData(compressionQuality: quality) ?? UIImage.imageWithColor(.clear).jpegData(compressionQuality: 0.8)
+            if let data = image.jpegData(compressionQuality: quality) {
+                return data
+            } else {
+                throw StorageError.imageProcessingFailed
+            }
         }
         
         let newSize = CGSize(
@@ -276,7 +268,7 @@ final class FirebaseStorageService: StorageService {
         return data
     }
     
-    private func exportVideo(url: URL, preset: AVAssetExportPreset, size: CGSize) async throws -> URL {
+    private func exportVideo(url: URL, preset: String, size: CGSize) async throws -> URL {
         let asset = AVAsset(url: url)
         
         // Check duration and trim if needed
@@ -290,17 +282,6 @@ final class FirebaseStorageService: StorageService {
             // Configure export settings
             exportSession?.outputFileType = .mp4
             exportSession?.shouldOptimizeForNetworkUse = true
-            
-            // Set output size via video composition
-            let videoComposition = AVVideoComposition(
-                asset: asset,
-                applyingCIFiltersWithHandler: { request in
-                    let image = request.inputImage!
-                    let transform = CGAffineTransform(scaleX: size.width / image.size.width, y: size.height / image.size.height)
-                    request.outputImage = image.apping(transform)
-                }
-            )
-            exportSession?.videoComposition = videoComposition
             
             let outputUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
             exportSession?.outputURL = outputUrl

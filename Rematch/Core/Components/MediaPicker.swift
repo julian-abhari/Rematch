@@ -190,14 +190,11 @@ struct MediaThumbnailPreview: View {
         
         let time = CMTime(seconds: 1, preferredTimescale: 60)
         
-        return await withCheckedContinuation { continuation in
-            imageGenerator.generateImages(atTime: time) { _, _, image, _ in
-                if let cgImage = image {
-                    continuation.resume(returning: UIImage(cgImage: cgImage))
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
+        do {
+            let result = try await imageGenerator.image(at: time)
+            return UIImage(cgImage: result.image)
+        } catch {
+            return nil
         }
     }
 }

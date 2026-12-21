@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import FirebaseStorage
 
 struct GameCard: View {
     let game: Game
@@ -105,24 +106,6 @@ struct ModeBadge: View {
     }
 }
 
-extension GameMode {
-    var displayName: String {
-        switch self {
-        case .versus: "VS"
-        case .coop: "Co-op"
-        }
-    }
-}
-
-extension GameKind {
-    var displayName: String {
-        switch self {
-        case .video: "Video"
-        case .board: "Board"
-        }
-    }
-}
-
 // Preview helper
 struct GameCardPreview: View {
     let title: String
@@ -165,7 +148,7 @@ struct GameCardPreview: View {
             GameCardPreview(title: "Chess", mode: .versus, record: "12-4")
             GameCardPreview(title: "Mario Kart", mode: .versus, record: "8-10")
             GameCardPreview(title: "Stardew Valley", mode: .coop, record: "W: 15")
-            GameCardPreview(title: "Catan", mode: .board, record: "7-5")
+            GameCardPreview(title: "Catan", mode: .versus, record: "7-5")
         }
         .padding()
     }

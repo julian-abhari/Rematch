@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AVKit
+import FirebaseStorage
 
 struct MediaViewer: View {
     let path: String

@@ -97,7 +97,7 @@ struct GamesView: View {
         do {
             // Get library games from repository
             let libraryGames = try await appEnv.gameRepository.getLibraryGames(
-                uid: appEnv.authState.currentUser?.uid ?? "demo"
+                uid: appEnv.authState.currentUid ?? "demo"
             )
             
             // In real implementation, also fetch games from matches

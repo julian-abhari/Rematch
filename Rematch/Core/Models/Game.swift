@@ -8,7 +8,7 @@
 import Foundation
 
 /// Global game catalog entry
-struct Game: Codable, Identifiable {
+struct Game: Codable, Identifiable, Hashable {
     var id: String
     
     var title: String

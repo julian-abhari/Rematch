@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct GamePicker: View {
-    @Binding var selection: Binding<Game?>
+    @Binding var selection: Game?
     let mode: GameMode?
     let restrictTo: [String]?
     let onAddNew: ((String, GameKind) -> Void)?
@@ -43,7 +43,7 @@ struct GamePicker: View {
                                 Button {
                                     selectGame(game)
                                 } label: {
-                                    GamePickerRow(game: game, isSelected: selection.wrappedValue?.id == game.id)
+                                    GamePickerRow(game: game, isSelected: selection?.id == game.id)
                                 }
                             }
                             
@@ -105,7 +105,7 @@ struct GamePicker: View {
     }
     
     private func selectGame(_ game: Game) {
-        selection.wrappedValue = game
+        selection = game
         dismiss()
     }
     
@@ -119,7 +119,7 @@ struct GamePicker: View {
             // This would call the repository in real implementation
             // For now, we'll use a placeholder
             do {
-                if let repo = (UIApplication.shared.delegate as? AppDelegate)?.appEnvironment?.gameRepository {
+                if let repo = (UIApplication.shared.delegate as? AppDelegate)?.appEnvironment.gameRepository {
                     let results = try await repo.searchGames(query: query, limit: 10)
                     
                     // Filter by mode if specified

@@ -91,8 +91,8 @@ struct GameDetailView: View {
                     }
                 } else {
                     EmptyStateView(
-                        message: "No matches yet",
-                        systemImage: "gamecontroller"
+                        title: "No matches yet",
+                        message: "No matches recorded for this game"
                     )
                 }
                 
@@ -124,7 +124,7 @@ struct GameDetailView: View {
         isLoading = true
         
         // Load house rules from user's library
-        if let uid = appEnv.authState.currentUser?.uid {
+        if let uid = appEnv.authState.currentUid {
             do {
                 let repo = appEnv.gameRepository
                 houseRules = try await repo.getHouseRules(uid: uid, gameId: game.id) ?? ""
@@ -143,7 +143,7 @@ struct GameDetailView: View {
         // Load matches for this game (would use matchRepository in real implementation)
         if let repo = matchRepository {
             do {
-                matches = try await repo.getMatches(for: appEnv.authState.currentUser?.uid ?? "", gameId: game.id)
+                matches = try await repo.getMatches(for: appEnv.authState.currentUid ?? "", gameId: game.id)
                 calculateStats()
             } catch {
                 print("Failed to load matches: \(error)")
@@ -163,7 +163,7 @@ struct GameDetailView: View {
         for match in matches {
             switch match.result.type {
             case .win:
-                if match.participantIds.contains(appEnv.authState.currentUser?.uid ?? "") {
+                if match.participantIds.contains(appEnv.authState.currentUid ?? "") {
                     wins += 1
                 }
             case .draw:
@@ -185,7 +185,7 @@ struct GameDetailView: View {
     
     private func saveHouseRules(_ rules: String) {
         Task {
-            if let uid = appEnv.authState.currentUser?.uid {
+            if let uid = appEnv.authState.currentUid {
                 do {
                     try await appEnv.gameRepository.updateHouseRules(
                         uid: uid,
