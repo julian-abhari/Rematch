@@ -27,9 +27,9 @@ struct GameCard: View {
     var body: some View {
         Button(action: { 
             onTap?()
-            Haptics.impactLight()
+            GamesHaptics.impactLight()
         }) {
-            VStack(alignment: .leading, spacing: Theme.spacingSM) {
+            VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
                 // Cover image with MediaThumb component
                 if let coverPath = game.coverPhotoPath {
                     MediaThumb(
@@ -41,9 +41,9 @@ struct GameCard: View {
                 } else {
                     // Placeholder with proper styling
                     Rectangle()
-                        .fill(Theme.cardBackground)
+                        .fill(GamesTheme.cardBackground)
                         .frame(width: 150, height: 180)
-                        .clipShape(Theme.cardShape)
+                        .clipShape(GamesTheme.cardShape)
                         .overlay {
                             Image(systemName: "photo")
                                 .font(.title2)

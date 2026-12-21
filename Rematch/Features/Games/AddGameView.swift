@@ -52,7 +52,7 @@ struct AddGameView: View {
                             .resizable()
                             .scaledToFill()
                             .frame(height: 150)
-                            .clipShape(Theme.cardShape)
+                            .clipShape(GamesTheme.cardShape)
                     } else {
                         Label("Choose Photo", systemImage: "photo.on.rectangle")
                     }
@@ -145,13 +145,13 @@ struct AddGameView: View {
                         onSave(game)
                     }
                     
-                    Haptics.success()
+                    GamesHaptics.success()
                     dismiss()
                 }
             } catch {
                 await MainActor.run {
                     print("Failed to create game: \(error)")
-                    Haptics.error()
+                    GamesHaptics.error()
                     isSubmitting = false
                 }
             }

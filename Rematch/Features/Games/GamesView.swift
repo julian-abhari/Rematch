@@ -40,7 +40,7 @@ struct GamesView: View {
                     )
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: Theme.spacingLG) {
+                        VStack(alignment: .leading, spacing: GamesTheme.spacingLG) {
                             // My Games section
                             if !myGames.isEmpty {
                                 Text("My Games")
@@ -50,7 +50,7 @@ struct GamesView: View {
                                 LazyVGrid(columns: [
                                     GridItem(.flexible()),
                                     GridItem(.flexible())
-                                ], spacing: Theme.spacingLG) {
+                                ], spacing: GamesTheme.spacingLG) {
                                     ForEach(myGames) { gameWithRecord in
                                         GameCard(
                                             game: gameWithRecord.game,
@@ -67,7 +67,7 @@ struct GamesView: View {
                                 Text("Catalog Results")
                                     .font(.title2)
                                     .fontWeight(.semibold)
-                                    .padding(.top, Theme.spacingLG)
+                                    .padding(.top, GamesTheme.spacingLG)
                                 
                                 if catalogGames.isEmpty {
                                     ContentUnavailableView(
@@ -76,7 +76,7 @@ struct GamesView: View {
                                         description: Text("No games found matching \"\(searchText)\"")
                                     )
                                 } else {
-                                    VStack(spacing: Theme.spacingSM) {
+                                    VStack(spacing: GamesTheme.spacingSM) {
                                         ForEach(catalogGames, id: \.id) { game in
                                             HStack {
                                                 Text(game.title)
@@ -92,16 +92,16 @@ struct GamesView: View {
                                                 }
                                                 .buttonStyle(PlainButtonStyle())
                                             }
-                                            .padding(.vertical, Theme.spacingXS)
-                                            .padding(.horizontal, Theme.spacingSM)
-                                            .background(Theme.cardBackground)
-                                            .clipShape(Theme.cardShape)
+                                            .padding(.vertical, GamesTheme.spacingXS)
+                                            .padding(.horizontal, GamesTheme.spacingSM)
+                                            .background(GamesTheme.cardBackground)
+                                            .clipShape(GamesTheme.cardShape)
                                         }
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, Theme.spacingLG)
+                        .padding(.horizontal, GamesTheme.spacingLG)
                     }
                 }
             }
@@ -112,7 +112,7 @@ struct GamesView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showingAddGame = true
-                        Haptics.impactMedium()
+                        GamesHaptics.impactMedium()
                     } label: {
                         Label("Add Game", systemImage: "plus")
                     }
@@ -151,12 +151,12 @@ struct GamesView: View {
             let uid = environment.authProvider.currentUserUid ?? "demo_user"
             do {
                 try await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
-                Haptics.success()
+                GamesHaptics.success()
                 // Refresh to show the added game
                 await loadMyGames()
             } catch {
                 print("Failed to add to library: \(error)")
-                Haptics.error()
+                GamesHaptics.error()
             }
         }
     }

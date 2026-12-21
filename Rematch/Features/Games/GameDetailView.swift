@@ -31,20 +31,20 @@ struct GameDetailView: View {
     
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.spacingLG) {
+            VStack(alignment: .leading, spacing: GamesTheme.spacingLG) {
                 // Cover image with MediaThumb component
                 if let coverPath = game.coverPhotoPath {
                     MediaThumb(
                         path: coverPath,
                         type: .photo,
-                        size: CGSize(width: UIScreen.main.bounds.width - Theme.spacingLG * 2, height: 180)
+                        size: CGSize(width: UIScreen.main.bounds.width - GamesTheme.spacingLG * 2, height: 180)
                     )
                 } else {
                     // Placeholder with proper styling
                     Rectangle()
-                        .fill(Theme.cardBackground)
-                        .frame(width: UIScreen.main.bounds.width - Theme.spacingLG * 2, height: 180)
-                        .clipShape(Theme.cardShape)
+                        .fill(GamesTheme.cardBackground)
+                        .frame(width: UIScreen.main.bounds.width - GamesTheme.spacingLG * 2, height: 180)
+                        .clipShape(GamesTheme.cardShape)
                         .overlay {
                             Image(systemName: "photo")
                                 .font(.title2)
@@ -53,9 +53,9 @@ struct GameDetailView: View {
                 }
                 
                 // Title and mode
-                VStack(alignment: .leading, spacing: Theme.spacingSM) {
+                VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
                     Text(game.title)
-                        .font(Theme.titleStyle())
+                        .font(GamesTheme.titleStyle())
                     
                     HStack {
                         Text(game.mode.displayName)
@@ -91,11 +91,11 @@ struct GameDetailView: View {
                     Text("Match History")
                         .font(.title3)
                         .fontWeight(.semibold)
-                        .padding(.top, Theme.spacingSM)
+                        .padding(.top, GamesTheme.spacingSM)
                     
                     ForEach(matches) { match in
                         MatchSummaryRow(match: match)
-                            .padding(.vertical, Theme.spacingXS)
+                            .padding(.vertical, GamesTheme.spacingXS)
                     }
                 } else {
                     ContentUnavailableView(
@@ -106,9 +106,9 @@ struct GameDetailView: View {
                 }
                 
                 // Bottom padding
-                Color.clear.frame(height: Theme.spacingXL * 2)
+                Color.clear.frame(height: GamesTheme.spacingXL * 2)
             }
-            .padding(.horizontal, Theme.spacingLG)
+            .padding(.horizontal, GamesTheme.spacingLG)
         }
         .navigationTitle(game.title)
         .navigationBarTitleDisplayMode(.large)
@@ -116,7 +116,7 @@ struct GameDetailView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     showNewMatchSheet = true
-                    Haptics.impactMedium()
+                    GamesHaptics.impactMedium()
                 } label: {
                     Label("Log Match", systemImage: "plus")
                 }

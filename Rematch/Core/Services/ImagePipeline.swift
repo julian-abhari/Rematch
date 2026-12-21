@@ -32,7 +32,7 @@ final class ImagePipeline {
     
     /// Download and cache image from storage path
     func loadImage(from path: String, size: CGSize? = nil) async throws -> UIImage {
-        let cacheKey = "\(path)_\(size?.description ?? "full")" as NSString
+        let cacheKey = "\(path)_\(size.map { "\($0.width)x\($0.height)" } ?? "full")" as NSString
         
         // Check memory cache first
         if let cached = memoryCache.object(forKey: cacheKey) {

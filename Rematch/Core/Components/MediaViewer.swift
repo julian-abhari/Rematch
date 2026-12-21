@@ -77,7 +77,7 @@ struct MediaViewer: View {
                             .background(Color.black.opacity(0.4))
                             .clipShape(Circle())
                     }
-                    .padding(.trailing, Theme.spacingSM)
+                    .padding(.trailing, GamesTheme.spacingSM)
                     
                     Spacer()
                     
@@ -91,9 +91,9 @@ struct MediaViewer: View {
                             .background(Color.black.opacity(0.4))
                             .clipShape(Circle())
                     }
-                    .padding(.trailing, Theme.spacingSM)
+                    .padding(.trailing, GamesTheme.spacingSM)
                 }
-                .padding(.top, Theme.spacingLG)
+                .padding(.top, GamesTheme.spacingLG)
                 
                 Spacer()
                 
@@ -102,7 +102,7 @@ struct MediaViewer: View {
                     Text("\(currentIndex + 1) of \(paths.count)")
                         .font(.subheadline)
                         .foregroundColor(.white.opacity(0.8))
-                        .padding(.bottom, Theme.spacingLG)
+                        .padding(.bottom, GamesTheme.spacingLG)
                 }
             }
         }
@@ -369,12 +369,7 @@ struct ZoomableImageView: View {
 
 struct MediaPath {
     let path: String
-    let type: MediaType
-    
-    enum MediaType {
-        case photo
-        case video
-    }
+    let type: MediaType   // the shared MediaType from StorageService.swift
 }
 
 // MARK: - Previews

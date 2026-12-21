@@ -1,5 +1,5 @@
 //
-//  Theme.swift
+//  GamesTheme.swift
 //  Rematch
 //
 //  Consistent theme system for premium iOS look and feel
@@ -7,8 +7,8 @@
 
 import SwiftUI
 
-/// Theme constants for consistent styling across the app
-enum Theme {
+/// GamesTheme constants for consistent styling across the app
+enum GamesTheme {
     // MARK: - Spacing
     
     static let spacingXS: CGFloat = 4
@@ -72,15 +72,15 @@ enum Theme {
     
     static func cardStyle<V: View>(content: V) -> some View {
         content
-            .padding(.horizontal, Theme.spacingSM)
-            .padding(.vertical, Theme.spacingXS)
-            .background(Theme.cardBackground)
-            .clipShape(Theme.cardShape)
+            .padding(.horizontal, GamesTheme.spacingSM)
+            .padding(.vertical, GamesTheme.spacingXS)
+            .background(GamesTheme.cardBackground)
+            .clipShape(GamesTheme.cardShape)
     }
     
     static func buttonStyle<V: View>(content: V) -> some View {
         content
-            .frame(minWidth: Theme.minHitSize, minHeight: Theme.minHitSize)
+            .frame(minWidth: GamesTheme.minHitSize, minHeight: GamesTheme.minHitSize)
     }
 }
 
@@ -90,8 +90,8 @@ extension View {
     /// Apply card styling with consistent background, radius, and spacing
     func rematchCard() -> some View {
         self
-            .background(Theme.cardBackground)
-            .clipShape(Theme.cardShape)
+            .background(GamesTheme.cardBackground)
+            .clipShape(GamesTheme.cardShape)
     }
     
     /// Apply mode badge styling with proper contrast
@@ -99,16 +99,16 @@ extension View {
         self
             .font(.caption2)
             .fontWeight(.semibold)
-            .padding(.horizontal, Theme.spacingSM - 4)
-            .padding(.vertical, Theme.spacingXS / 2)
-            .background(mode == .versus ? Theme.versusModeBackground : Theme.coopModeBackground)
-            .foregroundColor(mode == .versus ? Theme.versusModeTint : Theme.coopModeTint)
+            .padding(.horizontal, GamesTheme.spacingSM - 4)
+            .padding(.vertical, GamesTheme.spacingXS / 2)
+            .background(mode == .versus ? GamesTheme.versusModeBackground : GamesTheme.coopModeBackground)
+            .foregroundColor(mode == .versus ? GamesTheme.versusModeTint : GamesTheme.coopModeTint)
             .clipShape(Capsule())
     }
     
     /// Apply success/error styling with icons for accessibility
-    func rematchStatValue(value: String, type: StatType) -> some View {
-        HStack(spacing: Theme.spacingXS) {
+    func rematchStatValue(value: String, type: GamesStatType) -> some View {
+        HStack(spacing: GamesTheme.spacingXS) {
             Image(systemName: type.icon)
                 .foregroundColor(type.color)
             Text(value)
@@ -120,7 +120,7 @@ extension View {
     }
 }
 
-enum StatType {
+enum GamesStatType {
     case wins
     case losses
     
@@ -133,25 +133,25 @@ enum StatType {
     
     var color: Color {
         switch self {
-        case .wins: Theme.success
-        case .losses: Theme.error
+        case .wins: GamesTheme.success
+        case .losses: GamesTheme.error
         }
     }
 }
 
 // MARK: - Animation Helpers
 
-struct RematchAnimations {
-    static let snappy = .snappy
+struct GamesAnimations {
+    static let snappy: Animation = .snappy
     
-    static func withAnimation(_ trigger: () -> Void) {
-        withAnimation(RematchAnimations.snappy, trigger)
+    static func animate(_ body: () -> Void) {
+        SwiftUI.withAnimation(snappy, body)
     }
 }
 
 // MARK: - Haptic Feedback Helpers
 
-struct Haptics {
+struct GamesHaptics {
     static func impactLight() {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.impactOccurred()
@@ -170,5 +170,21 @@ struct Haptics {
     static func error() {
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.error)
+    }
+}
+
+// MARK: - ModeBadge (restored; used by GamePicker)
+struct ModeBadge: View {
+    let mode: GameMode
+    
+    var body: some View {
+        Text(mode.displayName)
+            .font(.caption2)
+            .fontWeight(.semibold)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(mode == .versus ? Color.orange : Color.green)
+            .foregroundColor(.white)
+            .cornerRadius(4)
     }
 }

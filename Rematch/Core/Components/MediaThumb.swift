@@ -32,21 +32,21 @@ struct MediaThumb: View {
     var body: some View {
         Button(action: {
             onTap?()
-            Haptics.impactLight()
+            GamesHaptics.impactLight()
         }) {
             ZStack {
                 // Placeholder with card styling
                 Rectangle()
-                    .fill(Theme.cardBackground)
+                    .fill(GamesTheme.cardBackground)
                     .frame(width: size.width, height: size.height)
-                    .clipShape(Theme.cardShape)
+                    .clipShape(GamesTheme.cardShape)
                 
                 if let uiImage = image {
                     Image(uiImage: uiImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: size.width, height: size.height)
-                        .clipShape(Theme.cardShape)
+                        .clipShape(GamesTheme.cardShape)
                 } else if isLoading {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: .primary))

@@ -340,7 +340,7 @@ struct NewMatchSheet: View {
             mode: mode,
             result: matchResult,
             description: descriptionText.isEmpty ? nil : descriptionText,
-            media: mediaPaths, // Use actual media paths when picker is integrated
+            media: [], // TODO(integration): attach uploaded media after the match doc exists
             tournamentId: selectedTournamentId, // TODO(integration): Tournament from Agent 3
             tournamentRound: nil,
             playedAt: playedAt,
