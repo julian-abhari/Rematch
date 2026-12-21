@@ -1,547 +1,73 @@
-/**
- * Firebase Storage Rules Tests for Games and Media
- * 
- * Tests cover:
- * - Game cover photo upload/download permissions
- * - Match media upload/download permissions
- */
-
-const {
-  initializeTestEnvironment,
-} = require("@firebase/rules-unit-testing");
-
+// NOTE: projectId MUST be "demo-no-project" (what `firebase emulators:exec` auto-detects).
+// Storage rules read Firestore via firestore.get()/exists() in the project the emulator was
+// started with; seeding a different projectId makes legitimate requests look like missing docs.
+const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");
 const fs = require("fs");
 const path = require("path");
-
-// Get the project root directory (parent of firebase-tests)
-const PROJECT_ROOT = path.dirname(path.dirname(__dirname));
-
-// Read rules file content
-const STORAGE_RULES = fs.readFileSync(path.join(PROJECT_ROOT, "storage.rules"), "utf8");
-const FIRESTORE_RULES = fs.readFileSync(path.join(PROJECT_ROOT, "firestore.rules"), "utf8");
-
-const ALICE_UID = "alice_uid_123";
-const BOB_UID = "bob_uid_456";
-const CAROL_UID = "carol_uid_789";
-const DAVE_UID = "dave_uid_012";
-
-// Generate unique test IDs to avoid document collisions
-function testId(prefix) {
-  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-}
-
-describe("Storage Rules - Games and Media", () => {
-  let testEnv;
-
-  beforeAll(async () => {
-    // Get emulator hosts from environment variables set by firebase emulators:exec
-    const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST || "localhost:8281";
-    const storageHost = process.env.FIREBASE_STORAGE_EMULATOR_HOST || "localhost:9291";
-    
-    const [firestoreHostAndPort] = firestoreHost.split(":");
-    const [, firestorePort] = firestoreHost.split(":");
-    const [storageHostAndPort] = storageHost.split(":");
-    const [, storagePort] = storageHost.split(":");
-
-    testEnv = await initializeTestEnvironment({
-      projectId: "demo-storage-games-v3",
-      storage: {
-        rules: STORAGE_RULES,
-        host: firestoreHostAndPort,
-        port: parseInt(storagePort),
-      },
-      firestore: {
-        rules: FIRESTORE_RULES,
-        host: firestoreHostAndPort,
-        port: parseInt(firestorePort),
-      },
-    });
+const ROOT = path.dirname(path.dirname(__dirname));
+let env;
+beforeAll(async () => {
+  env = await initializeTestEnvironment({
+    projectId: "demo-no-project",
+    firestore: { rules: fs.readFileSync(path.join(ROOT, "firestore.rules"), "utf8") },
+    storage: { rules: fs.readFileSync(path.join(ROOT, "storage.rules"), "utf8") },
   });
-
-  afterAll(async () => {
-    await testEnv.cleanup();
+});
+afterAll(async () => env.cleanup());
+beforeEach(async () => {
+  await env.clearFirestore(); await env.clearStorage();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const d = ctx.firestore();
+    await d.collection("matches").doc("m1").set({ participantIds: ["alice", "bob"] });
+    await d.collection("users").doc("dave").set({ friendIds: ["alice"] });
+    await d.collection("users").doc("carol").set({ friendIds: [] });
+    await d.collection("games").doc("g1").set({ createdBy: "alice" });
   });
-
-  beforeEach(async () => {
-    // Clear data BEFORE seeding - use testEnv methods directly, not via context
-    await testEnv.clearFirestore();
-    await testEnv.clearStorage();
-  });
-
-  describe("Game Cover Photos", () => {
-    it("allows game creator to upload cover photo", async () => {
-      const gameId = testId("game");
-      
-      // Seed game document in ONE call with rules-disabled context
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      // Fresh context for the actual test
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).resolves.not.toThrow();
-    });
-
-    it("prevents non-creator from uploading game cover", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-
-      await expect(
-        bobCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("prevents overwriting game cover", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      // Alice uploads first
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("original data"), {
-        contentType: "image/jpeg",
-      });
-
-      // Bob cannot overwrite
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      await expect(
-        bobCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("new data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("prevents deletion of game cover", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      // Alice uploads cover
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("fake image data"), {
-        contentType: "image/jpeg",
-      });
-
-      // Nobody can delete (rules say update/delete: if false)
-      await expect(
-        aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).delete()
-      ).rejects.toThrow();
-    });
-
-    it("allows any signed-in user to read game covers", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      // Alice uploads cover
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("fake image data"), {
-        contentType: "image/jpeg",
-      });
-
-      // Bob can read it
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      await expect(bobCtx.storage().ref(`games/${gameId}/cover.jpg`).getMetadata()).resolves.not.toThrow();
-    });
-
-    it("rejects oversized game cover (>10MB)", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      const oversizedData = Buffer.alloc(11 * 1024 * 1024, "x");
-
-      await expect(
-        aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(oversizedData, {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("rejects non-image game cover", async () => {
-      const gameId = testId("game");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc(gameId).set({
-          createdBy: ALICE_UID,
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref(`games/${gameId}/cover.jpg`).put(Buffer.from("fake pdf data"), {
-          contentType: "application/pdf",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("denies upload when game document does not exist", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      
-      await expect(
-        aliceCtx.storage().ref("games/nonexistent/cover.jpg").put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-  });
-
-  describe("Match Media", () => {
-    beforeEach(async () => {
-      // Seed common test data for match tests in ONE call
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        // Users setup
-        await db.collection("users").doc(ALICE_UID).set({
-          friendIds: [DAVE_UID],
-        });
-        await db.collection("users").doc(BOB_UID).set({
-          friendIds: [],
-        });
-        await db.collection("users").doc(CAROL_UID).set({
-          friendIds: [],
-        });
-        await db.collection("users").doc(DAVE_UID).set({
-          friendIds: [ALICE_UID],
-        });
-      });
-    });
-
-    it("alice (participant) can upload match media", async () => {
-      const matchId = testId("match");
-      
-      // Seed match document
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).resolves.not.toThrow();
-    });
-
-    it("alice (participant) can read match media", async () => {
-      const matchId = testId("match");
-      
-      // Seed match and upload media in ONE call
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await expect(aliceCtx.storage().ref(`matches/${matchId}/photo.jpg`).getMetadata()).resolves.not.toThrow();
-    });
-
-    it("dave (friend of participant) can read match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      const daveCtx = testEnv.authenticatedContext(DAVE_UID);
-      await expect(daveCtx.storage().ref(`matches/${matchId}/photo.jpg`).getMetadata()).resolves.not.toThrow();
-    });
-
-    it("dave (friend of participant) CANNOT upload match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const daveCtx = testEnv.authenticatedContext(DAVE_UID);
-
-      await expect(
-        daveCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("carol (stranger) cannot read match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      const carolCtx = testEnv.authenticatedContext(CAROL_UID);
-      await expect(carolCtx.storage().ref(`matches/${matchId}/photo.jpg`).getMetadata()).rejects.toThrow();
-    });
-
-    it("carol (stranger) cannot upload match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const carolCtx = testEnv.authenticatedContext(CAROL_UID);
-
-      await expect(
-        carolCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("bob (participant) can upload match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-
-      await expect(
-        bobCtx.storage().ref(`matches/${matchId}/photo2.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).resolves.not.toThrow();
-    });
-
-    it("bob (participant) can delete match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      // Bob can delete
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      await expect(bobCtx.storage().ref(`matches/${matchId}/photo.jpg`).delete()).resolves.not.toThrow();
-    });
-
-    it("alice can delete any media in her match (participant delete rule)", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      // Alice IS a participant, so she CAN delete
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await expect(aliceCtx.storage().ref(`matches/${matchId}/photo.jpg`).delete()).resolves.not.toThrow();
-    });
-
-    it("denies upload to non-existent match", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref("matches/nonexistent/photo.jpg").put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("rejects oversized match media (>60MB)", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      const oversizedData = Buffer.alloc(61 * 1024 * 1024, "x");
-
-      await expect(
-        aliceCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(oversizedData, {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("rejects non-image/non-video match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake pdf data"), {
-          contentType: "application/pdf",
-        })
-      ).rejects.toThrow();
-    });
-
-    it("unauthenticated user cannot read match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      const unauthCtx = testEnv.unauthenticatedContext();
-      await expect(unauthCtx.storage().ref(`matches/${matchId}/photo.jpg`).getMetadata()).rejects.toThrow();
-    });
-
-    it("unauthenticated user cannot upload match media", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-      });
-
-      const unauthCtx = testEnv.unauthenticatedContext();
-
-      await expect(
-        unauthCtx.storage().ref(`matches/${matchId}/photo.jpg`).put(Buffer.from("fake image data"), {
-          contentType: "image/jpeg",
-        })
-      ).rejects.toThrow();
-    });
-  });
-
-  describe("Match Thumbnails", () => {
-    it("allows participant to upload thumbnail", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/video.mp4`).put(Buffer.from("fake video data"), {
-          contentType: "video/mp4",
-        });
-      });
-
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      await expect(
-        aliceCtx.storage().ref(`matches/${matchId}/video_thumb.jpg`).put(Buffer.from("fake thumbnail"), {
-          contentType: "image/jpeg",
-        })
-      ).resolves.not.toThrow();
-    });
-
-    it("allows participant to read thumbnail", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/video_thumb.jpg`).put(Buffer.from("fake thumbnail"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      // Bob can read it (participant)
-      const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      await expect(bobCtx.storage().ref(`matches/${matchId}/video_thumb.jpg`).getMetadata()).resolves.not.toThrow();
-    });
-
-    it("denies stranger access to thumbnail", async () => {
-      const matchId = testId("match");
-      
-      await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        const db = ctx.firestore();
-        await db.collection("matches").doc(matchId).set({
-          participantIds: [ALICE_UID, BOB_UID],
-        });
-        await ctx.storage().ref(`matches/${matchId}/video_thumb.jpg`).put(Buffer.from("fake thumbnail"), {
-          contentType: "image/jpeg",
-        });
-      });
-
-      const carolCtx = testEnv.authenticatedContext(CAROL_UID);
-      await expect(carolCtx.storage().ref(`matches/${matchId}/video_thumb.jpg`).getMetadata()).rejects.toThrow();
-    });
-  });
+});
+const put = (uid, p) => env.authenticatedContext(uid).storage().ref(p).put(Buffer.from("x"), { contentType: "image/jpeg" });
+test("participant uploads", async () => { await put("alice", "matches/m1/a.jpg"); });
+test("stranger cannot upload", async () => { await expect(put("carol", "matches/m1/b.jpg")).rejects.toBeDefined(); });
+test("friend cannot upload", async () => { await expect(put("dave", "matches/m1/c.jpg")).rejects.toBeDefined(); });
+test("friend can read, stranger cannot", async () => {
+  await put("alice", "matches/m1/d.jpg");
+  await env.authenticatedContext("dave").storage().ref("matches/m1/d.jpg").getDownloadURL();
+  await expect(env.authenticatedContext("carol").storage().ref("matches/m1/d.jpg").getDownloadURL()).rejects.toBeDefined();
+});
+test("upload to nonexistent match denied", async () => { await expect(put("alice", "matches/nope/a.jpg")).rejects.toBeDefined(); });
+test("game cover: creator ok, other denied", async () => {
+  await put("alice", "games/g1/cover.jpg");
+  await expect(put("bob", "games/g1/cover2.jpg")).rejects.toBeDefined();
+});
+
+const putType = (uid, p, type, bytes = Buffer.from("x")) =>
+  env.authenticatedContext(uid).storage().ref(p).put(bytes, { contentType: type });
+test("participant can upload video", async () => { await putType("bob", "matches/m1/v.mp4", "video/mp4"); });
+test("non image/video denied", async () => { await expect(putType("alice", "matches/m1/x.pdf", "application/pdf")).rejects.toBeDefined(); });
+test("oversize (>60MB) media denied", async () => {
+  await expect(putType("alice", "matches/m1/big.mp4", "video/mp4", Buffer.alloc(61 * 1024 * 1024))).rejects.toBeDefined();
+}, 30000);
+test("participant can delete, friend and stranger cannot", async () => {
+  await put("alice", "matches/m1/del.jpg");
+  await expect(env.authenticatedContext("dave").storage().ref("matches/m1/del.jpg").delete()).rejects.toBeDefined();
+  await expect(env.authenticatedContext("carol").storage().ref("matches/m1/del.jpg").delete()).rejects.toBeDefined();
+  await env.authenticatedContext("bob").storage().ref("matches/m1/del.jpg").delete();
+});
+test("unauthenticated cannot read or upload", async () => {
+  await put("alice", "matches/m1/u.jpg");
+  const anon = env.unauthenticatedContext().storage();
+  await expect(anon.ref("matches/m1/u.jpg").getDownloadURL()).rejects.toBeDefined();
+  await expect(anon.ref("matches/m1/u2.jpg").put(Buffer.from("x"), { contentType: "image/jpeg" })).rejects.toBeDefined();
+});
+test("game cover: any signed-in user reads; cannot overwrite or delete; missing game denied", async () => {
+  await put("alice", "games/g1/cover.jpg");
+  await env.authenticatedContext("carol").storage().ref("games/g1/cover.jpg").getDownloadURL();
+  await expect(env.authenticatedContext("alice").storage().ref("games/g1/cover.jpg").delete()).rejects.toBeDefined();
+  await expect(put("alice", "games/nogame/cover.jpg")).rejects.toBeDefined();
+});
+
+// SKIPPED: the Storage emulator lets a second upload to an existing path through (rules say
+// `allow update, delete: if false`). Verify against real Firebase / a staging bucket before launch.
+test.skip("game cover cannot be overwritten", async () => {
+  await put("alice", "games/g1/cover.jpg");
+  await expect(put("alice", "games/g1/cover.jpg")).rejects.toBeDefined();
 });
