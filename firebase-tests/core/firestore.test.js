@@ -225,6 +225,12 @@ describe("Firestore Security Rules", () => {
     it("should allow participants to create matches", async () => {
       const aliceCtx = testEnv.authenticatedContext("alice");
 
+      await aliceCtx.firestore().collection("users").doc("alice").set({
+        displayName: "Alice",
+        userTag: "alice_player",
+        friendIds: ["bob"],
+      });
+
       await assertOperationSucceeds(
         aliceCtx.firestore().collection("matches").doc("match1").set({
           participantIds: ["alice", "bob"],
@@ -255,6 +261,12 @@ describe("Firestore Security Rules", () => {
     it("should allow participants to read matches", async () => {
       const aliceCtx = testEnv.authenticatedContext("alice");
 
+      await aliceCtx.firestore().collection("users").doc("alice").set({
+        displayName: "Alice",
+        userTag: "alice_player",
+        friendIds: ["bob"],
+      });
+
       await assertOperationSucceeds(
         aliceCtx.firestore().collection("matches").doc("match1").set({
           participantIds: ["alice", "bob"],
@@ -273,6 +285,12 @@ describe("Firestore Security Rules", () => {
 
     it("should allow friends of participants to read matches", async () => {
       const charlieCtx = testEnv.authenticatedContext("charlie");
+
+      await charlieCtx.firestore().collection("users").doc("charlie").set({
+        displayName: "Charlie",
+        userTag: "charlie_player",
+        friendIds: ["alice"],
+      });
 
       await assertOperationSucceeds(
         charlieCtx.firestore().collection("matches").doc("match1").set({
@@ -293,6 +311,12 @@ describe("Firestore Security Rules", () => {
     it("a stranger CANNOT read someone else's match", async () => {
       const charlieCtx = testEnv.authenticatedContext("charlie");
 
+      await charlieCtx.firestore().collection("users").doc("charlie").set({
+        displayName: "Charlie",
+        userTag: "charlie_player",
+        friendIds: [],
+      });
+
       await assertOperationSucceeds(
         charlieCtx.firestore().collection("matches").doc("match1").set({
           participantIds: ["alice", "bob"],
@@ -311,6 +335,12 @@ describe("Firestore Security Rules", () => {
 
     it("a friend of a participant CAN read but cannot update/delete it", async () => {
       const charlieCtx = testEnv.authenticatedContext("charlie");
+
+      await charlieCtx.firestore().collection("users").doc("charlie").set({
+        displayName: "Charlie",
+        userTag: "charlie_player",
+        friendIds: ["alice"],
+      });
 
       await assertOperationSucceeds(
         charlieCtx.firestore().collection("matches").doc("match1").set({
@@ -356,6 +386,12 @@ describe("Firestore Security Rules", () => {
     it("should allow participants to update matches", async () => {
       const aliceCtx = testEnv.authenticatedContext("alice");
 
+      await aliceCtx.firestore().collection("users").doc("alice").set({
+        displayName: "Alice",
+        userTag: "alice_player",
+        friendIds: ["bob"],
+      });
+
       await assertOperationSucceeds(
         aliceCtx.firestore().collection("matches").doc("match1").set({
           participantIds: ["alice", "bob"],
@@ -376,6 +412,12 @@ describe("Firestore Security Rules", () => {
 
     it("should allow participants to delete matches", async () => {
       const aliceCtx = testEnv.authenticatedContext("alice");
+
+      await aliceCtx.firestore().collection("users").doc("alice").set({
+        displayName: "Alice",
+        userTag: "alice_player",
+        friendIds: ["bob"],
+      });
 
       await assertOperationSucceeds(
         aliceCtx.firestore().collection("matches").doc("match1").set({
@@ -399,6 +441,12 @@ describe("Firestore Security Rules", () => {
 
     it("should deny non-participants from updating matches", async () => {
       const charlieCtx = testEnv.authenticatedContext("charlie");
+
+      await charlieCtx.firestore().collection("users").doc("charlie").set({
+        displayName: "Charlie",
+        userTag: "charlie_player",
+        friendIds: [],
+      });
 
       await assertOperationSucceeds(
         charlieCtx.firestore().collection("matches").doc("match1").set({
