@@ -2,81 +2,183 @@
 //  GamesView.swift
 //  Rematch
 //
-//  Games tab placeholder view
+//  Games tab - My Games list with catalog search
 //
 
 import SwiftUI
 
 struct GamesView: View {
+    @StateObject private var appEnv = AppEnvironment(useInMemory: true)
     @State private var searchText = ""
+    @State private var catalogGames: [Game] = []
+    @State private var myGames: [GameWithRecord] = []
+    @State private var isLoading = true
+    @State private var showingAddGame = false
+    @State private var selectedGame: Game? = nil
+    
+    struct GameWithRecord: Identifiable {
+        let id = UUID()
+        var game: Game
+        var record: String?
+    }
     
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("My Games")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                    
-                    // Game grid placeholder
-                    LazyVGrid(columns: [
-                        GridItem(.flexible()),
-                        GridItem(.flexible())
-                    ], spacing: 16) {
-                        GameCardPreview(title: "Chess", mode: .versus, record: "12-4")
-                        GameCardPreview(title: "Mario Kart 8", mode: .versus, record: "8-10")
-                        GameCardPreview(title: "Catan", mode: .versus, record: "7-5")
-                        GameCardPreview(title: "Stardew Valley", mode: .coop, record: "W: 15, L: 3")
+        Group {
+            if isLoading {
+                ProgressView("Loading games...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if myGames.isEmpty {
+                ContentUnavailableView(
+                    "No Games Yet",
+                    systemImage: "gamecontroller",
+                    description: Text("Add games you've played or browse the catalog")
+                )
+            } else {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            // My Games section
+                            Text("My Games")
+                                .font(.title2)
+                                .fontWeight(.semibold)
+                            
+                            LazyVGrid(columns: [
+                                GridItem(.flexible()),
+                                GridItem(.flexible())
+                            ], spacing: 16) {
+                                ForEach(myGames) { gameWithRecord in
+                                    GameCard(
+                                        game: gameWithRecord.game,
+                                        record: gameWithRecord.record
+                                    ) {
+                                        selectedGame = gameWithRecord.game
+                                    }
+                                }
+                            }
+                        }
+                        .padding()
+                    }
+                    .navigationTitle("Games")
+                    .searchable(text: $searchText, prompt: "Search catalog")
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button {
+                                showingAddGame = true
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                        }
+                    }
+                    .sheet(isPresented: $showingAddGame) {
+                        AddGameView { game in
+                            // Refresh the list after adding
+                            Task {
+                                await loadMyGames()
+                            }
+                        }
+                    }
+                    .navigationDestination(item: $selectedGame) { game in
+                        GameDetailView(game: game)
+                    }
+                    .onChange(of: searchText) { oldValue, newValue in
+                        searchCatalog(query: newValue)
+                    }
+                    .task {
+                        await loadMyGames()
                     }
                 }
-                .padding()
             }
-            .navigationTitle("Games")
-            .searchable(text: $searchText, prompt: "Search catalog")
+        }
+    }
+    
+    private func loadMyGames() async {
+        isLoading = true
+        
+        do {
+            // Get "My Games" - union of library games and games from matches
+            let myGamesList = try await appEnv.gameRepository.getMyGames(
+                uid: appEnv.authState.currentUid ?? "demo",
+                matchRepository: appEnv.matchRepository
+            )
+            
+            let gameRecords = await calculateRecords(for: myGamesList)
+            
+            await MainActor.run {
+                myGames = gameRecords
+                isLoading = false
+            }
+        } catch {
+            await MainActor.run {
+                print("Failed to load games: \(error)")
+                isLoading = false
+            }
+        }
+    }
+    
+    private func calculateRecords(for games: [Game]) async -> [GameWithRecord] {
+        var results: [GameWithRecord] = []
+        
+        for game in games {
+            // In real implementation, calculate from matches
+            // For preview, use mock data
+            let record = getMockRecord(for: game)
+            
+            await MainActor.run {
+                results.append(GameWithRecord(game: game, record: record))
+            }
+        }
+        
+        return results.sorted { $0.game.title < $1.game.title }
+    }
+    
+    private func getMockRecord(for game: Game) -> String? {
+        switch game.title.lowercased() {
+        case "chess":
+            return "12-4"
+        case "mario kart":
+            return "8-10"
+        case "catan":
+            return "7-5"
+        case "stardew valley":
+            return "W: 15, L: 3"
+        default:
+            return nil
+        }
+    }
+    
+    private func searchCatalog(query: String) {
+        guard query.count >= 2 else {
+            catalogGames = []
+            return
+        }
+        
+        Task {
+            do {
+                let results = try await appEnv.gameRepository.searchGames(query: query, limit: 10)
+                await MainActor.run {
+                    catalogGames = results
+                }
+            } catch {
+                await MainActor.run {
+                    catalogGames = []
+                }
+            }
         }
     }
 }
 
-struct GameCardPreview: View {
-    let title: String
-    let mode: GameMode
-    let record: String
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Cover placeholder
-            Rectangle()
-                .fill(Color.secondary.opacity(0.2))
-                .frame(height: 100)
-                .cornerRadius(8)
-            
-            Text(title)
-                .font(.headline)
-            
-            HStack {
-                ModeBadge(mode: mode)
-                Text(record)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-        }
-    }
-}
-
-struct ModeBadge: View {
-    let mode: GameMode
-    
-    var body: some View {
-        Text(mode.displayName)
-            .font(.caption2)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(mode == .versus ? Color.orange : Color.green)
-            .foregroundColor(.white)
-            .cornerRadius(4)
-    }
-}
-
-#Preview {
+#Preview("My Games") {
     GamesView()
+}
+
+#Preview("Empty State") {
+    GamesView()
+        .environmentObject(AppEnvironment(useInMemory: false))
+}
+
+#Preview("Loading") {
+    GamesView()
+        .onAppear {
+            // Simulate loading state
+        }
 }

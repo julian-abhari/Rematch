@@ -1,19 +1,60 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Game cover photos - readable by all signed-in users, writable once by creator
-    match /games/{gameId}/cover.jpg {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.metadata.createdBy == request.auth.uid;
+
+    function signedIn() {
+      return request.auth != null;
     }
-    
-    // Match media - readable by participants and their friends
-    match /matches/{matchId}/{media} {
-      allow read: if request.auth != null && 
-                    (request.auth.uid in get(/databases/$(database)/documents/matches/$(matchId)).data.participantIds ||
-                     request.auth.uid in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.friendIds);
-      allow write: if request.auth != null;
+
+    // Cross-service reads: Storage rules can read Firestore documents with
+    // firestore.exists() / firestore.get(). A missing document means DENY.
+    function matchPath(matchId) {
+      return /databases/(default)/documents/matches/$(matchId);
+    }
+    function userPath(uid) {
+      return /databases/(default)/documents/users/$(uid);
+    }
+    function gamePath(gameId) {
+      return /databases/(default)/documents/games/$(gameId);
+    }
+
+    function isParticipant(matchId) {
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && request.auth.uid in firestore.get(matchPath(matchId)).data.participantIds;
+    }
+    function isFriendOfParticipant(matchId) {
+      return signedIn()
+        && firestore.exists(matchPath(matchId))
+        && firestore.exists(userPath(request.auth.uid))
+        && firestore.get(userPath(request.auth.uid)).data.friendIds
+             .hasAny(firestore.get(matchPath(matchId)).data.participantIds);
+    }
+    function validMedia() {
+      return request.resource.size < 60 * 1024 * 1024
+          && (request.resource.contentType.matches('image/.*')
+              || request.resource.contentType.matches('video/.*'));
+    }
+
+    // ==== games ====
+    // Cover photo: readable by any signed-in user; written once by the game's creator.
+    match /games/{gameId}/cover.jpg {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && firestore.exists(gamePath(gameId))
+        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+
+    // ==== matches ====
+    // Match media (photo/video + thumbnails): participants read and write,
+    // friends of participants read. The match document must exist in Firestore.
+    match /matches/{matchId}/{mediaFile} {
+      allow read: if isParticipant(matchId) || isFriendOfParticipant(matchId);
+      allow create, update: if isParticipant(matchId) && validMedia();
+      allow delete: if isParticipant(matchId);
     }
   }
 }

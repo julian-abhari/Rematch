@@ -21,16 +21,6 @@ struct MatchResult: Codable, Equatable {
         case coopWin
         case coopLoss
         case progress
-        
-        var displayName: String {
-            switch self {
-            case .win: "Win"
-            case .draw: "Draw"
-            case .coopWin: "We Won"
-            case .coopLoss: "We Lost"
-            case .progress: "Progress"
-            }
-        }
     }
     
     var type: Kind

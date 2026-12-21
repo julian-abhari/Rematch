@@ -17,6 +17,9 @@ final class AppEnvironment: ObservableObject {
     var matchRepository: MatchRepository
     var tournamentRepository: TournamentRepository
     
+    // Services
+    var storageService: StorageService
+    
     // Auth state (scaffold for M1)
     var authState: AuthState
     
@@ -28,6 +31,7 @@ final class AppEnvironment: ObservableObject {
             self.gameRepository = InMemoryGameRepository()
             self.matchRepository = InMemoryMatchRepository()
             self.tournamentRepository = InMemoryTournamentRepository()
+            self.storageService = InMemoryStorageService()
         } else {
             // Firestore implementations (TODO: M1+)
             self.userRepository = FirestoreUserRepository()
@@ -35,6 +39,7 @@ final class AppEnvironment: ObservableObject {
             self.gameRepository = FirestoreGameRepository()
             self.matchRepository = FirestoreMatchRepository()
             self.tournamentRepository = FirestoreTournamentRepository()
+            self.storageService = FirebaseStorageService()
         }
         
         self.authState = AuthState.shared
@@ -84,22 +89,7 @@ final class FirestoreFriendRepository: FriendRepository {
     func observeFriends(uid: String) -> AsyncStream<[User]> { AsyncStream { _ in } }
 }
 
-final class FirestoreGameRepository: GameRepository {
-    // TODO(M3): Implement Firebase Firestore game repository
-    
-    func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
-        throw NSError(domain: "Rematch", code: 3, userInfo: [NSLocalizedDescriptionKey: "TODO(M3): Firestore implementation pending"])
-    }
-    
-    func getGame(id: String) async throws -> Game? { nil }
-    func searchGames(query: String, limit: Int) async throws -> [Game] { [] }
-    func getLibraryGames(uid: String) async throws -> [Game] { [] }
-    func addToLibrary(uid: String, gameId: String) async throws {}
-    func getHouseRules(uid: String, gameId: String) async throws -> String? { nil }
-    func updateHouseRules(uid: String, gameId: String, houseRules: String?) async throws {}
-    func isInLibrary(uid: String, gameId: String) async throws -> Bool { false }
-    func observeLibraryGames(uid: String) -> AsyncStream<[Game]> { AsyncStream { _ in } }
-}
+
 
 final class FirestoreMatchRepository: MatchRepository {
     // TODO(M2): Implement Firebase Firestore match repository

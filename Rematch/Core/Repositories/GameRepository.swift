@@ -35,4 +35,7 @@ protocol GameRepository {
     
     /// Listen to library games changes (live updates)
     func observeLibraryGames(uid: String) -> AsyncStream<[Game]>
+    
+    /// Get user's "My Games" - union of library games and games from their matches
+    func getMyGames(uid: String, matchRepository: MatchRepository) async throws -> [Game]
 }

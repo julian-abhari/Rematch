@@ -141,4 +141,28 @@ final class InMemoryGameRepository: GameRepository {
             }
         }
     }
+    
+    func getMyGames(uid: String, matchRepository: MatchRepository) async throws -> [Game] {
+        // Get library games
+        let libraryGames = try await getLibraryGames(uid: uid)
+        
+        // Get user's matches and extract game IDs (mock implementation)
+        // In a real in-memory repo, we'd need match data - for now return library games
+        let matches = try await matchRepository.getMatches(for: uid)
+        let matchGameIds = Set(matches.compactMap { $0.gameId })
+        
+        // Fetch global games for match game IDs (excluding those already in library)
+        let libraryGameIds = Set(libraryGames.map { $0.id })
+        var games: [Game] = libraryGames
+        
+        for gameId in matchGameIds {
+            if !libraryGameIds.contains(gameId) {
+                if let game = try? await getGame(id: gameId) {
+                    games.append(game)
+                }
+            }
+        }
+        
+        return games.sorted { $0.title < $1.title }
+    }
 }
