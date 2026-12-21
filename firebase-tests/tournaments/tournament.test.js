@@ -247,7 +247,7 @@ describe("Tournament Security Rules", () => {
       );
     });
 
-    it("should prevent coveredGameIds from shrinking", async () => {
+    it("should prevent coveredGameIds from shrinking (without status revert)", async () => {
       const tournamentId = "test-tournament-6";
       
       await aliceDb.collection("tournaments").doc(tournamentId).set({
@@ -262,9 +262,39 @@ describe("Tournament Security Rules", () => {
 
       await assertFails(
         aliceDb.collection("tournaments").doc(tournamentId).update({
-          coveredGameIds: ["chess"]  // Shrinking - should fail
+          coveredGameIds: ["chess"]  // Shrinking without status revert - should fail
         }),
         "permission-denied"
+      );
+    });
+
+    it("should allow coveredGameIds to shrink when reverting completed→ongoing", async () => {
+      const tournamentId = "test-tournament-6-revert";
+      
+      // Set up a completed tournament with history
+      await aliceDb.collection("tournaments").doc(tournamentId).set({
+        participantIds: ["alice", "bob"],
+        title: "Game Night - Revert Test",
+        gameIds: ["chess", "mario-kart"],
+        coveredGameIds: ["chess", "mario-kart"],  // Both covered
+        status: "completed",
+        completedAt: new Date(),
+        round: 1,
+        history: [
+          { round: 1, completedAt: new Date(), winnerUids: ["alice"] }
+        ],
+        createdBy: "alice",
+        createdAt: new Date(),
+      });
+
+      // Shrinking coveredGameIds IS allowed when status reverts to ongoing (match deletion case)
+      await assertSucceeds(
+        aliceDb.collection("tournaments").doc(tournamentId).update({
+          coveredGameIds: ["chess"],  // Shrinking - allowed because status reverts
+          status: "ongoing",  // Status transition: completed → ongoing
+          completedAt: null,
+          history: []  // Also shrinking history (allowed with status revert)
+        })
       );
     });
 
