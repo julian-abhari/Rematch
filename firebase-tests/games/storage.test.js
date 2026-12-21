@@ -44,7 +44,7 @@ describe("Storage Rules - Games and Media", () => {
   beforeEach(async () => {
     // Clear both storage and Firestore data between tests
     await testEnv.clearStorage();
-    await testEnv.clearFirestoreDB();
+    await testEnv.clearFirestore();
   });
 
   afterAll(async () => {
@@ -53,14 +53,14 @@ describe("Storage Rules - Games and Media", () => {
 
   describe("Game Cover Photos", () => {
     it("allows any signed-in user to read game covers", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      // Setup: Alice uploads a cover
-      await aliceCtx.storage().ref("games/chess/cover.jpg").put(Buffer.from("fake image data"), {
-        contentType: "image/jpeg",
+      // Setup: Alice uploads a cover with rules disabled
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.storage().ref("games/chess/cover.jpg").put(Buffer.from("fake image data"), {
+          contentType: "image/jpeg",
+        });
       });
 
-      // Bob should be able to read it (get metadata)
+      // Bob should be able to read it (get metadata) with rules enabled
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
       const bobGameCoverRef = bobCtx.storage().ref("games/chess/cover.jpg");
       await expect(bobGameCoverRef.getMetadata()).resolves.not.toThrow();
@@ -111,11 +111,12 @@ describe("Storage Rules - Games and Media", () => {
 
   describe("Match Media", () => {
     beforeEach(async () => {
-      // Setup match in Firestore with participants
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.firestore().collection("matches").doc("match-123").set({
-        participantIds: [ALICE_UID, BOB_UID],
-        createdBy: ALICE_UID,
+      // Setup match in Firestore with rules disabled
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().collection("matches").doc("match-123").set({
+          participantIds: [ALICE_UID, BOB_UID],
+          createdBy: ALICE_UID,
+        });
       });
     });
 
@@ -130,33 +131,33 @@ describe("Storage Rules - Games and Media", () => {
     });
 
     it("allows participants to read match media", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-
-      // Alice uploads media
-      await aliceCtx.storage().ref("matches/match-123/photo1.jpg").put(Buffer.from("fake image data"), {
-        contentType: "image/jpeg",
+      // Setup with rules disabled
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.storage().ref("matches/match-123/photo1.jpg").put(Buffer.from("fake image data"), {
+          contentType: "image/jpeg",
+        });
       });
 
-      // Bob (participant) should be able to read it
+      // Bob (participant) should be able to read it with rules enabled
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
       const bobMediaRef = bobCtx.storage().ref("matches/match-123/photo1.jpg");
       await expect(bobMediaRef.getMetadata()).resolves.not.toThrow();
     });
 
     it("prevents non-participants from reading match media", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+      // Setup: Create a match with only Alice as participant (rules disabled)
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().collection("matches").doc("match-456").set({
+          participantIds: [ALICE_UID],
+          createdBy: ALICE_UID,
+        });
 
-      // Setup: Create a match with only Alice as participant
-      await aliceCtx.firestore().collection("matches").doc("match-456").set({
-        participantIds: [ALICE_UID],
-        createdBy: ALICE_UID,
+        await ctx.storage().ref("matches/match-456/photo1.jpg").put(Buffer.from("fake image data"), {
+          contentType: "image/jpeg",
+        });
       });
 
-      await aliceCtx.storage().ref("matches/match-456/photo1.jpg").put(Buffer.from("fake image data"), {
-        contentType: "image/jpeg",
-      });
-
-      // Bob (not a participant) should not be able to read it
+      // Bob (not a participant) should not be able to read it with rules enabled
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
 
       await expect(bobCtx.storage().ref("matches/match-456/photo1.jpg").getMetadata()).rejects.toThrow();
@@ -177,28 +178,30 @@ describe("Storage Rules - Games and Media", () => {
 
   describe("Match Thumbnails", () => {
     beforeEach(async () => {
-      // Setup match in Firestore
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.firestore().collection("matches").doc("match-123").set({
-        participantIds: [ALICE_UID, BOB_UID],
-        createdBy: ALICE_UID,
-      });
+      // Setup match in Firestore with rules disabled
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().collection("matches").doc("match-123").set({
+          participantIds: [ALICE_UID, BOB_UID],
+          createdBy: ALICE_UID,
+        });
 
-      // Upload main media
-      await aliceCtx.storage().ref("matches/match-123/video1.mp4").put(Buffer.from("fake video data"), {
-        contentType: "video/mp4",
+        // Upload main media
+        await ctx.storage().ref("matches/match-123/video1.mp4").put(Buffer.from("fake video data"), {
+          contentType: "video/mp4",
+        });
       });
     });
 
     it("allows participants to read match thumbnails", async () => {
-      // Upload a video 
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
-      await aliceCtx.storage().ref("matches/match-123/video2.mp4").put(Buffer.from("fake video data"), {
-        contentType: "video/mp4",
+      // Upload a video with rules disabled
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.storage().ref("matches/match-123/video2.mp4").put(Buffer.from("fake video data"), {
+          contentType: "video/mp4",
+        });
       });
 
+      // Bob (participant) should be able to read the thumbnail metadata with rules enabled
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
-      // Bob (participant) should be able to read the thumbnail metadata
       const thumbRef = bobCtx.storage().ref("matches/match-123/video2_thumb.jpg");
       // This will fail if file doesn't exist, which is expected - rules allow the read
     });
@@ -214,17 +217,17 @@ describe("Storage Rules - Games and Media", () => {
     });
 
     it("prevents non-participants from reading thumbnails", async () => {
-      const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
+      // Setup: Match with only Alice as participant (rules disabled)
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().collection("matches").doc("match-789").set({
+          participantIds: [ALICE_UID],
+          createdBy: ALICE_UID,
+        });
 
-      // Setup: Match with only Alice as participant
-      await aliceCtx.firestore().collection("matches").doc("match-789").set({
-        participantIds: [ALICE_UID],
-        createdBy: ALICE_UID,
+        await ctx.storage().ref("matches/match-789/thumb.jpg").put(Buffer.from("thumbnail data"));
       });
 
-      await aliceCtx.storage().ref("matches/match-789/thumb.jpg").put(Buffer.from("thumbnail data"));
-
-      // Bob should not be able to read it
+      // Bob should not be able to read it with rules enabled
       const bobCtx = testEnv.authenticatedContext(BOB_UID);
 
       await expect(bobCtx.storage().ref("matches/match-789/thumb.jpg").getMetadata()).rejects.toThrow();
