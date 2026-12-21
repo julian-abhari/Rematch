@@ -30,7 +30,7 @@ struct RootView: View {
             // TODO(M1): Check auth state and show appropriate view
             // For now, always show tabs (placeholder auth)
             if environment.authState.isSignedIn {
-                TabNavigationView()
+                TabNavigationView(environment: environment)
             } else {
                 AuthPlaceholderView()
             }
@@ -67,6 +67,7 @@ struct AuthPlaceholderView: View {
 
 /// Main tab navigation shell
 struct TabNavigationView: View {
+    let environment: AppEnvironment
     @State private var showNewMatchSheet = false
     
     var body: some View {
@@ -98,7 +99,7 @@ struct TabNavigationView: View {
                 }
         }
         .sheet(isPresented: $showNewMatchSheet) {
-            NewMatchSheet()
+            NewMatchSheet(environment: environment)
         }
         .onAppear {
             // Set up center button action
