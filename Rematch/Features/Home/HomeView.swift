@@ -206,9 +206,9 @@ struct MatchRow: View {
         case .draw:
             return "Draw"
         case .coopWin:
-            "We won"
+            return "We won"
         case .coopLoss:
-            "We lost"
+            return "We lost"
         case .progress:
             if let label = match.result.progressLabel {
                 return label
@@ -216,7 +216,7 @@ struct MatchRow: View {
                 return "Progress: \(match.result.progressPercent ?? 0)%"
             }
         @unknown default:
-            "Unknown"
+            return "Unknown"
         }
     }
     

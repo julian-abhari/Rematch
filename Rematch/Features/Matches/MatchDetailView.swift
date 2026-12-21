@@ -39,9 +39,23 @@ struct MatchDetailView: View {
                             Text(gameTitle)
                                 .fontWeight(.medium)
                             if match.mode == .coop {
-                                BadgeView(text: "Co-op", color: .green)
+                                Text("Co-op")
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.green.opacity(0.2))
+                                    .foregroundColor(.green)
+                                    .cornerRadius(6)
                             } else {
-                                BadgeView(text: "Versus", color: .blue)
+                                Text("Versus")
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.blue.opacity(0.2))
+                                    .foregroundColor(.blue)
+                                    .cornerRadius(6)
                             }
                         }
                     }
@@ -225,18 +239,18 @@ struct MatchDetailView: View {
         case .win:
             if let winnerUids = match.result.winnerUids,
                winnerUids.contains(match.participantIds.first ?? "") {
-                "You Won!"
+                return "You Won!"
             } else {
-                "They Won"
+                return "They Won"
             }
         case .draw:
-            "It's a Draw!"
+            return "It's a Draw!"
         case .coopWin:
-            "We Won!"
+            return "We Won!"
         case .coopLoss:
-            "We Lost"
+            return "We Lost"
         case .progress:
-            "Progress Made"
+            return "Progress Made"
         }
     }
     
