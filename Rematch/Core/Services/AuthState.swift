@@ -48,29 +48,22 @@ final class AuthState {
     
     // MARK: - Sign in with Apple
     
-    /// Generate a secure nonce for Sign in with Apple
+    /// Generate a nonce for Sign in with Apple (random alphanumeric string)
     func generateNonce() -> String {
         let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         return String((0..<32).map { _ in letters.randomElement()! })
     }
     
-    /// Sign in with Apple (placeholder - requires full ASAuthorization flow)
-    /// This method generates a nonce that should be used in the full authorization flow
-    func signInWithAppleNonce() -> String {
-        return generateNonce()
+    /// Hash a nonce using SHA256 (required by Apple)
+    func hashNonce(_ nonce: String) -> String {
+        let hashedNonce = SHA256.hash(data: Data(nonce.utf8))
+        return hashedNonce.map { String(format: "%02x", $0) }.joined()
     }
     
-    /// Create a Firebase credential from Apple ID token and nonce (placeholder)
-    /// In production, this would be called after ASAuthorization completes
-    func createAppleCredential(token: String, rawNonce: String) -> OAuthCredential? {
-        // Hash the nonce using SHA256
-        let hashedNonce = SHA256.hash(data: Data(rawNonce.utf8))
-        let hashedNonceString = hashedNonce.map { String(format: "%02x", $0) }.joined()
-        
-        // Placeholder - returns nil until full ASAuthorization flow is implemented
-        // OAuthProvider.appleCredential(withIDToken: String, fullName: INPerson?, rawNonce: String)
-        print("Sign in with Apple credential creation requires full ASAuthorization flow")
-        return nil
+    /// Create a Firebase credential from Apple ID token and raw nonce
+    func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential {
+        let hashedNonce = hashNonce(rawNonce)
+        return OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: hashedNonce, fullName: nil)
     }
     
     // MARK: - Email/Password Auth

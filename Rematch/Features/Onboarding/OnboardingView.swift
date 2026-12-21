@@ -141,6 +141,22 @@ struct AuthView: View {
                     .foregroundColor(.accentColor)
             }
             
+            Divider()
+            
+            // Sign in with Apple button (placeholder - requires full ASAuthorizationController setup)
+            Button("Sign in with Apple") {
+                // TODO: Implement full ASAuthorizationController flow with nonce
+                // For now, this is a placeholder showing where the button would go
+                errorMessage = "Sign in with Apple: Full implementation requires ASAuthorizationController delegate setup"
+            }
+            .font(.headline)
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 16)
+            .background(Color.black)
+            .cornerRadius(12)
+            
             Spacer()
         }
         .padding()
