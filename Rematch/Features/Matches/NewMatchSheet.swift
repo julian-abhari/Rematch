@@ -36,23 +36,53 @@ struct NewMatchSheet: View {
     @State private var isLoadingFriends = true
     @State private var errorMessage: String?
     
+    // Save state to prevent double-tap
+    @State private var isSaving = false
+    @State private var savedCount = 0
+    
+    // Editing mode (optional)
+    let editingMatch: Match?
+    
+    init(environment: AppEnvironment, editing match: Match? = nil) {
+        self.environment = environment
+        self.editingMatch = match
+    }
+    
     var body: some View {
         NavigationStack {
             Form {
-                // Participants Section
+                // Participants Section - Friend picker with avatar chips
                 Section("Participants") {
                     Text("Me").fontWeight(.medium)
                     
-                    if let friend = selectedFriend {
-                        HStack {
-                            DinoAvatarView(config: friend.avatar, size: 30)
-                            Text(friend.displayName)
-                        }
+                    if friends.isEmpty && !isLoadingFriends {
+                        Text("No friends yet. Add a friend first!")
+                            .foregroundColor(.secondary)
                     } else {
-                        Button("Select Friend") {
-                            // TODO: Navigate to friend picker sheet
+                        // Horizontal scroll of friend avatar chips
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 12) {
+                                ForEach(friends) { friend in
+                                    FriendChip(
+                                        friend: friend,
+                                        isSelected: selectedFriend?.id == friend.id
+                                    ) {
+                                        withAnimation(.snappy) {
+                                            if selectedFriend?.id == friend.id {
+                                                selectedFriend = nil
+                                            } else {
+                                                selectedFriend = friend
+                                                // Default winner to me in versus mode
+                                                if mode == .versus && resultType == .win {
+                                                    winnerUids = [environment.authProvider.currentUserUid ?? ""]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 8)
                         }
-                        .foregroundColor(.accentColor)
                     }
                 }
                 
@@ -91,7 +121,7 @@ struct NewMatchSheet: View {
                     }
                 }
                 
-                // Result Section
+                // Result Section - Big tappable avatar winner buttons
                 Section("Result") {
                     if mode == .versus {
                         Picker("Outcome", selection: $resultType) {
@@ -99,16 +129,48 @@ struct NewMatchSheet: View {
                             Text("Draw").tag(MatchResult.Kind.draw)
                         }
                         
-                        if resultType == .win {
-                            Picker("Winner", selection: Binding(
-                                get: { winnerUids.first ?? "me" },
-                                set: { winnerUids = [$0] }
-                            )) {
-                                Text("You").tag("me")
-                                if let friend = selectedFriend {
-                                    Text(friend.displayName).tag("friend")
+                        if resultType == .win, let friend = selectedFriend {
+                            // Big tappable avatar buttons for winner selection
+                            HStack(spacing: 24) {
+                                // Me - Winner button
+                                Button {
+                                    withAnimation(.snappy) {
+                                        winnerUids = [myUid]
+                                        Haptics.impact()
+                                    }
+                                } label: {
+                                    VStack(spacing: 8) {
+                                        DinoAvatarView(
+                                            config: AvatarConfig(),
+                                            expression: winnerUids.contains(myUid) ? .smug : .determined,
+                                            size: 60
+                                        )
+                                        Text("You")
+                                            .fontWeight(.medium)
+                                    }
+                                }
+                                
+                                // Friend - Winner button
+                                Button {
+                                    withAnimation(.snappy) {
+                                        winnerUids = [friend.id]
+                                        Haptics.impact()
+                                    }
+                                } label: {
+                                    VStack(spacing: 8) {
+                                        DinoAvatarView(
+                                            config: friend.avatar,
+                                            expression: winnerUids.contains(friend.id) ? .smug : .determined,
+                                            size: 60
+                                        )
+                                        Text(friend.displayName)
+                                            .fontWeight(.medium)
+                                    }
                                 }
                             }
+                        } else if resultType == .win {
+                            Text("Select a friend first to choose the winner")
+                                .foregroundColor(.secondary)
                         }
                     } else {
                         // Co-op mode
@@ -206,12 +268,13 @@ struct NewMatchSheet: View {
                     }
                 }
                 
-                // Save Button
+                // Save Button - with isSaving guard to prevent double-tap
                 Section {
                     Button("Save Match") {
                         Task { await saveMatch() }
                     }
-                    .disabled(selectedFriend == nil)
+                    .disabled(selectedFriend == nil || isSaving)
+                    .primaryStyle()
                 }
                 
                 if let errorMessage = errorMessage {
@@ -253,6 +316,7 @@ struct NewMatchSheet: View {
                 let user = try await environment.userRepository.getUser(uid: myUid)
                 let friendUids = user.friendIds.filter { $0 != myUid }
                 
+                // Batch fetch friends (in real implementation, use whereField with chunked IDs)
                 var friendList: [User] = []
                 for uid in friendUids {
                     if let friend = try? await environment.userRepository.getUser(uid: uid) {
@@ -261,6 +325,20 @@ struct NewMatchSheet: View {
                 }
                 
                 friends = friendList
+                
+                // Default to most recent rival (first friend in list for now)
+                // In a real implementation, this would be the most recent match opponent
+                if friends.isEmpty {
+                    // No friends - select first available friend as placeholder
+                    selectedFriend = nil
+                } else if selectedFriend == nil {
+                    // Default to first friend (in production: most recent rival)
+                    selectedFriend = friends.first
+                    // Default winner to me in versus mode
+                    if mode == .versus && resultType == .win {
+                        winnerUids = [myUid]
+                    }
+                }
             } catch {
                 errorMessage = "Failed to load friends"
             }
@@ -278,6 +356,12 @@ struct NewMatchSheet: View {
             return
         }
         
+        // Prevent double-tap
+        guard !isSaving else { return }
+        isSaving = true
+        
+        defer { isSaving = false }
+        
         let participantIds = [myUid, friend.id]
         
         // Build participants with scores
@@ -291,13 +375,13 @@ struct NewMatchSheet: View {
             participants.append(Participant(uid: friend.id, score: nil))
         }
         
-        // Build winnerUids based on result
+        // Build winnerUids based on result - use REAL uids, not "me"/"friend" strings
         var winnerUids: [String]? = nil
         if mode == .versus {
             if resultType == .win && !self.winnerUids.isEmpty {
                 winnerUids = self.winnerUids
             } else if resultType == .win {
-                winnerUids = ["me"] // Default to me if not specified
+                winnerUids = [myUid] // Default to my real uid
             }
         } else {
             if resultType == .coopWin || resultType == .coopLoss {
@@ -313,7 +397,7 @@ struct NewMatchSheet: View {
         )
         
         let newMatch = Match(
-            id: "", // Will be set by Firestore
+            id: "", // Will be set by Firestore (auto-id)
             participantIds: participantIds,
             participants: participants,
             gameId: selectedGameId,
@@ -334,6 +418,12 @@ struct NewMatchSheet: View {
             // TODO(integration): tournament transaction - when Agent 3 delivers, wrap match creation
             // in a Firestore transaction that updates tournament standings and participant stats
             try await environment.matchRepository.createMatch(newMatch)
+            
+            // Success haptic
+            Haptics.success()
+            
+            savedCount += 1 // Trigger success feedback
+            
             dismiss()
         } catch {
             errorMessage = "Failed to save match: \(error.localizedDescription)"
@@ -342,6 +432,36 @@ struct NewMatchSheet: View {
 }
 
 // MARK: - Preview
+
+// MARK: - Friend Chip Component
+
+/// Horizontal avatar chip for friend selection
+struct FriendChip: View {
+    let friend: User
+    let isSelected: Bool
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                DinoAvatarView(
+                    config: friend.avatar,
+                    size: 50,
+                    expression: isSelected ? .happy : .neutral
+                )
+                Text(friend.displayName)
+                    .font(.caption)
+                    .fontWeight(isSelected ? .bold : .medium)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
+            )
+        }
+    }
+}
 
 #Preview {
     NewMatchSheet(environment: AppEnvironment(useInMemory: true))
