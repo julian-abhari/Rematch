@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct GamesView: View {
+    let environment: AppEnvironment
     @State private var searchText = ""
     
     var body: some View {
@@ -78,5 +79,5 @@ struct ModeBadge: View {
 }
 
 #Preview {
-    GamesView()
+    GamesView(environment: AppEnvironment(useInMemory: true))
 }

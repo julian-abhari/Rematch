@@ -8,6 +8,7 @@
 import SwiftUI
 
 struct TournamentsView: View {
+    let environment: AppEnvironment
     @State private var selectedSegment = 0
     
     var body: some View {
@@ -98,5 +99,5 @@ struct TournamentCardPreview: View {
 }
 
 #Preview("Ongoing") {
-    TournamentsView()
+    TournamentsView(environment: AppEnvironment(useInMemory: true))
 }
