@@ -2,7 +2,7 @@
 //  GamesView.swift
 //  Rematch
 //
-//  Games tab - My Games list with catalog search
+//  Games tab - My Games list with catalog search and premium styling
 //
 
 import SwiftUI
@@ -17,7 +17,7 @@ struct GamesView: View {
     @State private var selectedGame: Game? = nil
     
     struct GameWithRecord: Identifiable, Equatable {
-        let id: String  // B19 fix: Use game.id instead of UUID() to prevent flicker
+        let id: String  // Use game.id instead of UUID() to prevent flicker
         var game: Game
         var record: String?
         
@@ -27,13 +27,12 @@ struct GamesView: View {
     }
     
     var body: some View {
-        // B11 fix: NavigationStack always present (not just in non-empty branch)
         NavigationStack {
             Group {
                 if isLoading {
                     ProgressView("Loading games...")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if myGames.isEmpty {
+                } else if myGames.isEmpty && catalogGames.isEmpty {
                     ContentUnavailableView(
                         "No Games Yet",
                         systemImage: "gamecontroller",
@@ -41,44 +40,85 @@ struct GamesView: View {
                     )
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: Theme.spacingLG) {
                             // My Games section
-                            Text("My Games")
-                                .font(.title2)
-                                .fontWeight(.semibold)
+                            if !myGames.isEmpty {
+                                Text("My Games")
+                                    .font(.title2)
+                                    .fontWeight(.semibold)
+                                
+                                LazyVGrid(columns: [
+                                    GridItem(.flexible()),
+                                    GridItem(.flexible())
+                                ], spacing: Theme.spacingLG) {
+                                    ForEach(myGames) { gameWithRecord in
+                                        GameCard(
+                                            game: gameWithRecord.game,
+                                            record: gameWithRecord.record
+                                        ) {
+                                            selectedGame = gameWithRecord.game
+                                        }
+                                    }
+                                }
+                            }
                             
-                            LazyVGrid(columns: [
-                                GridItem(.flexible()),
-                                GridItem(.flexible())
-                            ], spacing: 16) {
-                                ForEach(myGames) { gameWithRecord in
-                                    GameCard(
-                                        game: gameWithRecord.game,
-                                        record: gameWithRecord.record
-                                    ) {
-                                        selectedGame = gameWithRecord.game
+                            // Search results section (catalog games)
+                            if !searchText.isEmpty {
+                                Text("Catalog Results")
+                                    .font(.title2)
+                                    .fontWeight(.semibold)
+                                    .padding(.top, Theme.spacingLG)
+                                
+                                if catalogGames.isEmpty {
+                                    ContentUnavailableView(
+                                        "No Results",
+                                        systemImage: "magnifyingglass",
+                                        description: Text("No games found matching \"\(searchText)\"")
+                                    )
+                                } else {
+                                    VStack(spacing: Theme.spacingSM) {
+                                        ForEach(catalogGames, id: \.id) { game in
+                                            HStack {
+                                                Text(game.title)
+                                                    .font(.headline)
+                                                
+                                                Spacer()
+                                                
+                                                Button {
+                                                    addToLibrary(game: game)
+                                                } label: {
+                                                    Label("Add", systemImage: "plus.circle")
+                                                        .labelStyle(.iconOnly)
+                                                }
+                                                .buttonStyle(PlainButtonStyle())
+                                            }
+                                            .padding(.vertical, Theme.spacingXS)
+                                            .padding(.horizontal, Theme.spacingSM)
+                                            .background(Theme.cardBackground)
+                                            .clipShape(Theme.cardShape)
+                                        }
                                     }
                                 }
                             }
                         }
-                        .padding()
+                        .padding(.horizontal, Theme.spacingLG)
                     }
                 }
             }
             .navigationTitle("Games")
+            .navigationBarTitleDisplayMode(.large)
             .searchable(text: $searchText, prompt: "Search catalog")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         showingAddGame = true
+                        Haptics.impactMedium()
                     } label: {
-                        // B53 fix: Add accessibility label for VoiceOver
                         Label("Add Game", systemImage: "plus")
                     }
                 }
             }
             .sheet(isPresented: $showingAddGame) {
-                // B33 fix: Wrap in NavigationStack for proper title and Cancel button
                 NavigationStack {
                     AddGameView { game in
                         // Refresh the list after adding
@@ -92,7 +132,7 @@ struct GamesView: View {
                 GameDetailView(game: game)
             }
             .task(id: searchText) {
-                // B30 fix: Debounce search with task id and cancellation
+                // Debounce search with task id and cancellation
                 try? await Task.sleep(for: .milliseconds(250))
                 if !searchText.isEmpty {
                     await searchCatalog(query: searchText)
@@ -102,6 +142,21 @@ struct GamesView: View {
             }
             .task {
                 await loadMyGames()
+            }
+        }
+    }
+    
+    private func addToLibrary(game: Game) {
+        Task {
+            let uid = environment.authProvider.currentUserUid ?? "demo_user"
+            do {
+                try await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
+                Haptics.success()
+                // Refresh to show the added game
+                await loadMyGames()
+            } catch {
+                print("Failed to add to library: \(error)")
+                Haptics.error()
             }
         }
     }

@@ -2,7 +2,7 @@
 //  GameDetailView.swift
 //  Rematch
 //
-//  Game detail view with house rules and match history
+//  Game detail view with house rules, match history, and "Log Match" action
 //
 
 import SwiftUI
@@ -10,6 +10,8 @@ import SwiftUI
 struct GameDetailView: View {
     let game: Game
     var matchRepository: MatchRepository?
+    
+    @EnvironmentObject var environment: AppEnvironment
     
     @State private var houseRules: String = ""
     @State private var isEditingHouseRules = false
@@ -20,7 +22,7 @@ struct GameDetailView: View {
     @State private var latestProgress: String? = nil
     
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var appEnv = AppEnvironment(useInMemory: true)
+    @State private var showNewMatchSheet = false
     
     init(game: Game, matchRepository: MatchRepository? = nil) {
         self.game = game
@@ -29,29 +31,35 @@ struct GameDetailView: View {
     
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Cover image placeholder
-                ZStack {
+            VStack(alignment: .leading, spacing: Theme.spacingLG) {
+                // Cover image with MediaThumb component
+                if let coverPath = game.coverPhotoPath {
+                    MediaThumb(
+                        path: coverPath,
+                        type: .photo,
+                        size: CGSize(width: UIScreen.main.bounds.width - Theme.spacingLG * 2, height: 180)
+                    )
+                } else {
+                    // Placeholder with proper styling
                     Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(height: 150)
-                        .cornerRadius(12)
-                    
-                    if game.coverPhotoPath != nil {
-                        // Would load image here
-                        Text("Cover Photo")
-                            .foregroundColor(.secondary)
-                    }
+                        .fill(Theme.cardBackground)
+                        .frame(width: UIScreen.main.bounds.width - Theme.spacingLG * 2, height: 180)
+                        .clipShape(Theme.cardShape)
+                        .overlay {
+                            Image(systemName: "photo")
+                                .font(.title2)
+                                .foregroundColor(.secondary)
+                        }
                 }
                 
                 // Title and mode
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Theme.spacingSM) {
                     Text(game.title)
-                        .font(.title)
-                        .fontWeight(.bold)
+                        .font(Theme.titleStyle())
                     
                     HStack {
-                        ModeBadge(mode: game.mode)
+                        Text(game.mode.displayName)
+                            .rematchModeBadge(mode: game.mode)
                         
                         Text(game.kind.displayName)
                             .font(.caption)
@@ -83,36 +91,44 @@ struct GameDetailView: View {
                     Text("Match History")
                         .font(.title3)
                         .fontWeight(.semibold)
-                        .padding(.top, 8)
+                        .padding(.top, Theme.spacingSM)
                     
                     ForEach(matches) { match in
                         MatchSummaryRow(match: match)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, Theme.spacingXS)
                     }
                 } else {
-                    EmptyStateView(
-                        title: "No matches yet",
-                        message: "No matches recorded for this game"
+                    ContentUnavailableView(
+                        "No Matches Yet",
+                        systemImage: "list.bullet.clipboard",
+                        description: Text("Log your first match for \(game.title)")
                     )
                 }
                 
-                // Co-op placeholder for Agent 3
-                if game.mode == .coop {
-                    CoopProgressPlaceholder()
-                }
-                
                 // Bottom padding
-                Color.clear.frame(height: 20)
+                Color.clear.frame(height: Theme.spacingXL * 2)
             }
-            .padding()
+            .padding(.horizontal, Theme.spacingLG)
         }
-        .navigationTitle("Game Details")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(game.title)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Log Match") {
-                    // TODO: Navigate to new match sheet with this game pre-selected
+                Button {
+                    showNewMatchSheet = true
+                    Haptics.impactMedium()
+                } label: {
+                    Label("Log Match", systemImage: "plus")
                 }
+            }
+        }
+        .sheet(isPresented: $showNewMatchSheet) {
+            NavigationStack {
+                NewMatchSheet(
+                    environment: environment,
+                    selectedGameId: game.id,
+                    selectedGameTitle: game.title
+                )
             }
         }
         .task {
@@ -123,31 +139,22 @@ struct GameDetailView: View {
     private func loadData() async {
         isLoading = true
         
+        let uid = environment.authProvider.currentUserUid ?? "demo_user"
+        
         // Load house rules from user's library
-        if let uid = appEnv.authProvider.currentUserUid {
-            do {
-                let repo = appEnv.gameRepository
-                houseRules = try await repo.getHouseRules(uid: uid, gameId: game.id) ?? ""
-                
-                // Check if in library
-                let isInLibrary = try await repo.isInLibrary(uid: uid, gameId: game.id)
-                if !isInLibrary {
-                    // Add to library automatically
-                    try await repo.addToLibrary(uid: uid, gameId: game.id)
-                }
-            } catch {
-                print("Failed to load house rules: \(error)")
-            }
+        do {
+            houseRules = try await environment.gameRepository.getHouseRules(uid: uid, gameId: game.id) ?? ""
+        } catch {
+            print("Failed to load house rules: \(error)")
         }
         
-        // Load matches for this game (would use matchRepository in real implementation)
-        if let repo = matchRepository {
-            do {
-                matches = try await repo.getMatches(for: appEnv.authProvider.currentUserUid ?? "", gameId: game.id)
-                calculateStats()
-            } catch {
-                print("Failed to load matches: \(error)")
-            }
+        // Load matches for this game using the injected matchRepository or environment's
+        let repo = matchRepository ?? environment.matchRepository
+        do {
+            matches = try await repo.getMatches(for: uid, gameId: game.id)
+            calculateStats()
+        } catch {
+            print("Failed to load matches: \(error)")
         }
         
         isLoading = false
@@ -160,11 +167,19 @@ struct GameDetailView: View {
         var coopLosses = 0
         var latestProgressLabel: String? = nil
         
+        let uid = environment.authProvider.currentUserUid ?? "demo_user"
+        
         for match in matches {
+            guard match.gameId == game.id else { continue }
+            
             switch match.result.type {
             case .win:
-                if match.participantIds.contains(appEnv.authProvider.currentUserUid ?? "") {
+                // Check if user won using winnerUids (correct logic)
+                if let winnerUids = match.result.winnerUids, winnerUids.contains(uid) {
                     wins += 1
+                } else if match.participantIds.contains(uid) && match.mode == .versus {
+                    // User participated but didn't win (loss)
+                    losses += 1
                 }
             case .draw:
                 break
@@ -173,7 +188,7 @@ struct GameDetailView: View {
             case .coopLoss:
                 coopLosses += 1
             case .progress:
-                coopWins += 1 // Progress counts as win for co-op
+                coopWins += 1 // Progress counts as win for co-op stats
                 latestProgressLabel = match.result.progressLabel
             }
         }
@@ -185,16 +200,15 @@ struct GameDetailView: View {
     
     private func saveHouseRules(_ rules: String) {
         Task {
-            if let uid = appEnv.authProvider.currentUserUid {
-                do {
-                    try await appEnv.gameRepository.updateHouseRules(
-                        uid: uid,
-                        gameId: game.id,
-                        houseRules: rules.isEmpty ? nil : rules
-                    )
-                } catch {
-                    print("Failed to save house rules: \(error)")
-                }
+            let uid = environment.authProvider.currentUserUid ?? "demo_user"
+            do {
+                try await environment.gameRepository.updateHouseRules(
+                    uid: uid,
+                    gameId: game.id,
+                    houseRules: rules.isEmpty ? nil : rules
+                )
+            } catch {
+                print("Failed to save house rules: \(error)")
             }
         }
     }

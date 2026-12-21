@@ -12,6 +12,10 @@ struct NewMatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let environment: AppEnvironment
     
+    // Optional pre-selected game (for "Log Match" from GameDetailView)
+    var selectedGameIdParam: String? = nil
+    var selectedGameTitleParam: String? = nil
+    
     @State private var selectedFriend: User?
     @State private var mode: GameMode = .versus
     @State private var resultType: MatchResult.Kind = .win
@@ -25,8 +29,8 @@ struct NewMatchSheet: View {
     
     // Placeholders for Agent 2/3 features
     @State private var showGamePicker = false
-    @State private var selectedGameId: String? = nil
-    @State private var selectedGameTitle: String? = nil
+    @State private var selectedGameIdLocal: String? = nil
+    @State private var selectedGameTitleLocal: String? = nil
     @State private var showMediaPicker = false
     @State private var mediaPaths: [String] = []
     @State private var showTournamentToggle = false
@@ -35,6 +39,15 @@ struct NewMatchSheet: View {
     @State private var friends: [User] = []
     @State private var isLoadingFriends = true
     @State private var errorMessage: String?
+    
+    init(environment: AppEnvironment, selectedGameId: String? = nil, selectedGameTitle: String? = nil) {
+        self.environment = environment
+        self.selectedGameIdParam = selectedGameId
+        self.selectedGameTitleParam = selectedGameTitle
+        
+        _selectedGameIdLocal = State(initialValue: selectedGameId)
+        _selectedGameTitleLocal = State(initialValue: selectedGameTitle)
+    }
     
     var body: some View {
         NavigationStack {
@@ -56,9 +69,9 @@ struct NewMatchSheet: View {
                     }
                 }
                 
-                // Game Section (Agent 2 placeholder)
+                // Game Section (Agent 2 integration)
                 Section("Game") {
-                    if let title = selectedGameTitle {
+                    if let title = selectedGameTitleLocal {
                         HStack {
                             Text(title)
                                 .fontWeight(.medium)
@@ -74,12 +87,18 @@ struct NewMatchSheet: View {
                         }
                         .foregroundColor(.accentColor)
                     }
-                    
-                    // TODO(integration): GamePicker from Agent 2
-                    if showGamePicker {
-                        Text("// TODO(integration): GamePicker sheet")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                }
+                .sheet(isPresented: $showGamePicker) {
+                    NavigationStack {
+                        GamePicker(selection: Binding(
+                            get: { selectedGameIdLocal.flatMap { id in
+                                Game(id: id, title: selectedGameTitleLocal ?? "", kind: .video, mode: .versus, createdBy: "")
+                            } },
+                            set: { game in
+                                selectedGameIdLocal = game?.id
+                                selectedGameTitleLocal = game?.title
+                            }
+                        ), mode: mode)
                     }
                 }
                 
@@ -316,12 +335,12 @@ struct NewMatchSheet: View {
             id: "", // Will be set by Firestore
             participantIds: participantIds,
             participants: participants,
-            gameId: selectedGameId,
-            gameTitle: selectedGameTitle,
+            gameId: selectedGameIdLocal,
+            gameTitle: selectedGameTitleLocal,
             mode: mode,
             result: matchResult,
             description: descriptionText.isEmpty ? nil : descriptionText,
-            media: [], // TODO: Add media paths when Agent 2 delivers MediaPicker
+            media: mediaPaths, // Use actual media paths when picker is integrated
             tournamentId: selectedTournamentId, // TODO(integration): Tournament from Agent 3
             tournamentRound: nil,
             playedAt: playedAt,

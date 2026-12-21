@@ -2,16 +2,16 @@
 //  MediaThumb.swift
 //  Rematch
 //
-//  Thumbnail component for media items
+//  Thumbnail component for media items with cached image pipeline
 //
 
 import SwiftUI
-import FirebaseStorage
 
 struct MediaThumb: View {
     let path: String
     let type: MediaType
-    var placeholder: Color = .secondary.opacity(0.3)
+    var size: CGSize = .init(width: 200, height: 150)
+    var onTap: (() -> Void)? = nil
     
     @State private var image: UIImage?
     @State private var isLoading = true
@@ -22,37 +22,50 @@ struct MediaThumb: View {
         case video
     }
     
-    init(path: String, type: MediaType) {
+    init(path: String, type: MediaType, size: CGSize = .init(width: 200, height: 150), onTap: (() -> Void)? = nil) {
         self.path = path
         self.type = type
+        self.size = size
+        self.onTap = onTap
     }
     
     var body: some View {
-        ZStack {
-            // Placeholder
-            Rectangle()
-                .fill(placeholder)
-                .frame(minWidth: 50, minHeight: 50)
-            
-            if let image = image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if isLoading {
-                ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle(tint: .primary))
-            }
-            
-            // Video indicator
-            if type == .video {
-                VStack {
-                    Image(systemName: "play.circle.fill")
-                        .font(.title2)
-                        .foregroundColor(.white)
-                        .shadow(radius: 2)
+        Button(action: {
+            onTap?()
+            Haptics.impactLight()
+        }) {
+            ZStack {
+                // Placeholder with card styling
+                Rectangle()
+                    .fill(Theme.cardBackground)
+                    .frame(width: size.width, height: size.height)
+                    .clipShape(Theme.cardShape)
+                
+                if let uiImage = image {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(Theme.cardShape)
+                } else if isLoading {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .primary))
+                        .tint(.secondary)
+                }
+                
+                // Video indicator overlay
+                if type == .video {
+                    VStack {
+                        Image(systemName: "play.circle.fill")
+                            .font(.title2)
+                            .foregroundColor(.white)
+                            .shadow(radius: 3)
+                    }
                 }
             }
         }
+        .buttonStyle(PlainButtonStyle())
+        .accessibilityLabel(type == .video ? "Video thumbnail, double-tap to view" : "Photo thumbnail, double-tap to view")
         .task {
             await loadImage()
         }
@@ -62,33 +75,26 @@ struct MediaThumb: View {
         isLoading = true
         error = nil
         
-        let storageRef = Storage.storage().reference().child(path)
+        // Use thumbnail path for videos (base path + "_thumb.jpg")
+        let thumbPath = type == .video ? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg") : path
         
         do {
-            // Get download URL first
-            let url = try await storageRef.downloadURL()
+            // Use shared image pipeline with downsampling
+            let uiImage = try await ImagePipeline.shared.loadImage(
+                from: thumbPath,
+                size: CGSize(width: size.width * 2, height: size.height * 2)
+            )
             
-            // Download image data with max size 5MB
-            let data = try await storageRef.data(maxSize: 5 * 1024 * 1024)
-            
-            if let uiImage = UIImage(data: data) {
+            await MainActor.run {
                 self.image = uiImage
-            } else {
-                throw MediaThumbError.invalidImageData
+                isLoading = false
             }
         } catch {
-            self.error = error
+            await MainActor.run {
+                self.error = error
+                isLoading = false
+            }
         }
-        
-        isLoading = false
-    }
-}
-
-enum MediaThumbError: LocalizedError {
-    case invalidImageData
-    
-    var errorDescription: String? {
-        "Invalid image data"
     }
 }
 
@@ -98,11 +104,20 @@ enum MediaThumbError: LocalizedError {
 }
 
 #Preview("Video") {
-    MediaThumb(path: "matches/test-match/media1.jpg", type: .video)
+    MediaThumb(path: "matches/test-match/media1.mp4", type: .video)
         .frame(width: 200, height: 150)
 }
 
 #Preview("Loading") {
     MediaThumb(path: "games/loading/cover.jpg", type: .photo)
         .frame(width: 200, height: 150)
+}
+
+#Preview("With Tap Action") {
+    MediaThumb(
+        path: "games/test-game/cover.jpg",
+        type: .photo,
+        onTap: { print("Tapped!") }
+    )
+    .frame(width: 200, height: 150)
 }

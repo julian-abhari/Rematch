@@ -9,6 +9,8 @@ import SwiftUI
 import PhotosUI
 
 struct AddGameView: View {
+    @EnvironmentObject var environment: AppEnvironment
+    
     @State private var title = ""
     @State private var selectedKind: GameKind = .video
     @State private var selectedMode: GameMode = .versus
@@ -17,7 +19,6 @@ struct AddGameView: View {
     @State private var isSubmitting = false
     
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var appEnv = AppEnvironment(useInMemory: true)
     
     let onSave: ((Game) -> Void)?
     
@@ -30,7 +31,8 @@ struct AddGameView: View {
             Section("Game Details") {
                 TextField("Title (required)", text: $title)
                     .textContentType(.none)
-                    .autocapitalization(.words)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
                 
                 Picker("Type", selection: $selectedKind) {
                     Text("Video Game").tag(GameKind.video)
@@ -50,7 +52,7 @@ struct AddGameView: View {
                             .resizable()
                             .scaledToFill()
                             .frame(height: 150)
-                            .cornerRadius(8)
+                            .clipShape(Theme.cardShape)
                     } else {
                         Label("Choose Photo", systemImage: "photo.on.rectangle")
                     }
@@ -64,7 +66,7 @@ struct AddGameView: View {
                     Text("Add Game")
                         .frame(maxWidth: .infinity)
                 }
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
+                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
                 .opacity(isSubmitting ? 0.6 : 1.0)
             }
         }
@@ -99,17 +101,17 @@ struct AddGameView: View {
     }
     
     private func submitGame() {
-        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         
         isSubmitting = true
         
         Task {
-            let uid = appEnv.authProvider.currentUserUid ?? "anonymous"
+            let uid = environment.authProvider.currentUserUid ?? "demo_user"
             
             do {
                 // Create the game in the global catalog
-                var game = try await appEnv.gameRepository.getOrCreateGame(
-                    title: title.trimmingCharacters(in: .whitespaces),
+                var game = try await environment.gameRepository.getOrCreateGame(
+                    title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                     kind: selectedKind,
                     mode: selectedMode,
                     createdBy: uid
@@ -122,13 +124,13 @@ struct AddGameView: View {
                     }
                     
                     do {
-                        let coverPath = try await appEnv.storageService.uploadGameCover(
+                        let coverPath = try await environment.storageService.uploadGameCover(
                             image: image,
                             gameId: game.id
                         )
                         
                         // B8 fix: Update the game with cover path after successful upload
-                        try await appEnv.gameRepository.setCoverPath(gameId: game.id, path: coverPath)
+                        try await environment.gameRepository.setCoverPath(gameId: game.id, path: coverPath)
                         
                         // Update local game object to reflect the new cover path
                         game.coverPhotoPath = coverPath
@@ -143,11 +145,13 @@ struct AddGameView: View {
                         onSave(game)
                     }
                     
+                    Haptics.success()
                     dismiss()
                 }
             } catch {
                 await MainActor.run {
                     print("Failed to create game: \(error)")
+                    Haptics.error()
                     isSubmitting = false
                 }
             }
