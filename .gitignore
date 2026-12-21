@@ -15,3 +15,6 @@ DerivedData/
 # Secrets
 .env
 *.xcconfig.local
+
+# Firebase config (contains project keys; copy into worktrees manually)
+GoogleService-Info.plist
