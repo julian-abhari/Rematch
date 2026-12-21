@@ -18,123 +18,129 @@ final class TournamentMatchCoordinator {
     
     init() {}
     
-    /// Call this from the match save path to update tournament state in a single transaction.
+    /// Call this from the match save/edit/delete path to update tournament state.
     /// This is IDEMPOTENT: calling it multiple times with the same match produces the same result.
+    /// 
+    /// DESIGN: Query for matches happens OUTSIDE the transaction (client SDK doesn't allow queries inside).
+    /// We compute tournament state from ALL counted matches, then do a simple document update inside.
     /// - Parameters:
-    ///   - match: The match being saved
-    ///   - isDelete: Whether this is a delete operation (for recompute)
+    ///   - match: The match being saved/deleted
+    ///   - isDelete: Whether this is a delete operation (for recompute logic)
     /// - Returns: The updated tournament if match belongs to a tournament, nil otherwise
     func updateTournamentOnMatchChange(
         match: Match,
         isDelete: Bool = false
     ) async throws -> Tournament? {
         guard let tournamentId = match.tournamentId,
-              let gameId = match.gameId else {
+              let gameId = match.gameId,
+              TournamentEngine.isCountedResult(match.result),
+              let round = match.tournamentRound else {
             return nil
         }
         
-        // Fetch all counted matches for this tournament round to compute state from scratch
-        let allMatchesForRound = try await db.collection("matches")
+        // STEP 1: OUTSIDE transaction - Fetch ALL counted matches for this tournament round
+        // This is allowed (queries work outside transactions)
+        let allMatchesSnapshot = try await db.collection("matches")
             .whereField("tournamentId", isEqualTo: tournamentId)
-            .whereField("tournamentRound", isEqualTo: match.tournamentRound ?? 1)
+            .whereField("tournamentRound", isEqualTo: round)
             .getDocuments()
         
-        let matches = allMatchesForRound.documents.compactMap { document -> Match? in
-            // Decode match to check if it's counted
-            guard let data = document.data(),
-                  let resultDict = data["result"] as? [String: Any],
+        // Compute which games are covered from ALL counted matches (idempotent)
+        let coveredFromMatches = Set(allMatchesSnapshot.documents.compactMap { document -> String? in
+            guard let d = document.data(),
+                  let resultDict = d["result"] as? [String: Any],
                   let typeRaw = resultDict["type"] as? String,
-                  let resultType = MatchResult.Kind(rawValue: typeRaw) else {
-                return nil
-            }
-            
-            // Only include counted results
-            guard TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)) else {
-                return nil
-            }
-            
-            // Reconstruct minimal match for coveredGameIds computation
-            return Match(
-                id: document.documentID,
-                participantIds: data["participantIds"] as? [String] ?? [],
-                participants: [],
-                gameId: data["gameId"] as? String,
-                gameTitle: data["gameTitle"] as? String,
-                mode: GameMode(rawValue: data["mode"] as? String ?? "versus") ?? .versus,
-                result: MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil),
-                createdBy: "",
-                createdAt: Date()
-            )
-        }
+                  let resultType = MatchResult.Kind(rawValue: typeRaw),
+                  TournamentEngine.isCountedResult(MatchResult(type: resultType, winnerUids: nil, progressPercent: nil, progressLabel: nil)),
+                  let gid = d["gameId"] as? String else { return nil }
+            return gid
+        })
         
-        // Get current tournament state
+        // STEP 2: Get current tournament state
         let tournamentRef = db.collection("tournaments").document(tournamentId)
         let tournamentDoc = try await tournamentRef.getDocument()
         
         guard tournamentDoc.exists,
               let data = tournamentDoc.data(),
-              var tournament = try? decodeTournament(data) else {
+              var tournament = try? decodeTournament(data, documentId: tournamentDoc.documentID) else {
             return nil
         }
         
-        // Compute coveredGameIds from ALL counted matches (idempotent)
-        let coveredFromMatches = Set(matches.compactMap { $0.gameId })
-        let newCoveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }
-        
-        // Check if anything changed
+        // STEP 3: Compute new state purely (idempotent - always derives from current matches)
         let oldCoveredGameIds = tournament.coveredGameIds
         let oldStatus = tournament.status
         
-        // Update coveredGameIds
-        tournament.coveredGameIds = newCoveredGameIds.sorted()
+        // Update coveredGameIds from ALL counted matches (idempotent recompute)
+        tournament.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
         
-        // Check if tournament should complete
+        // Check if tournament should complete or revert
         let allGamesCovered = tournament.gameIds.allSatisfy { tournament.coveredGameIds.contains($0) }
         var wasCompleted = false
         
         if allGamesCovered && tournament.status == .ongoing {
+            // Tournament just completed
             tournament.status = .completed
             tournament.completedAt = Date()
             wasCompleted = true
             
-            // Add history entry (use last match result for winner info)
-            if let lastMatch = matches.last {
-                let winnerUids: [String]? = switch lastMatch.result.type {
-                case .win: lastMatch.result.winnerUids
-                case .draw: nil
-                case .coopWin: nil
-                case .coopLoss: nil
-                case .progress: nil
-                }
-                
-                let historyEntry = TournamentHistoryEntry(
-                    round: tournament.round,
-                    completedAt: Date(),
-                    winnerUids: winnerUids
-                )
-                tournament.history.append(historyEntry)
+            // Add history entry with winner info from the match being saved
+            let winnerUids: [String]? = switch match.result.type {
+            case .win: match.result.winnerUids
+            case .draw, .coopWin, .coopLoss, .progress: nil
             }
-        } else if !allGamesCovered && tournament.status == .completed {
-            // If we're deleting and now games are uncovered, revert to ongoing
-            if isDelete {
-                tournament.status = .ongoing
-                tournament.completedAt = nil
-                if !tournament.history.isEmpty {
-                    tournament.history.removeLast()
-                }
+            
+            let historyEntry = TournamentHistoryEntry(
+                round: tournament.round,
+                completedAt: Date(),
+                winnerUids: winnerUids
+            )
+            tournament.history.append(historyEntry)
+            
+        } else if !allGamesCovered && tournament.status == .completed && isDelete {
+            // If deleting a match uncovered games, revert to ongoing
+            tournament.status = .ongoing
+            tournament.completedAt = nil
+            if !tournament.history.isEmpty {
+                tournament.history.removeLast()
             }
         }
         
-        // Only write if something changed (idempotent)
+        // STEP 4: INSIDE transaction - Just update the document (no queries allowed inside)
+        // This is safe: client SDK allows getDocument and setData/updateData in transactions
         if oldCoveredGameIds != tournament.coveredGameIds || oldStatus != tournament.status {
-            try await updateTournamentDocument(tournamentRef, tournament)
-            
-            // Handle recurring re-arm if completed (only on completion, not on re-compute)
-            if wasCompleted && tournament.recurrence != .none {
-                let nextRound = TournamentEngine.rearmRecurringTournament(tournament)
-                try await db.collection("tournaments")
-                    .document(nextRound.id)
-                    .setData(toFirestore(nextRound))
+            try await db.runTransaction { transaction, errorPointer in
+                // Get the current document (allowed inside transaction)
+                let currentDoc = try? transaction.getDocument(tournamentRef)
+                
+                // Check if anything actually changed on the server (optimistic concurrency)
+                if let currentDoc = currentDoc,
+                   let currentData = currentDoc.data(),
+                   let currentCovered = currentData["coveredGameIds"] as? [String],
+                   let currentStatus = currentData["status"] as? String,
+                   currentCovered.sorted() == tournament.coveredGameIds.sorted() &&
+                   currentStatus == tournament.status.rawValue {
+                    // No change needed - someone else already made this update (idempotent)
+                    return
+                }
+                
+                // Write the updated tournament data
+                var tournamentData = try? self.encodeTournament(tournament)
+                guard var tournamentData = tournamentData else {
+                    errorPointer?.pointee = NSError(domain: "TournamentMatchCoordinator", code: 500, userInfo: [NSLocalizedDescriptionKey: "Failed to encode tournament"])
+                    return
+                }
+                tournamentData["id"] = tournament.id.isEmpty ? tournamentRef.documentID : tournament.id
+                transaction.setData(tournamentData, forDocument: tournamentRef)
+                
+                // Handle recurring re-arm if just completed (only on completion, not on re-compute)
+                if wasCompleted && tournament.recurrence != .none {
+                    let nextRound = TournamentEngine.rearmRecurringTournament(tournament)
+                    var nextData = try? self.encodeTournament(nextRound)
+                    guard var nextData = nextData else { return }
+                    nextData["id"] = nextRound.id
+                    let nextRef = self.db.collection("tournaments").document(nextRound.id)
+                    transaction.setData(nextData, forDocument: nextRef)
+                }
             }
         }
         
@@ -142,7 +148,7 @@ final class TournamentMatchCoordinator {
     }
     
     /// Decode tournament from Firestore data (uses document ID)
-    private func decodeTournament(_ data: [String: Any]) throws -> Tournament {
+    private func decodeTournament(_ data: [String: Any], documentId: String) throws -> Tournament {
         let participantIds = data["participantIds"] as? [String] ?? []
         let title = data["title"] as? String ?? ""
         let gameIds = data["gameIds"] as? [String] ?? []
@@ -187,7 +193,7 @@ final class TournamentMatchCoordinator {
         }
         
         return Tournament(
-            id: "",  // Caller should set this from document.documentID
+            id: documentId,  // Use the actual document ID
             participantIds: participantIds,
             title: title,
             gameIds: gameIds,
@@ -204,7 +210,7 @@ final class TournamentMatchCoordinator {
     }
     
     /// Encode tournament to Firestore dictionary
-    private func toFirestore(_ tournament: Tournament) -> [String: Any] {
+    private func encodeTournament(_ tournament: Tournament) throws -> [String: Any] {
         var data: [String: Any] = [
             "participantIds": tournament.participantIds,
             "title": tournament.title,
@@ -248,12 +254,5 @@ final class TournamentMatchCoordinator {
         
         return data
     }
-    
-    /// Update tournament document (full overwrite for consistency)
-    private func updateTournamentDocument(_ ref: DocumentReference, _ tournament: Tournament) async throws {
-        var data = toFirestore(tournament)
-        // Preserve the document ID in the data
-        data["id"] = tournament.id.isEmpty ? ref.documentID : tournament.id
-        try await ref.setData(data)
-    }
+
 }

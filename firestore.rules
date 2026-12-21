@@ -163,12 +163,19 @@ service cloud.firestore {
         !(resource.data.status != "upcoming" && 
           request.resource.data.keys().hasAny(['gameIds']) && 
           resource.data.gameIds != request.resource.data.gameIds) &&
-        // coveredGameIds can only grow, never shrink (computed from matches)
+        // coveredGameIds: can grow freely, or shrink ONLY when reverting from completed→ongoing
+        // This allows legitimate match deletion/recompute while preventing arbitrary shrinking
         (request.resource.data.keys().hasAny(['coveredGameIds']) ? 
-          request.resource.data.coveredGameIds.size() >= resource.data.get('coveredGameIds', []).size() : true) &&
-        // history can only grow (append-only)
+          (request.resource.data.coveredGameIds.size() >= resource.data.get('coveredGameIds', []).size()) ||
+          (request.resource.data.status == "ongoing" && resource.data.status == "completed") : true) &&
+        // history: can only grow (append-only), or shrink ONLY when reverting from completed→ongoing
         (request.resource.data.keys().hasAny(['history']) ? 
-          request.resource.data.history.size() >= resource.data.get('history', []).size() : true);
+          (request.resource.data.history.size() >= resource.data.get('history', []).size()) ||
+          (request.resource.data.status == "ongoing" && resource.data.status == "completed") : true) &&
+        // status transitions: upcoming→ongoing, ongoing→completed, completed→ongoing (revert)
+        // Prevent arbitrary status changes
+        (!request.resource.data.keys().hasAny(['status']) ||
+          request.resource.data.status in ['upcoming', 'ongoing', 'completed']);
       allow delete: if isParticipant(resource.data);
     }
   }

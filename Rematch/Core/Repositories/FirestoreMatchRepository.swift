@@ -12,6 +12,7 @@ import FirebaseFirestore
 /// Firestore implementation of MatchRepository
 final class FirestoreMatchRepository: MatchRepository {
     private let db = Firestore.firestore()
+    private let tournamentMatchCoordinator = TournamentMatchCoordinator()
     
     init() {}
     
@@ -21,6 +22,9 @@ final class FirestoreMatchRepository: MatchRepository {
         let data = encodeMatch(match)
         let docRef = db.collection("matches").document(match.id)
         try await docRef.setData(data, merge: true)
+        
+        // Wire tournament update on match save (Priority #1 from handoff)
+        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: match, isDelete: false)
     }
     
     // MARK: - Read
@@ -119,12 +123,40 @@ final class FirestoreMatchRepository: MatchRepository {
         let data = encodeMatch(match)
         let docRef = db.collection("matches").document(match.id)
         try await docRef.setData(data, merge: true)
+        
+        // Wire tournament update on match edit (Priority #1 from handoff)
+        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: match, isDelete: false)
     }
     
     // MARK: - Delete
     
     func deleteMatch(id: String) async throws {
+        // First fetch the match to get tournament info before deleting
+        guard let match = try await getMatch(id: id) else {
+            throw NSError(domain: "MatchRepository", code: 404, userInfo: [NSLocalizedDescriptionKey: "Match not found"])
+        }
+        
+        let tournamentId = match.tournamentId
+        let gameId = match.gameId
+        
+        // Delete the match document
         try await db.collection("matches").document(id).delete()
+        
+        // Wire tournament update on match deletion (Priority #1 from handoff)
+        if let tid = tournamentId, let gid = gameId {
+            // Create a minimal match for the coordinator (it will fetch all matches anyway)
+            let deletedMatch = Match(
+                id: id,
+                participantIds: match.participantIds,
+                participants: [],
+                gameId: gid,
+                mode: match.mode,
+                result: MatchResult(type: .win, winnerUids: nil, progressPercent: nil, progressLabel: nil),
+                createdBy: match.createdBy,
+                createdAt: match.createdAt
+            )
+            try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: deletedMatch, isDelete: true)
+        }
     }
     
     // MARK: - Observe
