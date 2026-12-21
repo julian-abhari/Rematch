@@ -7,6 +7,7 @@
 
 import SwiftUI
 import Foundation
+import PhotosUI
 
 struct NewMatchSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -31,8 +32,14 @@ struct NewMatchSheet: View {
     @State private var showGamePicker = false
     @State private var selectedGameIdLocal: String? = nil
     @State private var selectedGameTitleLocal: String? = nil
-    @State private var showMediaPicker = false
-    @State private var mediaPaths: [String] = []
+    
+    // Photos selection from gallery
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    
+    // Media upload coordination (orchestrated after match creation)
+    @StateObject private var uploadCoordinator = MediaUploadCoordinator()
+    @State private var pendingMediaItems: [PendingMediaItem] = []
+    
     @State private var showTournamentToggle = false
     @State private var selectedTournamentId: String? = nil
     
@@ -187,24 +194,28 @@ struct NewMatchSheet: View {
                     DatePicker("Played at", selection: $playedAt, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
                 }
                 
-                // Media Section (Agent 2 placeholder)
+                // Media Section (orchestrated upload after match creation)
                 Section("Media") {
-                    Button("Add Photo/Video") {
-                        showMediaPicker = true
-                    }
-                    .foregroundColor(.accentColor)
-                    
-                    if !mediaPaths.isEmpty {
-                        Text("Attached: \(mediaPaths.count) item(s)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    PhotosPicker(selection: $selectedPhotos) {
+                        HStack {
+                            Image(systemName: "photo.on.rectangle")
+                            Text("Add Photo/Video")
+                        }
                     }
                     
-                    // TODO(integration): MediaPicker from Agent 2
-                    if showMediaPicker {
-                        Text("// TODO(integration): MediaPicker sheet")
+                    if !pendingMediaItems.isEmpty {
+                        Text("Attached: \(pendingMediaItems.count) item(s)")
                             .font(.caption)
                             .foregroundColor(.secondary)
+                        
+                        // Upload progress indicator
+                        if uploadCoordinator.isUploading {
+                            ProgressView(value: uploadCoordinator.overallProgress)
+                                .progressViewStyle(LinearProgressViewStyle())
+                            Text("Uploading...")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
                 }
                 
@@ -297,6 +308,9 @@ struct NewMatchSheet: View {
             return
         }
         
+        // Load selected media into pending items
+        await loadSelectedMedia()
+        
         let participantIds = [myUid, friend.id]
         
         // Build participants with scores
@@ -331,6 +345,7 @@ struct NewMatchSheet: View {
             progressLabel: mode == .coop && resultType == .progress ? progressLabel : nil
         )
         
+        // Create match WITHOUT media first (upload orchestration: media comes after)
         let newMatch = Match(
             id: "", // Will be set by Firestore
             participantIds: participantIds,
@@ -340,7 +355,7 @@ struct NewMatchSheet: View {
             mode: mode,
             result: matchResult,
             description: descriptionText.isEmpty ? nil : descriptionText,
-            media: [], // TODO(integration): attach uploaded media after the match doc exists
+            media: [], // Media will be uploaded and attached after match creation
             tournamentId: selectedTournamentId, // TODO(integration): Tournament from Agent 3
             tournamentRound: nil,
             playedAt: playedAt,
@@ -350,13 +365,78 @@ struct NewMatchSheet: View {
         )
         
         do {
-            // TODO(integration): tournament transaction - when Agent 3 delivers, wrap match creation
-            // in a Firestore transaction that updates tournament standings and participant stats
+            // Step 1: Create the match doc first (optimistic save)
             try await environment.matchRepository.createMatch(newMatch)
+            
+            // Get the created match to retrieve its ID
+            // Note: createMatch should set the id on the passed-in object or return it
+            // For now, we'll need to fetch it or have createMatch return the ID
+            let createdMatches = try await environment.matchRepository.getMatches(for: myUid)
+            guard let createdMatch = createdMatches.first(where: { 
+                $0.gameId == selectedGameIdLocal && 
+                $0.participantIds.contains(friend.id) &&
+                $0.playedAt == playedAt 
+            }) else {
+                errorMessage = "Failed to retrieve created match"
+                return
+            }
+            
+            // Step 2: Upload media AFTER match doc exists (orchestration)
+            if !pendingMediaItems.isEmpty {
+                uploadCoordinator.addItems(pendingMediaItems)
+                
+                await uploadCoordinator.startUploads(
+                    forMatchId: createdMatch.id,
+                    storageService: environment.storageService
+                )
+                
+                // Get successful uploads
+                let uploadedMedia = uploadCoordinator.getSuccessfulUploads()
+                
+                // Step 3: Update match with media paths (if any uploads succeeded)
+                if !uploadedMedia.isEmpty {
+                    var updatedMatch = createdMatch
+                    updatedMatch.media = uploadedMedia
+                    try await environment.matchRepository.updateMatch(updatedMatch)
+                }
+            }
+            
+            GamesHaptics.success()
             dismiss()
         } catch {
             errorMessage = "Failed to save match: \(error.localizedDescription)"
+            GamesHaptics.error()
         }
+    }
+    
+    /// Load selected photos into pending media items
+    private func loadSelectedMedia() async {
+        for pickerItem in selectedPhotos {
+            do {
+                let supportedTypes = pickerItem.supportedContentTypes
+                let isVideo = supportedTypes.contains { $0.conforms(to: .movie) }
+                let type: PendingMediaItem.MediaType = isVideo ? .video : .photo
+                
+                // Get proper file extension from the content type
+                let fileExtension = supportedTypes.first?.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg")
+                
+                // Save to temporary location with proper extension
+                let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + fileExtension)
+                
+                if let data = try await pickerItem.loadTransferable(type: Data.self) {
+                    try data.write(to: tempUrl)
+                } else if let url = try? await pickerItem.loadTransferable(type: URL.self) {
+                    try FileManager.default.copyItem(at: url, to: tempUrl)
+                }
+                
+                pendingMediaItems.append(PendingMediaItem(url: tempUrl, type: type))
+            } catch {
+                print("Failed to load media: \(error)")
+            }
+        }
+        
+        // Clear selection
+        selectedPhotos = []
     }
 }
 
