@@ -14,8 +14,10 @@ final class FirestoreGameRepository: GameRepository {
     // MARK: - Public API
     
     /// Get or create a game by title (transactional - returns existing if slug matches)
+    /// Handles kind-suffix collision: same title with different kind gets suffix like -board or -video
     func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
-        let gameId = Game.slugId(from: title)
+        let baseSlug = Game.slugId(from: title)
+        let gameId = slugWithKindSuffix(baseSlug: baseSlug, kind: kind)
         
         return try await withCheckedThrowingContinuation { continuation in
             db.runTransaction({ (transaction, errorPointer) -> Any? in
@@ -96,6 +98,12 @@ final class FirestoreGameRepository: GameRepository {
                 }
             }
         }
+    }
+    
+    /// Generate slug ID with kind suffix to handle collisions (e.g., catan-board, catan-video)
+    private func slugWithKindSuffix(baseSlug: String, kind: GameKind) -> String {
+        let suffix = "-\(kind.rawValue)"
+        return baseSlug + suffix
     }
     
     /// Get a game by ID
