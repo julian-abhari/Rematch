@@ -2,6 +2,13 @@
 
 Written 2026-12-22 at the end of the first orchestrated build. State at handoff: `main` == `julian-abhari/integration` == `827e213`, pushed to https://github.com/julian-abhari/Rematch.
 
+## 0b. Update 2026-12-22 (avatars, now in the MVP)
+- Onboarding avatar step after the tag, plus "Edit avatar" in Me. Dinos listed in `Core/Models/DinoCatalog.swift`; placeholder SVGs in `Assets.xcassets/Dinos/`. Art requirements: `Design/ONBOARDING.md`.
+- Waiting on the owner's PNGs in `~/Desktop/Rematch-Art/`; vectorize (vtracer/potrace not yet installed), then replace the placeholders.
+- UI is the violet-magenta gradient look; the forest/parchment restyle was reverted.
+- Verified: build, avatar/engine/auth tests, backend self-check 77/77. Not verified: drag/pinch/twist on a device, VoiceOver.
+- Gap: quitting at the avatar step skips it (the tag step already marks onboarding complete).
+
 ## 0. Update 2026-12-22 (sign-in fix + native restyle)
 - Sign-in failure cause: Firebase Authentication was not set up (`CONFIGURATION_NOT_FOUND`). The owner has since enabled it.
 - Open blocker: Firestore returns "Permission denied on the service" for `rematch-8ea49` (service level, not security rules). Owner to check the database exists, the Firestore API is enabled and billing is active, then deploy rules + indexes.

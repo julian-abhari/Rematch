@@ -43,6 +43,13 @@ struct StepScaffold<Content: View, Actions: View>: View {
             .padding(.horizontal, 24)
             .padding(.top, 12)
             .padding(.bottom, 12)
+            // Scrolled content must not show through around the buttons. Invisible on short pages.
+            .background {
+                Color(.systemGroupedBackground)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .ignoresSafeArea()
+            }
     }
 
     private var scaffold: some View {

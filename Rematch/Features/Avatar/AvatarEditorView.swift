@@ -26,7 +26,7 @@ struct AvatarEditorView: View {
     private var selected: AvatarAccessory? { config.accessories.first { $0.id == selectedID } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 14) {
             AvatarCanvas(config: $config, selectedID: $selectedID, name: name, id: id)
                 .frame(maxWidth: .infinity)
 
@@ -107,7 +107,7 @@ struct AvatarEditorView: View {
                         Haptics.selection()
                     } label: {
                         VStack(spacing: 6) {
-                            AvatarView(config: AvatarConfig(dino: option.key), size: 72, id: option.key)
+                            AvatarView(config: AvatarConfig(dino: option.key), size: 60, id: option.key)
                             Text(option.name).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
                         }
                         .padding(8)
@@ -234,7 +234,7 @@ struct AvatarCanvas: View {
     var id: String?
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var side: CGFloat { typeSize.isAccessibilitySize ? 240 : 280 }
+    private var side: CGFloat { typeSize.isAccessibilitySize ? 240 : 200 }
 
     var body: some View {
         ZStack {
