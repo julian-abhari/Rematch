@@ -38,6 +38,9 @@ struct Game: Codable, Identifiable, Hashable {
         self.createdAt = createdAt
     }
     
+    /// Max title length accepted by the repositories (mirrors the Firestore rule).
+    static let maxTitleLength = 80
+
     /// Generate slug ID from title (lowercased, punctuation stripped, spaces → hyphens)
     static func slugId(from title: String) -> String {
         let lowercased = title.lowercased()

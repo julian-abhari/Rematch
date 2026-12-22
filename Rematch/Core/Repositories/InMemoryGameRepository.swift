@@ -7,16 +7,25 @@
 
 import Foundation
 
-/// In-memory game repository with realistic seed data
-final class InMemoryGameRepository: GameRepository {
+/// In-memory game repository with realistic seed data. Mirrors `FirestoreGameRepository` semantics exactly
+/// (bare-slug ids, merge-safe library, same validation/ordering); see `GameRepositoryParity`.
+final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
+    /// One `users/{uid}/games/{gameId}` document.
+    private struct LibraryEntry {
+        var addedAt = Date()
+        var favorite = false
+        var hidden = false
+        var houseRules: String?
+    }
+
+    private let lock = NSLock()
     private var games: [String: Game] = [:]
-    private var userLibraries: [String: Set<String>] = [:] // uid -> gameId set
-    private var userHouseRules: [String: String] = [:] // "uid_gameId" -> rules
-    
+    private var libraries: [String: [String: LibraryEntry]] = [:] // uid -> gameId -> entry
+
     init() {
         seedData()
     }
-    
+
     private func seedData() {
         // Seed global catalog games
         let chess = Game(
@@ -61,115 +70,100 @@ final class InMemoryGameRepository: GameRepository {
         games[stardewValley.id] = stardewValley
         
         // Seed user libraries
-        userLibraries["user_raptor_001"] = [chess.id, marioKart.id, catan.id, stardewValley.id]
-        userLibraries["user_tricera_002"] = [chess.id, marioKart.id]
-        
+        for id in [chess.id, marioKart.id, catan.id, stardewValley.id] { libraries["user_raptor_001", default: [:]][id] = LibraryEntry() }
+        for id in [chess.id, marioKart.id] { libraries["user_tricera_002", default: [:]][id] = LibraryEntry() }
+
         // Seed house rules
-        userHouseRules["user_raptor_001_chess"] = "No castling on first move"
-        userHouseRules["user_raptor_001_mario-kart"] = "Blue shell limit: 1 per race"
+        libraries["user_raptor_001"]?[chess.id]?.houseRules = "No castling on first move"
+        libraries["user_raptor_001"]?[marioKart.id]?.houseRules = "Blue shell limit: 1 per race"
     }
-    
+
     func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
-        let slugId = Game.slugId(from: title)
-        
-        // Check if exists
-        if let existing = games[slugId] {
-            return existing
-        }
-        
-        // Create new
-        let game = Game(
-            id: slugId,
-            title: title,
-            kind: kind,
-            mode: mode,
-            createdBy: createdBy,
-            createdAt: Date()
-        )
-        
-        games[slugId] = game
+        let (clean, id) = try GameTitle.normalize(title)
+        lock.lock(); defer { lock.unlock() }
+        if let existing = games[id] { return existing }
+        let game = Game(id: id, title: clean, kind: kind, mode: mode, createdBy: createdBy, createdAt: Date())
+        games[id] = game
         return game
     }
-    
+
     func getGame(id: String) async throws -> Game? {
-        games[id]
+        lock.lock(); defer { lock.unlock() }
+        return games[id]
     }
-    
+
+    func getGames(ids: [String]) async throws -> [Game] {
+        lock.lock(); defer { lock.unlock() }
+        return GameTitle.sort(Set(ids).compactMap { games[$0] })
+    }
+
     func searchGames(query: String, limit: Int) async throws -> [Game] {
-        let lowerQuery = query.lowercased()
-        return games.values
-            .filter { $0.titleLower.hasPrefix(lowerQuery) }
-            .prefix(limit)
-            .sorted { $0.title < $1.title }
+        let lower = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        let hits = games.values.filter { $0.titleLower.hasPrefix(lower) }.sorted { $0.titleLower < $1.titleLower }
+        return Array(hits.prefix(limit))
     }
-    
+
     func getLibraryGames(uid: String) async throws -> [Game] {
-        let gameIds = userLibraries[uid] ?? []
-        return gameIds.compactMap { games[$0] }
+        lock.lock(); defer { lock.unlock() }
+        return GameTitle.sort((libraries[uid] ?? [:]).keys.compactMap { games[$0] })
     }
-    
+
     func addToLibrary(uid: String, gameId: String) async throws {
-        if userLibraries[uid] == nil {
-            userLibraries[uid] = []
-        }
-        userLibraries[uid]?.insert(gameId)
+        guard !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }
+        lock.lock(); defer { lock.unlock() }
+        // Merge-safe: an existing entry (house rules, favorite) is never overwritten.
+        if libraries[uid]?[gameId] == nil { libraries[uid, default: [:]][gameId] = LibraryEntry() }
     }
-    
+
     func getHouseRules(uid: String, gameId: String) async throws -> String? {
-        userHouseRules["\(uid)_\(gameId)"]
+        lock.lock(); defer { lock.unlock() }
+        return libraries[uid]?[gameId]?.houseRules
     }
-    
+
     func updateHouseRules(uid: String, gameId: String, houseRules: String?) async throws {
-        if houseRules == nil {
-            userHouseRules.removeValue(forKey: "\(uid)_\(gameId)")
-        } else {
-            userHouseRules["\(uid)_\(gameId)"] = houseRules
+        guard !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }
+        lock.lock(); defer { lock.unlock() }
+        if var entry = libraries[uid]?[gameId] {
+            entry.houseRules = houseRules
+            libraries[uid]?[gameId] = entry
+        } else if let houseRules {
+            // Writing rules creates the library entry (like Firestore's set-with-merge); clearing a missing one is a no-op.
+            libraries[uid, default: [:]][gameId] = LibraryEntry(houseRules: houseRules)
         }
     }
-    
+
     func isInLibrary(uid: String, gameId: String) async throws -> Bool {
-        userLibraries[uid]?.contains(gameId) ?? false
+        lock.lock(); defer { lock.unlock() }
+        return libraries[uid]?[gameId] != nil
     }
-    
+
     func observeLibraryGames(uid: String) -> AsyncStream<[Game]> {
         AsyncStream { continuation in
             Task {
-                if let games = try? await self.getLibraryGames(uid: uid) {
-                    continuation.yield(games)
-                }
+                if let games = try? await self.getLibraryGames(uid: uid) { continuation.yield(games) }
                 continuation.finish()
             }
         }
     }
-    
-    func getMyGames(uid: String, matchRepository: MatchRepository) async throws -> [Game] {
-        // Get library games
-        let libraryGames = try await getLibraryGames(uid: uid)
-        
-        // Get user's matches and extract game IDs (mock implementation)
-        // In a real in-memory repo, we'd need match data - for now return library games
-        let matches = try await matchRepository.getMatches(for: uid)
-        let matchGameIds = Set(matches.compactMap { $0.gameId })
-        
-        // Fetch global games for match game IDs (excluding those already in library)
-        let libraryGameIds = Set(libraryGames.map { $0.id })
-        var games: [Game] = libraryGames
-        
-        for gameId in matchGameIds {
-            if !libraryGameIds.contains(gameId) {
-                if let game = try? await getGame(id: gameId) {
-                    games.append(game)
-                }
-            }
-        }
-        
-        return games.sorted { $0.title < $1.title }
+
+    func getMyGames(uid: String, matches: [Match]) async throws -> [Game] {
+        let libraryIds = lockedLibraryIds(uid)
+        let ids = libraryIds.union(matches.compactMap(\.gameId))
+        return try await getGames(ids: Array(ids))
     }
-    
+
     func setCoverPath(gameId: String, path: String) async throws {
+        lock.lock(); defer { lock.unlock() }
         if var game = games[gameId] {
             game.coverPhotoPath = path
             games[gameId] = game
         }
+    }
+
+    private func lockedLibraryIds(_ uid: String) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set((libraries[uid] ?? [:]).keys)
     }
 }
