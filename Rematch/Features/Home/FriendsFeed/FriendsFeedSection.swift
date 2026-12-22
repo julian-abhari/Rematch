@@ -63,7 +63,10 @@ final class FriendsFeedSectionViewModel: ObservableObject {
         errorMessage = nil
         
         do {
-            let matches = try await fetchFriendsFeed(friendIds, currentUserId)
+            // A feed only ever shows matches involving a friend; no friends = empty feed.
+            let friendSet = Set(friendIds)
+            let matches = friendSet.isEmpty ? [] : try await fetchFriendsFeed(friendIds, currentUserId)
+                .filter { !friendSet.isDisjoint(with: $0.participantIds) }
             
             entries = try await FriendsFeedService.enrichFeedEntries(
                 matches: matches,

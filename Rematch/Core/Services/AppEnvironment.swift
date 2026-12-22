@@ -47,10 +47,20 @@ final class AppEnvironment: ObservableObject {
         return args.contains("-signedIn") || args.contains("-debugGames") || args.contains("-runGamesSelfCheck")
     }
 
+    /// DEBUG launch args: `-signedInAs <uid>`; `-emptyData` = brand-new demo user (Dana: no friends/matches/games).
+    static func debugUid() -> String? {
+        #if DEBUG
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "-signedInAs"), i + 1 < args.count { return args[i + 1] }
+        if args.contains("-emptyData") { return "user_ptero_004" }
+        #endif
+        return nil
+    }
+
     init(useInMemory: Bool = false, signedIn: Bool = AppEnvironment.launchWantsSignedIn) {
         if useInMemory {
             // In-memory implementations for demo/previews
-            let inMemoryAuth = InMemoryAuthProvider(signedIn: !CommandLine.arguments.contains("-signedOut"))
+            let inMemoryAuth = InMemoryAuthProvider(signedIn: !CommandLine.arguments.contains("-signedOut"), asUid: AppEnvironment.debugUid())
             self.authProvider = inMemoryAuth
             self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()
