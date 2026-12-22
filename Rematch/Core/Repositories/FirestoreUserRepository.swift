@@ -31,8 +31,14 @@ final class FirestoreUserRepository: UserRepository {
     }
     
     func updateUser(_ user: User) async throws {
-        let data = try Firestore.Encoder().encode(user)
-        // Don't overwrite the id - use server timestamp for updatedAt if needed
+        var data = try Firestore.Encoder().encode(user)
+        // `friendIds` is owned by the friend flows (accept / mirror / unfriend). A profile edit that
+        // carries a stale local copy would silently drop friends (the rules allow shrinking), so it is
+        // never part of a profile write. `userTag`/`userTagLower` are immutable (the usernames lock
+        // points at them; the rules reject changes).
+        data.removeValue(forKey: "friendIds")
+        data.removeValue(forKey: "userTag")
+        data.removeValue(forKey: "userTagLower")
         try await db.collection("users").document(user.id).setData(data, merge: true)
     }
     
@@ -122,34 +128,59 @@ final class FirestoreUserRepository: UserRepository {
         return try await getUser(uid: uid)
     }
     
-    /// Delete user account (Firestore cleanup + usernames lock removal)
+    /// Delete user account (Firestore cleanup + usernames lock removal).
+    ///
+    /// Best-effort cleanup first (each step may fail without blocking deletion), then ONE transaction that
+    /// deletes the user doc and the tag lock together (the rules only release a lock together with its
+    /// user doc):
+    /// - remove me from every friend's `friendIds` (a user may remove only themselves from another's list)
+    /// - delete friend requests I can delete (all I received; the ones I sent unless they were declined)
+    /// - delete my private library (`users/{uid}/games`)
+    /// Works even when the user doc is already gone (then the lock is found by `uid`).
     func deleteUser(uid: String) async throws {
-        // Get user document first to get the userTag
-        let user = try await getUser(uid: uid)
+        let userDocRef = db.collection("users").document(uid)
+        let userSnapshot = try await userDocRef.getDocument()
         
-        // Delete in a transaction to ensure consistency
-        try await db.runTransaction { (transaction, errorPointer) -> Any? in
-            let userDocRef = self.db.collection("users").document(uid)
-            let usernamesDocRef = self.db.collection("usernames").document(user.userTag.lowercased())
-            
-            // Delete user document
-            do {
-                try transaction.deleteDocument(userDocRef)
-            } catch {
-                errorPointer?.pointee = error as NSError
-                return nil
-            }
-            
-            // Delete username lock document
-            do {
-                try transaction.deleteDocument(usernamesDocRef)
-            } catch {
-                errorPointer?.pointee = error as NSError
-                return nil
-            }
-            
-            return nil
+        // Tag lock: from the profile, or (profile missing) by querying the lock that points at this uid
+        var lockRefs: [DocumentReference] = []
+        if let tag = userSnapshot.data()?["userTag"] as? String {
+            lockRefs.append(db.collection("usernames").document(tag.lowercased()))
+        } else {
+            let locks = try await db.collection("usernames").whereField("uid", isEqualTo: uid).getDocuments()
+            lockRefs = locks.documents.map { $0.reference }
         }
+        
+        // 1) friends: remove myself from their lists (skip those that do not list me)
+        let friendUids = (userSnapshot.data()?["friendIds"] as? [String]) ?? []
+        for friendUid in friendUids {
+            if let friendDoc = try? await db.collection("users").document(friendUid).getDocument(),
+               let theirs = friendDoc.data()?["friendIds"] as? [String], theirs.contains(uid) {
+                try? await db.collection("users").document(friendUid).updateData([
+                    "friendIds": FieldValue.arrayRemove([uid])
+                ])
+            }
+        }
+        
+        // 2) friend requests
+        if let received = try? await db.collection("friendRequests").whereField("toUid", isEqualTo: uid).getDocuments() {
+            for doc in received.documents { try? await doc.reference.delete() }
+        }
+        if let sent = try? await db.collection("friendRequests").whereField("fromUid", isEqualTo: uid).getDocuments() {
+            for doc in sent.documents where (doc.data()["status"] as? String) != "declined" {
+                try? await doc.reference.delete()
+            }
+        }
+        
+        // 3) private library
+        if let library = try? await userDocRef.collection("games").getDocuments() {
+            for doc in library.documents { try? await doc.reference.delete() }
+        }
+        
+        // 4) user doc + lock, atomically
+        let batch = db.batch()
+        batch.deleteDocument(userDocRef)
+        for lock in lockRefs { batch.deleteDocument(lock) }
+        try await batch.commit()
     }
     
     /// Observe user changes (for real-time updates)
