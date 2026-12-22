@@ -8,6 +8,11 @@
 import Foundation
 import UserNotifications
 
+extension Notification.Name {
+    /// Posted (object: tournament id String) when the user taps a tournament reminder.
+    static let openTournamentFromReminder = Notification.Name("openTournamentFromReminder")
+}
+
 /// Protocol for reminder scheduling - enables testing and mocking
 protocol ReminderSchedulerProtocol {
     /// Request notification permissions from the user
@@ -22,6 +27,9 @@ protocol ReminderSchedulerProtocol {
     /// Cancel all reminders for a user
     func cancelAllReminders() async
     
+    /// Whether the user has denied notifications (so the UI can offer "Open Settings")
+    func notificationsDenied() async -> Bool
+    
     /// Tournament ids that currently have a pending reminder
     func pendingTournamentIds() async -> Set<String>
 }
@@ -33,8 +41,8 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
     // MARK: - Notification Identifiers
     
     /// Generate a unique notification identifier for a tournament
-    static func notificationIdentifier(for tournamentId: String) -> String {
-        "tournament_reminder_\(tournamentId)"
+    static func notificationIdentifier(for tournamentId: String, occurrence: Int = 0) -> String {
+        occurrence == 0 ? "tournament_reminder_\(tournamentId)" : "tournament_reminder_\(tournamentId)#\(occurrence)"
     }
     
     // MARK: - Permission Request
@@ -55,30 +63,36 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
         // Always replace any existing reminder for this tournament.
         await cancelReminders(for: tournament.id)
         
-        guard let plan = ReminderPlanner.plan(for: tournament) else { return }
-        
-        let content = UNMutableNotificationContent()
-        content.title = tournament.title
-        content.body = "Game time! Round \(tournament.round) of \(tournament.title) is ready."
-        content.sound = .default
-        content.userInfo = ["tournamentId": tournament.id]
-        
-        // Floating (no time zone) wall-clock trigger: DST and travel safe.
-        let trigger = UNCalendarNotificationTrigger(dateMatching: plan.components, repeats: false)
-        let request = UNNotificationRequest(
-            identifier: Self.notificationIdentifier(for: tournament.id),
-            content: content,
-            trigger: trigger
-        )
-        try await center.add(request)
+        let plans = ReminderPlanner.plans(for: tournament)
+        for (index, plan) in plans.enumerated() {
+            let content = UNMutableNotificationContent()
+            content.title = tournament.title
+            content.body = "Game time! Round \(tournament.round) of \(tournament.title) is ready."
+            content.sound = .default
+            content.userInfo = ["tournamentId": tournament.id]
+            
+            // Floating (no time zone) wall-clock trigger: DST and travel safe.
+            let trigger = UNCalendarNotificationTrigger(dateMatching: plan.components, repeats: false)
+            let request = UNNotificationRequest(
+                identifier: Self.notificationIdentifier(for: tournament.id, occurrence: index),
+                content: content,
+                trigger: trigger
+            )
+            try await center.add(request)
+        }
+    }
+    
+    func notificationsDenied() async -> Bool {
+        await center.notificationSettings().authorizationStatus == .denied
     }
     
     // MARK: - Cancellation
     
     func cancelReminders(for tournamentId: String) async {
-        center.removePendingNotificationRequests(withIdentifiers: [
-            Self.notificationIdentifier(for: tournamentId)
-        ])
+        let ids = await center.pendingNotificationRequests().map(\.identifier).filter {
+            $0 == Self.notificationIdentifier(for: tournamentId) || $0.hasPrefix(Self.notificationIdentifier(for: tournamentId) + "#")
+        }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
     }
     
     func cancelAllReminders() async {
@@ -88,7 +102,40 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
     func pendingTournamentIds() async -> Set<String> {
         let prefix = "tournament_reminder_"
         let pending = await center.pendingNotificationRequests()
-        return Set(pending.compactMap { $0.identifier.hasPrefix(prefix) ? String($0.identifier.dropFirst(prefix.count)) : nil })
+        return Set(pending.compactMap { request -> String? in
+            guard request.identifier.hasPrefix(prefix) else { return nil }
+            return String(request.identifier.dropFirst(prefix.count).split(separator: "#", maxSplits: 1).first ?? "")
+        })
+    }
+}
+
+/// Foreground presentation + tap-to-open for tournament reminders.
+/// Installed once (TournamentsView.onAppear); a tap before the UI exists is kept in `pendingTournamentId`.
+final class ReminderNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ReminderNotificationDelegate()
+    private var pendingTournamentId: String?
+    
+    func install() {
+        let center = UNUserNotificationCenter.current()
+        if center.delegate !== self { center.delegate = self }
+    }
+    
+    func takePendingTournamentId() -> String? {
+        install()
+        defer { pendingTournamentId = nil }
+        return pendingTournamentId
+    }
+    
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+    
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let id = response.notification.request.content.userInfo["tournamentId"] as? String else { return }
+        await MainActor.run {
+            pendingTournamentId = id
+            NotificationCenter.default.post(name: .openTournamentFromReminder, object: id)
+        }
     }
 }
 

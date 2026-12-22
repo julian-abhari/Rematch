@@ -61,10 +61,11 @@ enum HeadToHeadStats {
             
             switch match.result.type {
             case .win:
-                if let winners = match.result.winnerUids, winners.contains(player1Uid) {
-                    player1Wins += 1
-                } else if let winners = match.result.winnerUids, winners.contains(player2Uid) {
-                    player2Wins += 1
+                if let winners = match.result.winnerUids {
+                    let p1 = winners.contains(player1Uid), p2 = winners.contains(player2Uid)
+                    if p1 && !p2 { player1Wins += 1 }
+                    else if p2 && !p1 { player2Wins += 1 }
+                    // both on the winning side: nobody beat anybody, so it is not a head-to-head win
                 }
             case .draw:
                 draws += 1

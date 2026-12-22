@@ -68,4 +68,28 @@ enum ReminderPlanner {
         }
         return calendar.nextDate(after: now, matching: pattern, matchingPolicy: .nextTimePreservingSmallerComponents)
     }
+    
+    /// Upcoming reminders to schedule: the next occurrence plus (for recurring tournaments)
+    /// a few more, so a weekly tournament still reminds when the app is not opened between rounds.
+    /// Later occurrences step from the FIRST fire (no month-end drift) and are scheduled as floating
+    /// wall-clock times like the first one.
+    static func plans(for tournament: Tournament, now: Date = Date(), calendar: Calendar = .current) -> [ReminderPlan] {
+        guard let first = plan(for: tournament, now: now, calendar: calendar),
+              let firstDate = calendar.date(from: first.components) else { return [] }
+        let component: Calendar.Component
+        let count: Int
+        switch tournament.recurrence {
+        case .none: return [first]
+        case .daily: component = .day; count = 7
+        case .weekly: component = .weekOfYear; count = 4
+        case .monthly: component = .month; count = 3
+        }
+        var plans = [first]
+        for step in 1..<count {
+            guard let date = calendar.date(byAdding: component, value: step, to: firstDate) else { break }
+            let c = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            plans.append(ReminderPlan(components: c))
+        }
+        return plans
+    }
 }

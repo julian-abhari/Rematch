@@ -9,8 +9,11 @@ import SwiftUI
 import Combine
 
 struct TournamentDetailView: View {
-    @ObservedObject var viewModel: TournamentDetailViewModel
+    /// @StateObject: the destination closure builds a new view model each time the list re-renders;
+    /// the first one must live for the view's lifetime.
+    @StateObject private var viewModel: TournamentDetailViewModel
     @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     
@@ -19,6 +22,11 @@ struct TournamentDetailView: View {
     @State private var celebrate = false
     @State private var completionTick = 0
     @State private var showAllMatches = false
+    @State private var retryToken = 0
+    @State private var showEdit = false
+    @State private var confirmDelete = false
+    @State private var actionError: String?
+    @StateObject private var editViewModel = TournamentCreateViewModel()
     private let matchCap = 10
     
     struct LogTarget: Identifiable {
@@ -28,7 +36,7 @@ struct TournamentDetailView: View {
     }
     
     init(tournament: Tournament, viewModel: TournamentDetailViewModel) {
-        self.viewModel = viewModel
+        _viewModel = StateObject(wrappedValue: viewModel)
     }
     
     private var tournament: Tournament { viewModel.tournament }
@@ -57,7 +65,45 @@ struct TournamentDetailView: View {
         .navigationBarTitleDisplayMode(.large)
         .sensoryFeedback(.success, trigger: completionTick)
         .sensoryFeedback(.impact(weight: .medium), trigger: startTick)
-        .task {
+        .toolbar {
+            if viewModel.isParticipant {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button { beginEdit() } label: { Label("Edit", systemImage: "pencil") }
+                        if tournament.recurrence != .none {
+                            Button { Task { await stopRepeating() } } label: { Label("Stop repeating", systemImage: "repeat.circle") }
+                        }
+                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("Tournament actions")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            CreateTournamentView(viewModel: editViewModel, editing: tournament) { edited in
+                Task {
+                    do {
+                        try await environment.tournamentRepository.updateTournament(edited)
+                        if edited.reminderTime != nil { try? await ReminderScheduler().scheduleReminder(for: edited) }
+                        else { await TournamentReminderCoordinator().tournamentDeleted(edited.id) }
+                    } catch { actionError = "Couldn't save your changes. Check your connection and try again." }
+                }
+            }
+        }
+        .confirmationDialog("Delete this tournament?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await deleteTournament() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This removes it for everyone in it. Matches you logged stay in your history.") }
+        .alert("Something went wrong", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(actionError ?? "") }
+        .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
+            Task { await viewModel.reloadMatches() }
+        }
+        .task(id: retryToken) {
             #if DEBUG
             Task {
                 try? await Task.sleep(for: .milliseconds(800))
@@ -84,7 +130,7 @@ struct TournamentDetailView: View {
                 withAnimation(.easeOut) { celebrate = false }
             }
         }
-        .sheet(item: $logTarget, onDismiss: { Task { await viewModel.reloadMatches() } }) { target in
+        .sheet(item: $logTarget) { target in
             NewMatchSheet(
                 environment: environment,
                 selectedGameId: target.gameId,
@@ -98,12 +144,37 @@ struct TournamentDetailView: View {
                 ContentUnavailableView {
                     Label("Couldn't load tournament", systemImage: "wifi.exclamationmark")
                 } actions: {
-                    Button("Try Again") { Task { await viewModel.observe() } }
+                    Button("Try Again") { retryToken += 1 }
                         .buttonStyle(.borderedProminent)
                 }
                 .background(.background)
             }
         }
+    }
+    
+    private func beginEdit() {
+        editViewModel.title = tournament.title
+        editViewModel.selectedParticipants = tournament.participantIds
+        editViewModel.selectedGames = tournament.gameIds.map { Game(id: $0, title: viewModel.title(for: $0), kind: .board, mode: .versus, createdBy: tournament.createdBy, createdAt: Date()) }
+        editViewModel.scheduledDate = tournament.scheduledDate
+        editViewModel.recurrence = tournament.recurrence
+        editViewModel.reminderTime = tournament.reminderTime
+        showEdit = true
+    }
+    
+    private func stopRepeating() async {
+        var edited = tournament
+        edited.recurrence = .none
+        do { try await environment.tournamentRepository.updateTournament(edited) }
+        catch { actionError = "Couldn't update the tournament. Check your connection and try again." }
+    }
+    
+    private func deleteTournament() async {
+        do {
+            try await environment.tournamentRepository.deleteTournament(id: tournament.id)
+            await TournamentReminderCoordinator().tournamentDeleted(tournament.id)
+            dismiss()
+        } catch { actionError = "Couldn't delete the tournament. Check your connection and try again." }
     }
     
     // MARK: Sections
@@ -139,8 +210,7 @@ struct TournamentDetailView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button {
-                    startTick += 1
-                    Task { await viewModel.start() }
+                    Task { if await viewModel.start() { startTick += 1 } else { actionError = "Couldn't start the tournament. Check your connection and try again." } }
                 } label: {
                     Label("Start Tournament", systemImage: "play.fill")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -234,7 +304,8 @@ struct TournamentDetailView: View {
                         .accessibilityHint(viewModel.isParticipant ? "" : "Only players in this tournament can log matches")
                     }
                 }
-                .accessibilityElement(children: .combine)
+                // .contain keeps the Log Match button separately activatable for VoiceOver
+                .accessibilityElement(children: .contain)
                 .accessibilityValue(covered ? "Played" : "Not played yet")
             }
         } header: {
@@ -349,6 +420,7 @@ final class TournamentDetailViewModel: ObservableObject {
     @Published private(set) var matches: [Match] = []
     @Published private(set) var scores: [ScoreEntry] = []
     @Published private(set) var loadFailed = false
+    private var hasLoaded = false
     /// Increments each time the tournament transitions to completed while being observed.
     @Published private(set) var completionEvents = 0
     
@@ -384,13 +456,18 @@ final class TournamentDetailViewModel: ObservableObject {
         loadFailed = false
         await loadLookups()
         await reloadMatches()
-        for await updated in tournamentRepository.observeTournament(id: tournament.id) {
-            let wasCompleted = tournament.status == .completed
-            let roundChanged = updated.round != tournament.round
-            tournament = updated
-            if roundChanged || updated.coveredGameIds != matches.compactMap(\.gameId) { await reloadMatches() }
-            if updated.status == .completed && !wasCompleted { completionEvents += 1 }
-            recomputeScores()
+        do {
+            for try await updated in tournamentRepository.observeTournament(id: tournament.id) {
+                let wasCompleted = tournament.status == .completed
+                let changed = updated != tournament
+                tournament = updated
+                // Any change of the tournament doc (coverage, status, round) can mean new/edited/deleted matches.
+                if changed { await reloadMatches() }
+                if updated.status == .completed && !wasCompleted { completionEvents += 1 }
+                recomputeScores()
+            }
+        } catch {
+            loadFailed = !hasLoaded || matches.isEmpty
         }
     }
     
@@ -399,16 +476,24 @@ final class TournamentDetailViewModel: ObservableObject {
         do {
             matches = try await matchRepository.getMatches(forTournamentId: tournament.id, round: tournament.round)
             loadFailed = false
+            hasLoaded = true
             await loadGameTitles()
         } catch {
-            loadFailed = matches.isEmpty && tournament.gameIds.isEmpty
+            // Initial load failures show the error state; a failed refresh keeps what is on screen.
+            if !hasLoaded { loadFailed = true }
         }
         recomputeScores()
     }
     
-    func start() async {
-        try? await tournamentRepository.startTournament(id: tournament.id)
-        if let fresh = try? await tournamentRepository.getTournament(id: tournament.id) { tournament = fresh }
+    /// Returns true on success; the caller shows an alert on failure (no success haptic).
+    func start() async -> Bool {
+        do {
+            try await tournamentRepository.startTournament(id: tournament.id)
+            if let fresh = try await tournamentRepository.getTournament(id: tournament.id) { tournament = fresh }
+            return true
+        } catch {
+            return false
+        }
     }
     
     // MARK: Lookups
@@ -449,7 +534,9 @@ final class TournamentDetailViewModel: ObservableObject {
     var resultText: String { winnerText(tournament.history.last?.winnerUids) }
     
     func winnerName(forGame gameId: String) -> String? {
-        guard let match = matches.first(where: { $0.gameId == gameId && TournamentEngine.isCountedResult($0.result) }) else { return nil }
+        // Several counted matches for one game are allowed: show the latest.
+        guard let match = matches.filter({ $0.gameId == gameId && TournamentEngine.isCountedResult($0.result) })
+            .max(by: { $0.playedAt < $1.playedAt }) else { return nil }
         switch match.result.type {
         case .win:
             guard let winners = match.result.winnerUids, !winners.isEmpty else { return nil }
@@ -491,10 +578,11 @@ final class TournamentDetailViewModel: ObservableObject {
     
     private func recomputeScores() {
         var wins: [String: Int] = Dictionary(uniqueKeysWithValues: tournament.participantIds.map { ($0, 0) })
+        let participants = Set(tournament.participantIds)
         for match in matches where TournamentEngine.isCountedResult(match.result) {
             switch match.result.type {
-            case .win: (match.result.winnerUids ?? []).forEach { wins[$0, default: 0] += 1 }
-            case .coopWin: match.participantIds.forEach { wins[$0, default: 0] += 1 }
+            case .win: (match.result.winnerUids ?? []).filter(participants.contains).forEach { wins[$0, default: 0] += 1 }
+            case .coopWin: match.participantIds.filter(participants.contains).forEach { wins[$0, default: 0] += 1 }
             default: break
             }
         }

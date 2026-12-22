@@ -58,9 +58,10 @@ enum CoopStats {
     ///   - matches: Co-op matches sorted by playedAt descending (newest first)
     /// - Returns: The most recent progress-type match, or nil if none exist
     static func getLatestProgress(from matches: [Match]) -> Match? {
-        matches.first { match in
-            match.mode == .coop && match.result.type == .progress
-        }
+        // Sorted here so the result does not depend on the caller's ordering.
+        matches
+            .filter { $0.mode == .coop && $0.result.type == .progress }
+            .max(by: { $0.playedAt < $1.playedAt })
     }
     
     /// Calculate progress bar value from a progress match

@@ -17,13 +17,19 @@ struct CreateTournamentView: View {
     @State private var showGamePicker = false
     @State private var saveTrigger = 0
     @State private var friendNames: [String: String] = [:]
+    @State private var notificationsDenied = false
     
+    /// Non-nil = editing: participants are locked, games only while upcoming.
+    let editing: Tournament?
     var onSave: ((Tournament) -> Void)?
     
-    init(viewModel: TournamentCreateViewModel, onSave: ((Tournament) -> Void)? = nil) {
+    init(viewModel: TournamentCreateViewModel, editing: Tournament? = nil, onSave: ((Tournament) -> Void)? = nil) {
         self.viewModel = viewModel
+        self.editing = editing
         self.onSave = onSave
     }
+    
+    private var gamesLocked: Bool { editing != nil && editing?.status != .upcoming }
     
     var body: some View {
         NavigationStack {
@@ -38,6 +44,7 @@ struct CreateTournamentView: View {
                 }
                 
                 // Participants section
+                if editing == nil {
                 Section {
                     if viewModel.selectedParticipants.isEmpty {
                         Text("No participants added")
@@ -53,8 +60,10 @@ struct CreateTournamentView: View {
                                     viewModel.removeParticipant(uid)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .accessibilityLabel("Remove participant")
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .accessibilityLabel("Remove \(friendNames[uid] ?? "friend")")
                                 }
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -65,6 +74,7 @@ struct CreateTournamentView: View {
                     .accessibilityLabel("Add a friend as participant")
                 } header: { Text("Participants") } footer: {
                     Text("Add at least 1 friend. You are included automatically.")
+                }
                 }
                 
                 // Games section (using TournamentGameSelector)
@@ -79,30 +89,36 @@ struct CreateTournamentView: View {
                                 
                                 Spacer()
                                 
-                                Button(role: .destructive) {
-                                    viewModel.removeGame(game)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.red)
+                                if !gamesLocked {
+                                    Button(role: .destructive) {
+                                        viewModel.removeGame(game)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.red)
+                                            .frame(minWidth: 44, minHeight: 44)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Remove \(game.title) from tournament")
                                 }
-                                .accessibilityLabel("Remove \(game.title) from tournament")
                             }
                         }
                     }
                     
-                    Button("Add Game") {
-                        showGamePicker = true
+                    if !gamesLocked {
+                        Button("Add Game") {
+                            showGamePicker = true
+                        }
+                        .accessibilityLabel("Add a game to the tournament")
                     }
-                    .accessibilityLabel("Add a game to the tournament")
                 } header: { Text("Games") } footer: {
-                    Text("Select games for the tournament")
+                    Text(gamesLocked ? "Games are locked once a tournament has started." : "Search the catalog or add a new game.")
                 }
                 
                 // Date section
                 Section {
                     Toggle("Set a date", isOn: Binding(
                         get: { viewModel.scheduledDate != nil },
-                        set: { if !$0 { viewModel.scheduledDate = nil } else if viewModel.scheduledDate == nil { viewModel.scheduledDate = Date() } }
+                        set: { if !$0 { viewModel.scheduledDate = nil; viewModel.recurrence = .none } else if viewModel.scheduledDate == nil { viewModel.scheduledDate = Date() } }
                     ))
                     .accessibilityLabel("Set tournament date")
                     
@@ -118,14 +134,23 @@ struct CreateTournamentView: View {
                 }
                 
                 // Recurrence section
-                Section("Recurrence") {
-                    Picker("Repeat", selection: $viewModel.recurrence) {
+                Section {
+                    Picker("Repeat", selection: Binding(
+                        get: { viewModel.recurrence },
+                        set: { newValue in
+                            viewModel.recurrence = newValue
+                            // A repeating tournament needs a date to repeat from.
+                            if newValue != .none, viewModel.scheduledDate == nil { viewModel.scheduledDate = Date() }
+                        }
+                    )) {
                         Text("None").tag(Recurrence.none)
                         Text("Daily").tag(Recurrence.daily)
                         Text("Weekly").tag(Recurrence.weekly)
                         Text("Monthly").tag(Recurrence.monthly)
                     }
                     .accessibilityLabel("Select tournament recurrence")
+                } header: { Text("Recurrence") } footer: {
+                    if viewModel.recurrence != .none { Text("Repeating tournaments start from the date above.") }
                 }
                 
                 // Reminder section (any tournament)
@@ -136,7 +161,12 @@ struct CreateTournamentView: View {
                             withAnimation(.snappy) {
                                 viewModel.reminderTime = on ? (viewModel.reminderTime ?? ReminderTime(hour: 19, minute: 0)) : nil
                             }
-                            if on { Task { _ = await ReminderScheduler().requestPermissions() } }
+                            if on {
+                                Task {
+                                    let granted = await ReminderScheduler().requestPermissions()
+                                    notificationsDenied = !granted
+                                }
+                            }
                         }
                     ))
                     .accessibilityLabel("Enable tournament reminder")
@@ -155,7 +185,16 @@ struct CreateTournamentView: View {
                         .accessibilityLabel("Reminder time")
                     }
                 } header: { Text("Reminder") } footer: {
-                    Text("Reminders are local to this device.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Reminders are local to this device.")
+                        if notificationsDenied && viewModel.reminderTime != nil {
+                            Text("Notifications are turned off for Rematch, so this reminder won't fire.")
+                                .foregroundStyle(.orange)
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                            }
+                        }
+                    }
                 }
                 
                 // Summary
@@ -175,7 +214,7 @@ struct CreateTournamentView: View {
                     }
                 }
             }
-            .navigationTitle("New Tournament")
+            .navigationTitle(editing == nil ? "New Tournament" : "Edit Tournament")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -185,9 +224,10 @@ struct CreateTournamentView: View {
                 }
                 
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Create") {
+                    Button(editing == nil ? "Create" : "Save") {
                         saveTournament()
                     }
+                    .fontWeight(.semibold)
                     .disabled(!viewModel.isValid)
                 }
             }
@@ -197,6 +237,7 @@ struct CreateTournamentView: View {
         }
         .sensoryFeedback(.success, trigger: saveTrigger)
         .task {
+            notificationsDenied = await ReminderScheduler().notificationsDenied()
             guard let uid = environment.authProvider.currentUserUid,
                   let friends = try? await environment.friendRepository.getFriends(uid: uid) else { return }
             friendNames = Dictionary(friends.map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
@@ -224,6 +265,18 @@ struct CreateTournamentView: View {
             return
         }
         
+        if var edited = editing {
+            edited.title = viewModel.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !gamesLocked { edited.gameIds = viewModel.selectedGames.map { $0.id } }
+            edited.scheduledDate = viewModel.scheduledDate
+            edited.recurrence = viewModel.scheduledDate == nil ? .none : viewModel.recurrence
+            edited.reminderTime = viewModel.reminderTime
+            onSave?(edited)
+            saveTrigger += 1
+            dismiss()
+            return
+        }
+        
         var participantIds = viewModel.selectedParticipants
         // Ensure creator is included in participants
         if !participantIds.contains(currentUid) {
@@ -233,12 +286,12 @@ struct CreateTournamentView: View {
         let tournament = Tournament(
             id: UUID().uuidString,
             participantIds: participantIds,
-            title: viewModel.title.trimmingCharacters(in: .whitespaces),
+            title: viewModel.title.trimmingCharacters(in: .whitespacesAndNewlines),
             gameIds: viewModel.selectedGames.map { $0.id },
             coveredGameIds: [],
             status: .upcoming,
             scheduledDate: viewModel.scheduledDate,
-            recurrence: viewModel.recurrence,
+            recurrence: viewModel.scheduledDate == nil ? .none : viewModel.recurrence,
             reminderTime: viewModel.reminderTime,
             round: 1,
             history: [],
@@ -262,6 +315,8 @@ struct FriendPickerView: View {
     
     @State private var friends: [User] = []
     @State private var isLoading = true
+    /// Selection when the picker opened, restored by Cancel.
+    @State private var original: [String]?
     
     var body: some View {
         NavigationStack {
@@ -272,7 +327,7 @@ struct FriendPickerView: View {
                 } else if friends.isEmpty {
                     EmptyStateView(
                         title: "No friends yet",
-                        message: "Add friends to invite them to tournaments"
+                        message: "Add friends from the Friends tab to invite them to tournaments"
                     )
                 } else {
                     ForEach(friends) { friend in
@@ -283,21 +338,24 @@ struct FriendPickerView: View {
                 }
             }
             .navigationTitle("Select Participants")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
+                        if let original { selectedFriends = original }
                         dismiss()
                     }
                 }
                 
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         dismiss()
                     }
-                    .disabled(selectedFriends.count < 2)
+                    .fontWeight(.semibold)
                 }
             }
             .task {
+                if original == nil { original = selectedFriends }
                 await loadFriends()
             }
         }
@@ -309,11 +367,7 @@ struct FriendPickerView: View {
         isLoading = true
         defer { isLoading = false }
         
-        do {
-            friends = try await environment.friendRepository.getFriends(uid: uid)
-        } catch {
-            print("Failed to load friends: \(error)")
-        }
+        friends = (try? await environment.friendRepository.getFriends(uid: uid)) ?? []
     }
     
     private func toggleSelection(for friendId: String) {
@@ -322,10 +376,6 @@ struct FriendPickerView: View {
         } else {
             selectedFriends.append(friendId)
         }
-        
-        // Trigger haptic feedback
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
     }
 }
 
@@ -336,86 +386,144 @@ struct FriendRow: View {
     let onTap: () -> Void
     
     var body: some View {
-        HStack(spacing: 12) {
-            AvatarView(config: friend.avatar, size: 40, name: friend.displayName, id: friend.id)
-            
-            Text(friend.displayName ?? "Unknown")
-                .foregroundStyle(.primary)
-            
-            Spacer()
-            
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                AvatarView(config: friend.avatar, size: 40, name: friend.displayName, id: friend.id)
+                
+                Text(friend.displayName ?? "Friend")
+                    .foregroundStyle(.primary)
+                
+                Spacer()
+                
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
             }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
-        }
-        .accessibilityLabel("\(friend.displayName ?? "Unknown friend")\(isSelected ? ", selected" : "")")
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isSelected)
+        .accessibilityLabel(friend.displayName ?? "Friend")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// Game picker view for selecting tournament games
+/// Multi-select game picker: your library when the search is empty, catalog typeahead when typing,
+/// and get-or-create ("Add \"X\"") so a brand-new account can build a tournament.
 struct GamePickerView: View {
     @EnvironmentObject var environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
     
     @Binding var selectedGames: [Game]
     
-    @State private var games: [Game] = []
+    @State private var searchText = ""
+    @State private var library: [Game] = []
+    @State private var results: [Game] = []
     @State private var isLoading = true
+    @State private var original: [Game]?
+    @State private var pendingNewTitle: String?
+    @State private var errorMessage: String?
+    
+    private var trimmed: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var shown: [Game] { trimmed.isEmpty ? library : results }
+    private var exactMatchExists: Bool {
+        let slug = Game.slugId(from: trimmed)
+        return (shown + selectedGames).contains { $0.id == slug || $0.titleLower == trimmed.lowercased() }
+    }
     
     var body: some View {
         NavigationStack {
             List {
-                if isLoading {
-                    ProgressView("Loading games...")
-                        .frame(maxWidth: .infinity)
-                } else if games.isEmpty {
-                    EmptyStateView(
-                        title: "No games available",
-                        message: "Add games to the catalog first"
-                    )
-                } else {
-                    ForEach(games) { game in
-                        GameRow(game: game, isSelected: selectedGames.contains(where: { $0.id == game.id })) {
-                            toggleSelection(for: game)
+                if isLoading && trimmed.isEmpty {
+                    ProgressView("Loading games...").frame(maxWidth: .infinity)
+                }
+                if !shown.isEmpty {
+                    Section(trimmed.isEmpty ? "Your games" : "Catalog") {
+                        ForEach(shown) { game in
+                            GameRow(game: game, isSelected: selectedGames.contains(where: { $0.id == game.id })) {
+                                toggleSelection(for: game)
+                            }
+                        }
+                    }
+                } else if !isLoading && trimmed.isEmpty {
+                    Section {
+                        Text("Search the catalog above, or type a new game's name to add it.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !trimmed.isEmpty && trimmed.count >= 2 && exactMatchExists == false {
+                    Section { Text("No games found").foregroundStyle(.secondary) }
+                }
+                if trimmed.count >= 2 && !exactMatchExists {
+                    Section {
+                        Button {
+                            pendingNewTitle = trimmed
+                        } label: {
+                            Label("Add \"\(trimmed)\" as a new game", systemImage: "plus.circle")
+                                .frame(minHeight: 44)
                         }
                     }
                 }
+                if let errorMessage {
+                    Section { Text(errorMessage).foregroundStyle(.red) }
+                }
             }
+            .searchable(text: $searchText, prompt: "Search games")
+            .autocorrectionDisabled()
             .navigationTitle("Select Games")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        // Dismiss handled by parent
+                        if let original { selectedGames = original }
+                        dismiss()
                     }
                 }
-                
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Done") {
-                        // Dismiss handled by parent
-                    }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
                 }
             }
             .task {
-                await loadGames()
+                if original == nil { original = selectedGames }
+                await loadLibrary()
+            }
+            .task(id: trimmed) {
+                guard trimmed.count >= 2 else { results = []; return }
+                try? await Task.sleep(for: .milliseconds(200))   // debounce; cancelled by the next keystroke
+                guard !Task.isCancelled else { return }
+                results = (try? await environment.gameRepository.searchGames(query: trimmed, limit: 20)) ?? []
+            }
+            .sheet(item: Binding(get: { pendingNewTitle.map(NewGameDraft.init) }, set: { if $0 == nil { pendingNewTitle = nil } })) { draft in
+                NewGameSheet(title: draft.title) { kind, mode in
+                    await createGame(title: draft.title, kind: kind, mode: mode)
+                }
+                .presentationDetents([.medium])
             }
         }
     }
     
-    private func loadGames() async {
+    private func loadLibrary() async {
         isLoading = true
         defer { isLoading = false }
-        
+        if let uid = environment.authProvider.currentUserUid {
+            library = (try? await environment.gameRepository.getLibraryGames(uid: uid)) ?? []
+        }
+    }
+    
+    private func createGame(title: String, kind: GameKind, mode: GameMode) async {
+        guard let uid = environment.authProvider.currentUserUid else { return }
         do {
-            // Fetch all games from catalog
-            if let uid = environment.authProvider.currentUserUid {
-                games = try await environment.gameRepository.getLibraryGames(uid: uid)
-            }
+            let game = try await environment.gameRepository.getOrCreateGame(title: title, kind: kind, mode: mode, createdBy: uid)
+            if !selectedGames.contains(where: { $0.id == game.id }) { selectedGames.append(game) }
+            try? await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
+            searchText = ""
+            errorMessage = nil
+            pendingNewTitle = nil
         } catch {
-            print("Failed to load games: \(error)")
+            errorMessage = "Couldn't add that game. Check your connection and try again."
+            pendingNewTitle = nil
         }
     }
     
@@ -425,10 +533,55 @@ struct GamePickerView: View {
         } else {
             selectedGames.append(game)
         }
-        
-        // Trigger haptic feedback
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
+    }
+}
+
+private struct NewGameDraft: Identifiable {
+    let title: String
+    var id: String { title }
+}
+
+/// Kind + mode for a game that is not in the catalog yet.
+private struct NewGameSheet: View {
+    let title: String
+    let onAdd: (GameKind, GameMode) async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind: GameKind = .video
+    @State private var mode: GameMode = .versus
+    @State private var isSaving = false
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Game type") {
+                    Picker("Type", selection: $kind) {
+                        Text("Video game").tag(GameKind.video)
+                        Text("Board game").tag(GameKind.board)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section("How you play") {
+                    Picker("Mode", selection: $mode) {
+                        Text("Versus").tag(GameMode.versus)
+                        Text("Co-op").tag(GameMode.coop)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .navigationTitle("Add \"\(title)\"")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        isSaving = true
+                        Task { await onAdd(kind, mode); dismiss() }
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(isSaving)
+                }
+            }
+        }
     }
 }
 
@@ -439,34 +592,39 @@ struct GameRow: View {
     let onTap: () -> Void
     
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "gamecontroller")
-                .foregroundStyle(.secondary)
-                .frame(width: 40, height: 40)
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text(game.title)
-                    .fontWeight(.medium)
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                Image(systemName: "gamecontroller")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
                 
-                HStack(spacing: 4) {
-                    BadgeView(text: game.kind.rawValue, color: .blue)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(game.title)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.primary)
                     
-                    BadgeView(text: game.mode.displayName, color: .green)
+                    HStack(spacing: 4) {
+                        BadgeView(text: game.kind.rawValue, color: .blue)
+                        
+                        BadgeView(text: game.mode.displayName, color: .green)
+                    }
+                }
+                
+                Spacer()
+                
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
                 }
             }
-            
-            Spacer()
-            
-            if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
-        }
-        .accessibilityLabel("\(game.title), \(isSelected ? "selected" : "")")
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isSelected)
+        .accessibilityLabel(game.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

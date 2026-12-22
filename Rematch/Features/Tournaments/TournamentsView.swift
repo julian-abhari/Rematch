@@ -12,11 +12,18 @@ struct TournamentsView: View {
     @State private var selectedSegment = 0
     @State private var path = NavigationPath()
     @State private var createError: String?
-    @ObservedObject var viewModel: TournamentsViewModel
+    /// `@StateObject` keeps the FIRST view model for the view's lifetime: the tab shell builds a new
+    /// `TournamentsViewModel` on every re-render, and a plain @ObservedObject would swap it
+    /// (list + create-sheet draft reset). Later instances passed to `init` are ignored.
+    @StateObject private var viewModel: TournamentsViewModel
+    @State private var retryToken = 0
+    @State private var pendingDelete: Tournament?
+    @State private var actionError: String?
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var environment: AppEnvironment
     
     init(viewModel: TournamentsViewModel) {
-        self.viewModel = viewModel
+        _viewModel = StateObject(wrappedValue: viewModel)
     }
     
     var body: some View {
@@ -43,7 +50,7 @@ struct TournamentsView: View {
                         } description: {
                             Text(error)
                         } actions: {
-                            Button("Try Again") { Task { await reload() } }
+                            Button("Try Again") { retryToken += 1 }
                                 .buttonStyle(.borderedProminent)
                         }
                     } else {
@@ -61,6 +68,25 @@ struct TournamentsView: View {
                                         // Hidden link keeps navigation + accessibility without the system chevron outside the card.
                                         NavigationLink(value: tournament) { EmptyView() }.opacity(0)
                                         TournamentCard(tournament: tournament, showsChevron: true)
+                                    }
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(role: .destructive) { pendingDelete = tournament } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                                    .swipeActions(edge: .leading) {
+                                        if tournament.status == .upcoming {
+                                            Button { Task { await start(tournament) } } label: {
+                                                Label("Start", systemImage: "play.fill")
+                                            }
+                                            .tint(.green)
+                                        }
+                                    }
+                                    .contextMenu {
+                                        if tournament.status == .upcoming {
+                                            Button { Task { await start(tournament) } } label: { Label("Start", systemImage: "play.fill") }
+                                        }
+                                        Button(role: .destructive) { pendingDelete = tournament } label: { Label("Delete", systemImage: "trash") }
                                     }
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(Color.clear)
@@ -95,25 +121,51 @@ struct TournamentsView: View {
             .navigationDestination(for: Tournament.self) { tournament in
                 TournamentDetailView(tournament: tournament, viewModel: TournamentDetailViewModel(tournament: tournament, environment: environment))
             }
-            .task {
-                // Load tournaments on appear
-                await reload()
-                if viewModel.tournaments.contains(where: { $0.status == .ongoing }) { selectedSegment = 1 }
-                #if DEBUG
-                if let seg = DebugLaunch.value(for: "-segment"), let n = Int(seg) { selectedSegment = n }
-                #endif
-                #if DEBUG
-                if let key = DebugLaunch.value(for: "-openTournament") {
-                    if let match = viewModel.tournaments.first(where: { $0.title == key || $0.id == key }) {
-                        path.append(match)
-                    } else if let byId = try? await viewModel.repository.getTournament(id: key) {
-                        path.append(byId)  // e.g. to preview as a non-participant
+            .task(id: retryToken) {
+                // Live list: no stale cards after Start / match changes in detail.
+                guard let uid = environment.authProvider.currentUserUid else { return }
+                var first = true
+                for await tournaments in viewModel.observe(for: uid) {
+                    if first {
+                        first = false
+                        if tournaments.contains(where: { $0.status == .ongoing }) { selectedSegment = 1 }
+                        #if DEBUG
+                        if let seg = DebugLaunch.value(for: "-segment"), let n = Int(seg) { selectedSegment = n }
+                        if let key = DebugLaunch.value(for: "-openTournament") {
+                            if let match = tournaments.first(where: { $0.title == key || $0.id == key }) {
+                                path.append(match)
+                            } else if let byId = try? await viewModel.repository.getTournament(id: key) {
+                                path.append(byId)  // e.g. to preview as a non-participant
+                            }
+                        }
+                        #endif
                     }
+                    await TournamentReminderCoordinator().reconcile(visible: tournaments)
                 }
-                #endif
             }
+            .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
+                Task { await reload() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // Reminders are one-shot per occurrence: top them up whenever the app comes forward.
+                if phase == .active { Task { await reload() } }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openTournamentFromReminder)) { note in
+                openFromReminder(note.object as? String)
+            }
+            .onAppear { openFromReminder(ReminderNotificationDelegate.shared.takePendingTournamentId()) }
             .refreshable { await reload() }
         }
+        .confirmationDialog("Delete this tournament?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible, presenting: pendingDelete) { tournament in
+            Button("Delete \(tournament.title)", role: .destructive) { Task { await delete(tournament) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This removes it for everyone in it. Matches you logged stay in your history.")
+        }
+        .alert("Something went wrong", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(actionError ?? "") }
         .alert("Couldn't create tournament", isPresented: Binding(get: { createError != nil }, set: { if !$0 { createError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(createError ?? "") }
@@ -141,6 +193,33 @@ struct TournamentsView: View {
         if let uid = environment.authProvider.currentUserUid {
             await viewModel.loadTournaments(for: uid)
             await TournamentReminderCoordinator().reconcile(visible: viewModel.tournaments)
+        }
+    }
+    
+    private func start(_ tournament: Tournament) async {
+        do {
+            try await viewModel.repository.startTournament(id: tournament.id)
+            selectedSegment = 1
+            await reload()
+        } catch {
+            actionError = "Couldn't start the tournament. Check your connection and try again."
+        }
+    }
+    
+    private func delete(_ tournament: Tournament) async {
+        do {
+            try await viewModel.repository.deleteTournament(id: tournament.id)
+            await TournamentReminderCoordinator().tournamentDeleted(tournament.id)
+            await reload()
+        } catch {
+            actionError = "Couldn't delete the tournament. Check your connection and try again."
+        }
+    }
+    
+    private func openFromReminder(_ id: String?) {
+        guard let id else { return }
+        Task {
+            if let t = try? await viewModel.repository.getTournament(id: id) { path = NavigationPath([t]) }
         }
     }
     
@@ -196,6 +275,7 @@ struct TournamentsView: View {
 }
 
 /// View model for tournaments list
+@MainActor
 final class TournamentsViewModel: ObservableObject {
     @Published var tournaments: [Tournament] = []
     @Published var isLoading: Bool = false
@@ -213,8 +293,32 @@ final class TournamentsViewModel: ObservableObject {
         #endif
     }
     
+    /// Live list. Listener errors become `errorMessage` (error state with Retry), never an empty list.
+    func observe(for uid: String) -> AsyncStream<[Tournament]> {
+        AsyncStream { continuation in
+            let task = Task { @MainActor in
+                isLoading = tournaments.isEmpty
+                do {
+                    #if DEBUG
+                    if DebugLaunch.has("-simulateTournamentError") { throw URLError(.notConnectedToInternet) }
+                    #endif
+                    for try await list in repository.observeTournaments(for: uid) {
+                        tournaments = list
+                        errorMessage = nil
+                        isLoading = false
+                        continuation.yield(list)
+                    }
+                } catch {
+                    errorMessage = "Check your connection and try again."
+                    isLoading = false
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+    
     func loadTournaments(for uid: String) async {
-        isLoading = true
         do {
             #if DEBUG
             if DebugLaunch.has("-simulateTournamentError") { throw URLError(.notConnectedToInternet) }
