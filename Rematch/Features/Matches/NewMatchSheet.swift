@@ -36,6 +36,8 @@ struct NewMatchSheet: View {
     @State private var selectedGameId: String?
     @State private var selectedGameTitle: String?
     @State private var errorMessage: String?
+    @State private var showNewGameAlert = false
+    @State private var newGameTitle = ""
     @State private var isSaving = false
     @State private var savedCount = 0
 
@@ -56,7 +58,8 @@ struct NewMatchSheet: View {
     }
 
     private var selectedFriend: User? { friends.first { $0.id == selectedFriendId } }
-    private var canSave: Bool { selectedFriend != nil && !isSaving }
+    private var hasGame: Bool { editingMatch != nil || selectedGameTitle != nil }
+    private var canSave: Bool { selectedFriend != nil && hasGame && !isSaving }
 
     var body: some View {
         NavigationStack {
@@ -98,6 +101,13 @@ struct NewMatchSheet: View {
                 .accessibilityHint(selectedFriend == nil ? "Pick an opponent first" : "")
             }
             .sensoryFeedback(.success, trigger: savedCount)
+            .alert("New game", isPresented: $showNewGameAlert) {
+                TextField("Game title", text: $newGameTitle)
+                Button("Add") { Task { await addNewGame() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It will be added to your games.")
+            }
             .task {
                 await load()
                 #if DEBUG
@@ -143,13 +153,17 @@ struct NewMatchSheet: View {
     private var gameSection: some View {
         Section("Game") {
             Menu {
-                Button("No game") { selectedGameId = nil; selectedGameTitle = nil }
                 ForEach(games) { game in
-                    Button(game.title) { selectedGameId = game.id; selectedGameTitle = game.title }
+                    Button(game.title) { selectedGameId = game.id; selectedGameTitle = game.title; Haptics.selection() }
+                }
+                Divider()
+                Button { newGameTitle = ""; showNewGameAlert = true } label: {
+                    Label("Add new game…", systemImage: "plus")
                 }
             } label: {
                 HStack {
                     Label(selectedGameTitle ?? "Choose a game", systemImage: "gamecontroller")
+                        .foregroundStyle(selectedGameTitle == nil ? Color.secondary : Color.accentColor)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
                 }
@@ -268,7 +282,11 @@ struct NewMatchSheet: View {
         } catch {
             errorMessage = "Couldn't load friends: \(error.localizedDescription)"
         }
-        games = (try? await environment.gameRepository.getLibraryGames(uid: myUid)) ?? []
+        // My Games = library + games from my matches
+        games = (try? await environment.gameRepository.getMyGames(uid: myUid, matchRepository: environment.matchRepository)) ?? []
+        if games.isEmpty {
+            games = (try? await environment.gameRepository.getLibraryGames(uid: myUid)) ?? []
+        }
 
         if let m = editingMatch {
             selectedFriendId = m.participantIds.first { $0 != myUid }
@@ -292,6 +310,16 @@ struct NewMatchSheet: View {
         } else {
             // Default to the most recent rival, else the first friend
             let recent = (try? await environment.matchRepository.getMatches(for: myUid)) ?? []
+            // Always have a game: prefill > last played > first in library
+            if selectedGameTitle == nil {
+                if let last = recent.sorted(by: { $0.playedAt > $1.playedAt }).first(where: { $0.gameTitle != nil }) {
+                    selectedGameId = last.gameId
+                    selectedGameTitle = last.gameTitle
+                } else if let first = games.first {
+                    selectedGameId = first.id
+                    selectedGameTitle = first.title
+                }
+            }
             let rivalId = recent
                 .filter { $0.participantIds.count == 2 }
                 .sorted { $0.playedAt > $1.playedAt }
@@ -301,6 +329,21 @@ struct NewMatchSheet: View {
             winnerUid = myUid
         }
         isLoading = false
+    }
+
+    private func addNewGame() async {
+        let title = newGameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        do {
+            let game = try await environment.gameRepository.getOrCreateGame(
+                title: title, kind: .video, mode: mode, createdBy: myUid)
+            try? await environment.gameRepository.addToLibrary(uid: myUid, gameId: game.id)
+            if !games.contains(where: { $0.id == game.id }) { games.append(game) }
+            withAnimation(.snappy) { selectedGameId = game.id; selectedGameTitle = game.title }
+            Haptics.selection()
+        } catch {
+            errorMessage = "Couldn't add game: \(error.localizedDescription)"
+        }
     }
 
     private func saveMatch() async {
