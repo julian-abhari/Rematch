@@ -75,5 +75,5 @@ struct MediaThumb: View {
 
 #Preview("Placeholder (in-memory)") {
     MediaThumb(path: "missing.jpg", type: .photo, size: .init(width: 120, height: 120))
-        .environmentObject(AppEnvironment(useInMemory: true))
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }

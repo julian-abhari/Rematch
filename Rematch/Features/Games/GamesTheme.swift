@@ -188,3 +188,15 @@ struct ModeBadge: View {
             .cornerRadius(4)
     }
 }
+
+// MARK: - Zoom transition (iOS 18+, no-op on iOS 17)
+
+extension View {
+    @ViewBuilder func gamesTransitionSource(id: some Hashable, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 18.0, *) { matchedTransitionSource(id: id, in: namespace) } else { self }
+    }
+
+    @ViewBuilder func gamesZoomTransition(id: some Hashable, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 18.0, *) { navigationTransition(.zoom(sourceID: id, in: namespace)) } else { self }
+    }
+}

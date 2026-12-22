@@ -19,6 +19,10 @@ struct GamesView: View {
     @State private var filter: GameFilter = .all
     @State private var showingAddGame = false
     @State private var addGameTitle = ""
+    @Namespace private var zoomNamespace
+    @State private var viewerItems: [MediaPath] = []
+    @State private var viewerSelection: Int?
+    @State private var filterTrigger = 0
     @State private var selectedGame: Game?
     @State private var addedTrigger = 0
     @State private var errorTrigger = 0
@@ -65,7 +69,7 @@ struct GamesView: View {
     }
 
     private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 260 : 150), spacing: GamesTheme.spacingLG)]
+        [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 150), spacing: GamesTheme.spacingLG, alignment: .top)]
     }
 
     var body: some View {
@@ -84,7 +88,12 @@ struct GamesView: View {
                         AddGameView(initialTitle: addGameTitle) { _ in Task { await load(showSpinner: false) } }
                     }
                 }
-                .navigationDestination(item: $selectedGame) { GameDetailView(game: $0) }
+                .navigationDestination(item: $selectedGame) {
+                    GameDetailView(game: $0).gamesZoomTransition(id: $0.id, in: zoomNamespace)
+                }
+                .mediaViewer(items: viewerItems, selection: $viewerSelection)
+                .sensoryFeedback(.selection, trigger: filterTrigger)
+                .sensoryFeedback(.impact(weight: .light), trigger: selectedGame?.id)
                 .refreshable { await load(showSpinner: false) }
                 .task { await load(showSpinner: true) }
                 .task(id: trimmedQuery) { await search() }
@@ -124,9 +133,10 @@ struct GamesView: View {
                         if !visibleGames.isEmpty {
                             VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
                                 if isSearchActive { sectionHeader("My Games") }
-                                LazyVGrid(columns: columns, spacing: GamesTheme.spacingXL) {
+                                LazyVGrid(columns: columns, alignment: .leading, spacing: GamesTheme.spacingLG) {
                                     ForEach(visibleGames) { entry in
                                         GameCard(game: entry.game, record: entry.record) { selectedGame = entry.game }
+                                            .gamesTransitionSource(id: entry.id, in: zoomNamespace)
                                             .transition(.scale(scale: 0.9).combined(with: .opacity))
                                     }
                                 }
@@ -142,26 +152,19 @@ struct GamesView: View {
                     .padding(.bottom, GamesTheme.spacingXL)
                     .animation(.snappy, value: visibleGames)
                 }
+                .contentMargins(.bottom, 88, for: .scrollContent)   // clear the floating search bar
                 .scrollDismissesKeyboard(.interactively)
             }
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: GamesTheme.spacingLG) {
-            Text("🦖").font(.system(size: 72)).accessibilityHidden(true)
-            Text("No games yet").font(.title2.bold())
-            Text("Add a game you play, or search the catalog to find one your friends already track.")
-                .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button { addGameTitle = ""; showingAddGame = true } label: {
-                Label("Add your first game", systemImage: "plus")
-                    .frame(minHeight: GamesTheme.minHitSize)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-        }
-        .padding(GamesTheme.spacingXL)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        DinoEmptyState(
+            title: "No games yet",
+            message: "Add a game you play, or search the catalog for one your friends already track.",
+            actionTitle: "Add your first game"
+        ) { addGameTitle = ""; showingAddGame = true }
+        .frame(maxHeight: .infinity)
     }
 
     private var filterPicker: some View {
@@ -169,6 +172,7 @@ struct GamesView: View {
             ForEach(GameFilter.allCases) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
+        .onChange(of: filter) { filterTrigger += 1 }
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -232,10 +236,10 @@ struct GamesView: View {
     }
 
     private var skeletonGrid: some View {
-        LazyVGrid(columns: columns, spacing: GamesTheme.spacingXL) {
+        LazyVGrid(columns: columns, spacing: GamesTheme.spacingLG) {
             ForEach(0..<6, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
-                    Color(.systemGray5).aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    Color(.systemGray5).aspectRatio(4.0 / 3.0, contentMode: .fit)
                         .clipShape(GamesTheme.cardShape)
                     Text("Game title").font(.headline)
                     Text("Versus").font(.subheadline)
@@ -250,8 +254,11 @@ struct GamesView: View {
     private func load(showSpinner: Bool) async {
         if showSpinner && myGames.isEmpty { phase = .loading }
         do {
-            let games = try await environment.gameRepository.getMyGames(uid: uid, matchRepository: environment.matchRepository)
+            var games = try await environment.gameRepository.getMyGames(uid: uid, matchRepository: environment.matchRepository)
             let matches = try await environment.matchRepository.getMatches(for: uid)
+            #if DEBUG
+            if CommandLine.arguments.contains("-debugEmptyGames") { games = [] }
+            #endif
             let entries = games.map { game -> GameEntry in
                 let stats = GameStats.compute(matches: matches, uid: uid, gameId: game.id)
                 return GameEntry(game: game, record: stats.cardRecord(mode: game.mode))
@@ -289,20 +296,55 @@ struct GamesView: View {
     }
 
     #if DEBUG
-    /// Simulator walkthrough helpers: `-debugOpenGame`, `-debugAddGame`, `-debugSearch <text>`.
+    /// Simulator walkthrough helpers: `-debugOpenGame`, `-debugOpenGameTitle <t>`, `-debugAddGame`,
+    /// `-debugSearch <text>`, `-debugEmptyGames`, `-debugViewer`.
     private func applyDebugLaunchArguments() {
         let args = CommandLine.arguments
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
         if args.contains("-debugOpenGame"), selectedGame == nil { selectedGame = myGames.first?.game }
+        if let t = value("-debugOpenGameTitle"), selectedGame == nil { selectedGame = myGames.first { $0.game.title == t }?.game }
         if args.contains("-debugAddGame"), !showingAddGame { showingAddGame = true }
-        if let i = args.firstIndex(of: "-debugSearch"), i + 1 < args.count, searchText.isEmpty { searchText = args[i + 1] }
+        if let q = value("-debugSearch"), searchText.isEmpty { searchText = q }
+        if args.contains("-debugViewer"), viewerItems.isEmpty { Task { await seedViewer() } }
+    }
+
+    /// Uploads two generated photos to the in-memory storage and opens the viewer on them (plus one missing item for the error state).
+    private func seedViewer() async {
+        var items: [MediaPath] = []
+        for (i, hue) in [0.55, 0.05].enumerated() {
+            let size = CGSize(width: 900, height: 1200)
+            let data = UIGraphicsImageRenderer(size: size).jpegData(withCompressionQuality: 0.8) { ctx in
+                UIColor(hue: hue, saturation: 0.6, brightness: 0.8, alpha: 1).setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+                let text = "Photo \(i + 1)" as NSString
+                text.draw(at: CGPoint(x: 80, y: 500), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 140), .foregroundColor: UIColor.white])
+            }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("dbg\(i).jpg")
+            try? data.write(to: url)
+            if let up = try? await environment.storageService.uploadMatchMedia(url: url, matchId: "debug") {
+                items.append(MediaPath(path: up.path, type: .photo))
+            }
+        }
+        items.append(MediaPath(path: "matches/debug/missing.jpg", type: .photo))
+        viewerItems = items
+        viewerSelection = args_startIndex
+    }
+
+    private var args_startIndex: Int {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "-debugViewerIndex"), i + 1 < args.count, let n = Int(args[i + 1]) { return n }
+        return 0
     }
     #endif
 }
 
 #Preview("My Games (in-memory)") {
-    GamesView().environmentObject(AppEnvironment(useInMemory: true))
+    GamesView().environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }
 
 #Preview("Dark") {
-    GamesView().environmentObject(AppEnvironment(useInMemory: true)).preferredColorScheme(.dark)
+    GamesView().environmentObject(AppEnvironment(useInMemory: true, signedIn: true)).preferredColorScheme(.dark)
 }

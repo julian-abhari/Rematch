@@ -237,7 +237,7 @@ private struct ZoomableImage: UIViewRepresentable {
 }
 
 #Preview("Viewer (in-memory)") {
-    let env = AppEnvironment(useInMemory: true)
+    let env = AppEnvironment(useInMemory: true, signedIn: true)
     return MediaViewer(paths: [.init(path: "missing/photo.jpg", type: .photo)])
         .environmentObject(env)
 }

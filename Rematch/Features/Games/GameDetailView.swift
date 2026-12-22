@@ -397,13 +397,13 @@ extension MatchResult.Kind {
     NavigationStack {
         GameDetailView(game: Game(id: "catan", title: "Catan", kind: .board, mode: .versus, createdBy: "user_raptor_001"))
     }
-    .environmentObject(AppEnvironment(useInMemory: true))
+    .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }
 
 #Preview("Co-op (dark)") {
     NavigationStack {
         GameDetailView(game: Game(id: "stardew-valley", title: "Stardew Valley", kind: .video, mode: .coop, createdBy: "user_raptor_001"))
     }
-    .environmentObject(AppEnvironment(useInMemory: true))
+    .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
     .preferredColorScheme(.dark)
 }

@@ -51,31 +51,37 @@ struct GameCard: View {
     var record: String?
     var onTap: (() -> Void)? = nil
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         Button {
             onTap?()
         } label: {
             VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
                 Color.clear
-                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    .aspectRatio(typeSize.isAccessibilitySize ? 16.0 / 9.0 : 4.0 / 3.0, contentMode: .fit)
                     .overlay { GameCoverView(game: game) }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let record { RecordChip(text: record).padding(GamesTheme.spacingSM) }
+                    }
                     .clipShape(GamesTheme.cardShape)
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
 
-                Text(game.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
-
-                HStack(spacing: GamesTheme.spacingSM) {
-                    Text(game.mode.displayName).rematchModeBadge(mode: game.mode)
-                    if let record {
-                        Text(record)
-                            .font(.subheadline.monospacedDigit())
+                VStack(alignment: .leading, spacing: GamesTheme.spacingXS) {
+                    Text(game.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: GamesTheme.spacingSM) {
+                        Text(game.mode.displayName).rematchModeBadge(mode: game.mode)
+                        Image(systemName: game.kind == .board ? "dice" : "gamecontroller")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
                 }
+                Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
         }
@@ -89,6 +95,21 @@ struct GameCard: View {
         var text = "\(game.title), \(game.kind.displayName), \(game.mode.displayName)"
         if let record { text += ", record \(record.replacingOccurrences(of: "-", with: " and "))" }
         return text
+    }
+}
+
+/// "7-5" chip shown over the cover. Material keeps it legible on any cover, light or dark.
+struct RecordChip: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "trophy.fill")
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, GamesTheme.spacingSM)
+            .padding(.vertical, GamesTheme.spacingXS)
+            .background(.ultraThinMaterial, in: Capsule())
+            .environment(\.colorScheme, .dark)
+            .foregroundStyle(.white)
     }
 }
 

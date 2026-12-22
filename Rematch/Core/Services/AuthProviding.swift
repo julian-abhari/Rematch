@@ -90,11 +90,12 @@ final class FirebaseAuthProvider: AuthProviding {
 /// In-memory implementation for testing and demo mode
 @MainActor
 final class InMemoryAuthProvider: AuthProviding {
-    // In-memory mode starts signed in as the seeded demo user (Alice) so `-useInMemory` reaches the tabs.
-    private var signedInUid: String? = "user_raptor_001"
+    private var signedInUid: String?
     private let seededUsers: [String: InMemoryUser]
     
-    init() {
+    /// `signedIn: true` starts as the seeded demo user (Alice); default stays signed out.
+    init(signedIn: Bool = false) {
+        self.signedInUid = signedIn ? "user_raptor_001" : nil
         // Seed demo users for in-memory mode
         self.seededUsers = [
             "user_raptor_001": InMemoryUser(

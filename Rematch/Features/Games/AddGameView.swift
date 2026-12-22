@@ -164,11 +164,11 @@ struct AddGameView: View {
 
 #Preview("Add Game (in-memory)") {
     NavigationStack { AddGameView() }
-        .environmentObject(AppEnvironment(useInMemory: true))
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }
 
 #Preview("Prefilled, dark") {
     NavigationStack { AddGameView(initialTitle: "Catan") }
-        .environmentObject(AppEnvironment(useInMemory: true))
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
         .preferredColorScheme(.dark)
 }
