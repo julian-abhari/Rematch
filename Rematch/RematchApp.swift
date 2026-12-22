@@ -25,11 +25,19 @@ struct RootView: View {
     var body: some View {
         Group {
             // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
-            if !environment.authProvider.isSignedIn {
+            if !environment.isSignedIn || environment.needsOnboarding {
                 OnboardingView(environment: environment)
             } else {
                 TabNavigationView()
             }
+        }
+        .task(id: environment.isSignedIn) {
+            guard environment.isSignedIn, let uid = environment.authProvider.currentUserUid else {
+                environment.needsOnboarding = true
+                return
+            }
+            let user = try? await environment.userRepository.getUser(uid: uid)
+            environment.needsOnboarding = !(user?.onboardingComplete ?? false)
         }
     }
 }

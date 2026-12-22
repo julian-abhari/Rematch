@@ -138,7 +138,7 @@ struct ProfileView: View {
     private func handleSignOut() async {
         do {
             try environment.authProvider.signOut()
-            // AuthState listener will update the UI
+            environment.refreshAuth()
         } catch {
             errorMessage = "Failed to sign out"
         }
@@ -156,6 +156,7 @@ struct ProfileView: View {
             
             // Sign out after successful deletion
             try environment.authProvider.signOut()
+            environment.refreshAuth()
             
         } catch let error as AuthErrorCode {
             errorMessage = "Failed to delete account: \(error.localizedDescription)"

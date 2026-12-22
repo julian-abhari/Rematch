@@ -93,7 +93,9 @@ final class InMemoryAuthProvider: AuthProviding {
     private var signedInUid: String?
     private let seededUsers: [String: InMemoryUser]
     
-    init() {
+    init(signedIn: Bool = true) {
+        // Demo mode launches signed in as Alice (pass signedIn: false to test onboarding)
+        self.signedInUid = signedIn ? "user_raptor_001" : nil
         // Seed demo users for in-memory mode
         self.seededUsers = [
             "user_raptor_001": InMemoryUser(

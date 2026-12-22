@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import FirebaseAuth
 
 /// App-wide environment with injectable dependencies
 final class AppEnvironment: ObservableObject {
@@ -23,11 +24,27 @@ final class AppEnvironment: ObservableObject {
 
     // Auth provider (protocol-based for testing)
     let authProvider: AuthProviding
+
+    /// Observable mirror of auth state so RootView re-renders on sign-in/out.
+    /// Call `refreshAuth()` after any sign-in / sign-out on the provider.
+    @Published private(set) var isSignedIn = false
+    /// True while the signed-in user has no completed profile (resume onboarding).
+    @Published var needsOnboarding = true
+    private var authHandle: AuthStateDidChangeListenerHandle?
+
+    func refreshAuth() {
+        let signedIn = authProvider.isSignedIn
+        if signedIn != isSignedIn { isSignedIn = signedIn }
+    }
+
+    deinit {
+        if let authHandle { Auth.auth().removeStateDidChangeListener(authHandle) }
+    }
     
     init(useInMemory: Bool = false) {
         if useInMemory {
             // In-memory implementations for demo/previews
-            let inMemoryAuth = InMemoryAuthProvider()
+            let inMemoryAuth = InMemoryAuthProvider(signedIn: !CommandLine.arguments.contains("-signedOut"))
             self.authProvider = inMemoryAuth
             self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()
@@ -45,6 +62,12 @@ final class AppEnvironment: ObservableObject {
             self.matchRepository = FirestoreMatchRepository()
             self.tournamentRepository = FirestoreTournamentRepository()
             self.storageService = FirebaseStorageService()
+        }
+        self.isSignedIn = authProvider.isSignedIn
+        if !useInMemory {
+            authHandle = Auth.auth().addStateDidChangeListener { [weak self] _, _ in
+                Task { @MainActor in self?.refreshAuth() }
+            }
         }
     }
 }
