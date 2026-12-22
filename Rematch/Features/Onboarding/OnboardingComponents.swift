@@ -32,8 +32,20 @@ struct StepScaffold<Content: View, Actions: View>: View {
     var subtitle: String?
     @ViewBuilder var content: () -> Content
     @ViewBuilder var actions: () -> Actions
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if typeSize.isAccessibilitySize { scaffold.safeAreaPadding(.bottom, 0) } else { scaffold.safeAreaInset(edge: .bottom, spacing: 0) { pinnedActions } }
+    }
+
+    private var pinnedActions: some View {
+        VStack(spacing: 12) { actions() }
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
+    }
+
+    private var scaffold: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -49,6 +61,8 @@ struct StepScaffold<Content: View, Actions: View>: View {
                     }
                 }
                 content()
+                // Large accessibility sizes: actions scroll with content instead of pinning (no overlap)
+                if typeSize.isAccessibilitySize { VStack(spacing: 12) { actions() } }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
@@ -57,13 +71,6 @@ struct StepScaffold<Content: View, Actions: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 12) { actions() }
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .padding(.bottom, 12)
-                .background(.ultraThinMaterial.opacity(0.0))
-        }
     }
 }
 

@@ -90,6 +90,7 @@ struct OnboardingView: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .tint(.primary)
                     .accessibilityLabel("Back")
                 }
