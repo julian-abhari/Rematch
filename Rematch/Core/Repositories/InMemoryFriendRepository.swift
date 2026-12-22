@@ -152,15 +152,15 @@ final class InMemoryFriendRepository: FriendRepository {
     
     func getFriends(uid: String) async throws -> [User] {
         // Find all friendship keys containing this uid
+        // Keys are "uidA_uidB" and uids themselves contain underscores, so strip by prefix/suffix.
         let friendUids = friendships.compactMap { key -> String? in
-            let parts = key.components(separatedBy: "_")
-            if parts.first == uid { return parts.last }
-            if parts.last == uid { return parts.first }
+            if key.hasPrefix(uid + "_") { return String(key.dropFirst(uid.count + 1)) }
+            if key.hasSuffix("_" + uid) { return String(key.dropLast(uid.count + 1)) }
             return nil
         }
         
-        // Return user objects for friend uids
-        return friendUids.compactMap { users[$0] }
+        // Users are stored by tag; look them up by uid.
+        return friendUids.compactMap { friendUid in users.values.first { $0.id == friendUid } }
     }
     
     func areFriends(uid1: String, uid2: String) async throws -> Bool {

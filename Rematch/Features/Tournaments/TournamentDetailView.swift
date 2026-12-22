@@ -2,7 +2,7 @@
 //  TournamentDetailView.swift
 //  Rematch
 //
-//  Tournament detail view - game checklist, scoreboard, matches, history
+//  Live tournament detail: progress, game checklist, scoreboard, matches, history
 //
 
 import SwiftUI
@@ -10,290 +10,468 @@ import Combine
 
 struct TournamentDetailView: View {
     @ObservedObject var viewModel: TournamentDetailViewModel
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    
+    @State private var logTarget: LogTarget?
+    @State private var startTick = 0
+    @State private var celebrate = false
+    @State private var completionTick = 0
+    
+    struct LogTarget: Identifiable {
+        let gameId: String
+        let title: String
+        var id: String { gameId }
+    }
     
     init(tournament: Tournament, viewModel: TournamentDetailViewModel) {
         self.viewModel = viewModel
     }
     
+    private var tournament: Tournament { viewModel.tournament }
+    
     var body: some View {
-        List {
-            // Winner banner if completed
-            if viewModel.tournament.status == .completed {
-                Section {
-                    winnerBanner
-                        .accessibilityLabel("Tournament complete! Winner: \(viewModel.tournament.history.last?.winnerUids?.joined(separator: ", ") ?? "Draw")")
-                }
+        ZStack {
+            List {
+                if tournament.status == .completed { resultSection }
+                if tournament.status == .upcoming { startSection }
+                progressSection
+                gamesSection
+                if !viewModel.scores.isEmpty { scoreboardSection }
+                matchesSection
+                if !tournament.history.isEmpty { historySection }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.visible)
             
-            // Game checklist - with actual game titles
-            Section {
-                ForEach(viewModel.tournament.gameIds, id: \.self) { gameId in
-                    GameChecklistRow(
-                        gameId: gameId,
-                        gameTitle: viewModel.getGameTitle(for: gameId),  // FIX: Get actual game title
-                        isCovered: viewModel.tournament.coveredGameIds.contains(gameId),
-                        onLogMatch: {
-                            viewModel.logMatch(for: gameId)
-                        }
-                    )
-                }
-            } header: {
-                Text("Progress: \(viewModel.tournament.coveredGameIds.count) of \(viewModel.tournament.gameIds.count) games completed")
-            }
-            
-            // Scoreboard section - with actual participant names
-            if !viewModel.participantScores.isEmpty {
-                Section("Scoreboard") {
-                    ForEach(viewModel.participantScores, id: \.uid) { entry in
-                        HStack {
-                            Text(entry.name)
-                            
-                            Spacer()
-                            
-                            Text("\(entry.wins) wins")
-                                .fontWeight(entry.isTop ? .bold : .regular)
-                                .foregroundStyle(entry.isTop ? .green : .secondary)
-                        }
-                        .accessibilityLabel("\(entry.name): \(entry.wins) wins, \(entry.isTop ? "leader" : "")")
-                    }
-                }
-            }
-            
-            // Matches section - with actual game titles and results
-            Section("Matches") {
-                if viewModel.matches.isEmpty {
-                    Text("No matches yet")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.matches) { match in
-                        HStack {
-                            Text(match.gameTitle ?? "Unknown Game")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(matchResultText(for: match.result))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            
-            // Round history (for recurring tournaments)
-            if !viewModel.tournament.history.isEmpty {
-                Section("History") {
-                    ForEach(viewModel.tournament.history, id: \.round) { entry in
-                        HStack {
-                            Text("Round \(entry.round)")
-                            
-                            Spacer()
-                            
-                            if let winners = entry.winnerUids, !winners.isEmpty {
-                                Text("Winner: \(winners.joined(separator: ", "))")
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                Text("Draw — rematch?")
-                                    .foregroundStyle(.orange)
-                            }
-                            
-                            Text(formatDate(entry.completedAt))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+            if celebrate && !reduceMotion {
+                ConfettiView()
+                    .ignoresSafeArea()
+                    .transition(.opacity)
             }
         }
-        .navigationTitle(viewModel.tournament.title)
-        .toolbar {
-            if viewModel.tournament.status == .upcoming {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Start") {
-                        viewModel.startTournament()
-                    }
+        .navigationTitle(tournament.title)
+        .navigationBarTitleDisplayMode(.large)
+        .sensoryFeedback(.success, trigger: completionTick)
+        .sensoryFeedback(.impact(weight: .medium), trigger: startTick)
+        .task {
+            #if DEBUG
+            Task {
+                try? await Task.sleep(for: .milliseconds(800))
+                if DebugLaunch.has("-debugLogAndComplete"), let g = tournament.gameIds.first(where: { !tournament.coveredGameIds.contains($0) }),
+                   let me = environment.authProvider.currentUserUid, let other = tournament.participantIds.first(where: { $0 != me }) {
+                    let m = Match(participantIds: [me, other], gameId: g, gameTitle: viewModel.title(for: g), mode: .versus,
+                                  result: MatchResult(type: .win, winnerUids: [me], progressPercent: nil, progressLabel: nil),
+                                  tournamentId: tournament.id, tournamentRound: tournament.round, createdBy: me)
+                    try? await environment.matchRepository.createMatch(m)
                 }
+                if DebugLaunch.has("-openLogMatch"), let g = tournament.gameIds.first(where: { !tournament.coveredGameIds.contains($0) }) {
+                    logTarget = LogTarget(gameId: g, title: viewModel.title(for: g))
+                }
+            }
+            #endif
+            await viewModel.observe()
+        }
+        .refreshable { await viewModel.reloadMatches() }
+        .onChange(of: viewModel.completionEvents) { _, _ in
+            completionTick += 1
+            withAnimation(.snappy) { celebrate = true }
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                withAnimation(.easeOut) { celebrate = false }
+            }
+        }
+        .sheet(item: $logTarget, onDismiss: { Task { await viewModel.reloadMatches() } }) { target in
+            NewMatchSheet(
+                environment: environment,
+                tournamentId: tournament.id,
+                tournamentRound: tournament.round,
+                selectedGameId: target.gameId,
+                selectedGameTitle: target.title
+            )
+        }
+        .overlay {
+            if viewModel.loadFailed {
+                ContentUnavailableView {
+                    Label("Couldn't load tournament", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("Try Again") { Task { await viewModel.observe() } }
+                        .buttonStyle(.borderedProminent)
+                }
+                .background(.background)
             }
         }
     }
     
-    private var winnerBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "trophy.fill")
-                .font(.title2)
-                .foregroundStyle(.yellow)
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Tournament Complete!")
+    // MARK: Sections
+    
+    private var resultSection: some View {
+        Section {
+            HStack(spacing: 16) {
+                Image(systemName: "trophy.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.yellow)
+                    .symbolEffect(.bounce, value: completionTick)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tournament complete!")
+                        .font(.headline)
+                    Text(viewModel.resultText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+        }
+        .listRowBackground(Color.yellow.opacity(0.15))
+    }
+    
+    private var startSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Not started", systemImage: "clock")
                     .font(.headline)
-                
-                if let winners = viewModel.tournament.history.last?.winnerUids, !winners.isEmpty {
-                    Text("Winner: \(winners.joined(separator: ", "))")
+                Text("Matches only count once the tournament has started.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button {
+                    startTick += 1
+                    Task { await viewModel.start() }
+                } label: {
+                    Label("Start Tournament", systemImage: "play.fill")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+    
+    private var progressSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)")
+                        .font(.title.bold())
+                        .contentTransition(.numericText())
+                    Text("games played")
                         .foregroundStyle(.secondary)
-                } else {
-                    Text("Draw — rematch?")
-                        .foregroundStyle(.orange)
+                    Spacer()
+                    if tournament.recurrence != .none {
+                        Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                TournamentProgressBar(
+                    covered: tournament.coveredGameIds.count,
+                    total: tournament.gameIds.count,
+                    tint: tournament.status == .completed ? .green : .accentColor
+                )
+                if let date = tournament.scheduledDate {
+                    Label(date.formatted(.dateTime.weekday().month().day()), systemImage: "calendar")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+            .animation(.snappy, value: tournament.coveredGameIds.count)
+        }
+    }
+    
+    private var gamesSection: some View {
+        Section("Games") {
+            ForEach(tournament.gameIds, id: \.self) { gameId in
+                let covered = tournament.coveredGameIds.contains(gameId)
+                let title = viewModel.title(for: gameId)
+                HStack(spacing: 12) {
+                    Image(systemName: covered ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(covered ? Color.green : Color.secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                        if covered, let winner = viewModel.winnerName(forGame: gameId) {
+                            Text(winner)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if tournament.status == .ongoing && !covered {
+                        Button("Log Match") {
+                            logTarget = LogTarget(gameId: gameId, title: title)
+                        }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Log match for \(title)")
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(covered ? "Played" : "Not played yet")
+            }
+        }
+    }
+    
+    private var scoreboardSection: some View {
+        Section("Scoreboard") {
+            ForEach(viewModel.scores) { entry in
+                HStack(spacing: 12) {
+                    if let avatar = entry.avatar {
+                        DinoAvatarView(config: avatar, size: 36)
+                    } else {
+                        Image(systemName: "person.circle.fill")
+                            .font(.title)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(entry.name)
+                    if entry.isLeader {
+                        Image(systemName: "crown.fill")
+                            .foregroundStyle(.yellow)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer()
+                    Text("\(entry.wins)")
+                        .font(.title3.bold())
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(entry.wins == 1 ? "win" : "wins")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(entry.name), \(entry.wins) \(entry.wins == 1 ? "win" : "wins")\(entry.isLeader ? ", leading" : "")")
+            }
+        }
+    }
+    
+    private var matchesSection: some View {
+        Section("Matches") {
+            if viewModel.matches.isEmpty {
+                Text("No matches logged yet")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.matches) { match in
+                    HStack {
+                        Text(match.gameTitle ?? viewModel.title(for: match.gameId ?? ""))
+                        Spacer()
+                        Text(viewModel.resultText(for: match))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
-        .padding(.vertical, 8)
-        .background(Color.green.opacity(0.1))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
     
-    private func formatDate(_ date: Date) -> String {
-        date.formatted(.dateTime.month().day())
-    }
-    
-    /// Helper to display match result text
-    private func matchResultText(for result: MatchResult) -> String {
-        switch result.type {
-        case .win:
-            if let winners = result.winnerUids, winners.count == 1 {
-                return "You won"
+    private var historySection: some View {
+        Section("History") {
+            ForEach(tournament.history, id: \.round) { entry in
+                HStack {
+                    Text("Round \(entry.round)")
+                    Spacer()
+                    Text(viewModel.winnerText(entry.winnerUids))
+                        .foregroundStyle(.secondary)
+                    Text(entry.completedAt.formatted(.dateTime.month().day()))
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                }
+                .accessibilityElement(children: .combine)
             }
-            return "Won"
-        case .draw:
-            return "Draw — rematch?"
-        case .coopWin:
-            return "Team victory!"
-        case .coopLoss:
-            return "Team defeat"
-        case .progress:
-            if let label = result.progressLabel {
-                return label
-            } else {
-                return "Progress: \(result.progressPercent ?? 0)%"
-            }
-        @unknown default:
-            return "Unknown"
         }
     }
 }
 
-/// Game checklist row component
-struct GameChecklistRow: View {
-    let gameId: String
-    let gameTitle: String  // Added: actual game title
-    let isCovered: Bool
-    let onLogMatch: () -> Void
-    
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: isCovered ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundStyle(isCovered ? .green : .gray)
-            
-            Text(gameTitle)  // FIX: Show actual game title instead of gameId
-                .lineLimit(1)
-            
-            Spacer()
-            
-            Button("Log Match") {
-                onLogMatch()
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Log match for \(gameTitle)")
-        }
-    }
-}
+// MARK: - View model
 
-/// View model for tournament detail
+@MainActor
 final class TournamentDetailViewModel: ObservableObject {
-    @Published var tournament: Tournament
-    @Published var matches: [Match] = []
-    @Published var participantScores: [(uid: String, name: String, wins: Int, isTop: Bool)] = []
+    struct ScoreEntry: Identifiable {
+        let uid: String
+        let name: String
+        let avatar: AvatarConfig?
+        let wins: Int
+        let isLeader: Bool
+        var id: String { uid }
+    }
     
-    private let repository: TournamentRepository
+    @Published private(set) var tournament: Tournament
+    @Published private(set) var matches: [Match] = []
+    @Published private(set) var scores: [ScoreEntry] = []
+    @Published private(set) var loadFailed = false
+    /// Increments each time the tournament transitions to completed while being observed.
+    @Published private(set) var completionEvents = 0
     
-    // Game title cache - in production, this would come from a GameRepository
+    private let tournamentRepository: TournamentRepository
+    private let matchRepository: MatchRepository?
+    private let gameRepository: GameRepository?
+    private let userRepository: UserRepository?
+    private let currentUid: String?
+    
+    private var users: [String: User] = [:]
     private var gameTitles: [String: String] = [:]
     
-    init(tournament: Tournament, repository: TournamentRepository) {
+    init(tournament: Tournament, repository: TournamentRepository,
+         matchRepository: MatchRepository? = nil, gameRepository: GameRepository? = nil,
+         userRepository: UserRepository? = nil, currentUid: String? = nil) {
         self.tournament = tournament
-        self.repository = repository
-        // Seed game titles from the tournament's gameIds (in production, fetch from GameRepository)
-        // For now, use a simple title generator based on gameId
-        for gameId in tournament.gameIds {
-            if gameTitles[gameId] == nil {
-                gameTitles[gameId] = generateGameTitle(from: gameId)
+        self.tournamentRepository = repository
+        self.matchRepository = matchRepository
+        self.gameRepository = gameRepository
+        self.userRepository = userRepository
+        self.currentUid = currentUid
+    }
+    
+    convenience init(tournament: Tournament, environment: AppEnvironment) {
+        self.init(tournament: tournament, repository: environment.tournamentRepository,
+                  matchRepository: environment.matchRepository, gameRepository: environment.gameRepository,
+                  userRepository: environment.userRepository, currentUid: environment.authProvider.currentUserUid)
+    }
+    
+    // MARK: Observation
+    
+    func observe() async {
+        loadFailed = false
+        await loadLookups()
+        await reloadMatches()
+        for await updated in tournamentRepository.observeTournament(id: tournament.id) {
+            let wasCompleted = tournament.status == .completed
+            let roundChanged = updated.round != tournament.round
+            tournament = updated
+            if roundChanged || updated.coveredGameIds != matches.compactMap(\.gameId) { await reloadMatches() }
+            if updated.status == .completed && !wasCompleted { completionEvents += 1 }
+            recomputeScores()
+        }
+    }
+    
+    func reloadMatches() async {
+        guard let matchRepository else { recomputeScores(); return }
+        do {
+            matches = try await matchRepository.getMatches(forTournamentId: tournament.id, round: tournament.round)
+            loadFailed = false
+            await loadGameTitles()
+        } catch {
+            loadFailed = matches.isEmpty && tournament.gameIds.isEmpty
+        }
+        recomputeScores()
+    }
+    
+    func start() async {
+        try? await tournamentRepository.startTournament(id: tournament.id)
+        if let fresh = try? await tournamentRepository.getTournament(id: tournament.id) { tournament = fresh }
+    }
+    
+    // MARK: Lookups
+    
+    private func loadLookups() async {
+        guard let userRepository else { return }
+        for uid in tournament.participantIds where users[uid] == nil {
+            if let user = try? await userRepository.getUser(uid: uid) { users[uid] = user }
+        }
+        await loadGameTitles()
+    }
+    
+    private func loadGameTitles() async {
+        guard let gameRepository else { return }
+        for id in tournament.gameIds where gameTitles[id] == nil {
+            if let game = try? await gameRepository.getGame(id: id) { gameTitles[id] = game.title }
+        }
+    }
+    
+    func name(for uid: String) -> String {
+        if uid == currentUid { return "You" }
+        return users[uid]?.displayName ?? "Player"
+    }
+    
+    func title(for gameId: String) -> String {
+        if let title = gameTitles[gameId] { return title }
+        if let match = matches.first(where: { $0.gameId == gameId }), let t = match.gameTitle { return t }
+        return gameId.replacingOccurrences(of: "-", with: " ").capitalized
+    }
+    
+    // MARK: Derived text
+    
+    func winnerText(_ uids: [String]?) -> String {
+        guard let uids, !uids.isEmpty else { return "Draw — rematch?" }
+        return "Winner: " + uids.map(name(for:)).joined(separator: ", ")
+    }
+    
+    var resultText: String { winnerText(tournament.history.last?.winnerUids) }
+    
+    func winnerName(forGame gameId: String) -> String? {
+        guard let match = matches.first(where: { $0.gameId == gameId && TournamentEngine.isCountedResult($0.result) }) else { return nil }
+        switch match.result.type {
+        case .win:
+            guard let winners = match.result.winnerUids, !winners.isEmpty else { return nil }
+            return "Won by " + winners.map(name(for:)).joined(separator: ", ")
+        case .draw: return "Draw"
+        case .coopWin: return "Team victory"
+        case .coopLoss: return "Team defeat"
+        case .progress: return nil
+        }
+    }
+    
+    func resultText(for match: Match) -> String {
+        switch match.result.type {
+        case .win:
+            return (match.result.winnerUids ?? []).map(name(for:)).joined(separator: ", ") + " won"
+        case .draw: return "Draw"
+        case .coopWin: return "Team victory"
+        case .coopLoss: return "Team defeat"
+        case .progress: return match.result.progressLabel ?? "Progress \(match.result.progressPercent ?? 0)%"
+        }
+    }
+    
+    private func recomputeScores() {
+        var wins: [String: Int] = Dictionary(uniqueKeysWithValues: tournament.participantIds.map { ($0, 0) })
+        for match in matches where TournamentEngine.isCountedResult(match.result) {
+            switch match.result.type {
+            case .win: (match.result.winnerUids ?? []).forEach { wins[$0, default: 0] += 1 }
+            case .coopWin: match.participantIds.forEach { wins[$0, default: 0] += 1 }
+            default: break
             }
         }
-    }
-    
-    /// Get the title for a game ID (in production, fetch from GameRepository)
-    func getGameTitle(for gameId: String) -> String {
-        if let title = gameTitles[gameId] {
-            return title
-        }
-        let title = generateGameTitle(from: gameId)
-        gameTitles[gameId] = title
-        return title
-    }
-    
-    /// Generate a human-readable game title from gameId (placeholder until GameRepository is wired)
-    private func generateGameTitle(from gameId: String) -> String {
-        gameId
-            .replacingOccurrences(of: "-", with: " ")
-            .capitalized
-    }
-    
-    func startTournament() {
-        // Would call repository.startTournament(id: tournament.id)
-        tournament.status = .ongoing
-        tournament.startedAt = Date()
-    }
-    
-    func logMatch(for gameId: String) {
-        // Navigate to New Match sheet with tournament and game pre-selected
-        // This is called by GameChecklistRow when user taps "Log Match"
-    }
-    
-    func loadMatches() async {
-        // Would fetch matches for this tournament from repository
-    }
-    
-    func calculateParticipantScores() {
-        // Would compute wins per participant from matches
+        let top = wins.values.max() ?? 0
+        let leaders = wins.filter { $0.value == top }.count
+        scores = tournament.participantIds
+            .map { uid in
+                ScoreEntry(uid: uid, name: name(for: uid), avatar: users[uid]?.avatar,
+                           wins: wins[uid] ?? 0, isLeader: top > 0 && wins[uid] == top && leaders == 1)
+            }
+            .sorted { $0.wins > $1.wins }
     }
 }
 
-#Preview("Tournament Detail - Ongoing") {
+// MARK: - Previews
+
+#Preview("Detail - Ongoing") {
+    let env = AppEnvironment(useInMemory: true)
     let tournament = Tournament(
-        id: "tournament_001",
-        participantIds: ["user1", "user2"],
-        title: "Game Night",
-        gameIds: ["chess", "mario-kart", "catan"],
-        coveredGameIds: ["chess", "mario-kart"],
-        status: .ongoing,
-        scheduledDate: Date().addingTimeInterval(86400 * 7),
-        recurrence: .weekly,
-        reminderTime: ReminderTime(hour: 19, minute: 0),
-        round: 1,
-        history: [],
-        createdBy: "user1",
-        createdAt: Date().addingTimeInterval(-86400 * 14)
-    )
-    
-    TournamentDetailView(
-        tournament: tournament,
-        viewModel: TournamentDetailViewModel(tournament: tournament, repository: InMemoryTournamentRepository())
-    )
+        id: "tournament_gamenight_001", participantIds: ["user_raptor_001", "user_tricera_001"],
+        title: "Game Night", gameIds: ["chess", "mario-kart", "catan"], coveredGameIds: ["chess", "mario-kart"],
+        status: .ongoing, scheduledDate: Date().addingTimeInterval(86400 * 7), recurrence: .weekly,
+        round: 1, createdBy: "user_raptor_001")
+    NavigationStack {
+        TournamentDetailView(tournament: tournament,
+                             viewModel: TournamentDetailViewModel(tournament: tournament, environment: env))
+    }
+    .environmentObject(env)
 }
 
-#Preview("Tournament Detail - Completed") {
+#Preview("Detail - Completed") {
+    let env = AppEnvironment(useInMemory: true)
     let tournament = Tournament(
-        id: "tournament_002",
-        participantIds: ["user1", "user2"],
-        title: "Quick Matches",
-        gameIds: ["chess"],
-        coveredGameIds: ["chess"],
-        status: .completed,
-        recurrence: .none,
-        round: 1,
-        history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user1"])],
-        createdBy: "user1",
-        createdAt: Date().addingTimeInterval(-86400 * 20)
-    )
-    
-    TournamentDetailView(
-        tournament: tournament,
-        viewModel: TournamentDetailViewModel(tournament: tournament, repository: InMemoryTournamentRepository())
-    )
+        id: "tournament_quick_001", participantIds: ["user_raptor_001", "user_tricera_001"],
+        title: "Quick Matches", gameIds: ["chess"], coveredGameIds: ["chess"], status: .completed,
+        history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user_raptor_001"])],
+        createdBy: "user_raptor_001")
+    NavigationStack {
+        TournamentDetailView(tournament: tournament,
+                             viewModel: TournamentDetailViewModel(tournament: tournament, environment: env))
+    }
+    .environmentObject(env)
 }

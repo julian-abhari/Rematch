@@ -16,6 +16,7 @@ struct CreateTournamentView: View {
     @State private var showFriendPicker = false
     @State private var showGamePicker = false
     @State private var saveTrigger = 0
+    @State private var friendNames: [String: String] = [:]
     
     var onSave: ((Tournament) -> Void)?
     
@@ -43,7 +44,7 @@ struct CreateTournamentView: View {
                     } else {
                         ForEach(viewModel.selectedParticipants, id: \.self) { uid in
                             HStack {
-                                Text(uid)  // TODO: Replace with actual friend name lookup
+                                Text(friendNames[uid] ?? "Friend")
                                 
                                 Spacer()
                                 
@@ -193,6 +194,22 @@ struct CreateTournamentView: View {
             FriendPickerView(selectedFriends: $viewModel.selectedParticipants)
         }
         .sensoryFeedback(.success, trigger: saveTrigger)
+        .task {
+            guard let uid = environment.authProvider.currentUserUid,
+                  let friends = try? await environment.friendRepository.getFriends(uid: uid) else { return }
+            friendNames = Dictionary(friends.map { ($0.id, $0.displayName) }, uniquingKeysWith: { a, _ in a })
+        }
+        #if DEBUG
+        .task {
+            guard DebugLaunch.has("-prefillCreate"), let uid = environment.authProvider.currentUserUid else { return }
+            viewModel.title = "Weekend Showdown"
+            if let friend = try? await environment.friendRepository.getFriends(uid: uid).first {
+                viewModel.selectedParticipants = [friend.id]
+            }
+            viewModel.selectedGames = Array(((try? await environment.gameRepository.searchGames(query: "", limit: 3)) ?? []).prefix(3))
+            if DebugLaunch.has("-autoSaveTournament") { saveTournament() }
+        }
+        #endif
         .sheet(isPresented: $showGamePicker) {
             GamePickerView(selectedGames: $viewModel.selectedGames)
         }

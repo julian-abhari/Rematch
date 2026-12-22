@@ -28,7 +28,15 @@ struct RootView: View {
             if !environment.authProvider.isSignedIn {
                 OnboardingView(environment: environment)
             } else {
+                #if DEBUG
+                if DebugLaunch.value(for: "-openTab") == "tournaments" {
+                    TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
+                } else {
+                    TabNavigationView()
+                }
+                #else
                 TabNavigationView()
+                #endif
             }
         }
     }

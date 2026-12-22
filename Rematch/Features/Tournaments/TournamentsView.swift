@@ -10,6 +10,7 @@ import Combine
 
 struct TournamentsView: View {
     @State private var selectedSegment = 0
+    @State private var path = NavigationPath()
     @ObservedObject var viewModel: TournamentsViewModel
     @EnvironmentObject var environment: AppEnvironment
     
@@ -18,7 +19,7 @@ struct TournamentsView: View {
     }
     
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // Segmented control for filtering
                 Picker("Status", selection: $selectedSegment) {
@@ -85,12 +86,18 @@ struct TournamentsView: View {
                 }
             }
             .navigationDestination(for: Tournament.self) { tournament in
-                TournamentDetailView(tournament: tournament, viewModel: TournamentDetailViewModel(tournament: tournament, repository: environment.tournamentRepository))
+                TournamentDetailView(tournament: tournament, viewModel: TournamentDetailViewModel(tournament: tournament, environment: environment))
             }
             .task {
                 // Load tournaments on appear
                 await reload()
                 if viewModel.tournaments.contains(where: { $0.status == .ongoing }) { selectedSegment = 1 }
+                #if DEBUG
+                if let key = DebugLaunch.value(for: "-openTournament"),
+                   let match = viewModel.tournaments.first(where: { $0.title == key || $0.id == key }) {
+                    path.append(match)
+                }
+                #endif
             }
             .refreshable { await reload() }
         }
@@ -117,6 +124,7 @@ struct TournamentsView: View {
     private func reload() async {
         if let uid = environment.authProvider.currentUserUid {
             await viewModel.loadTournaments(for: uid)
+            await TournamentReminderCoordinator().reconcile(visible: viewModel.tournaments)
         }
     }
     
@@ -182,6 +190,9 @@ final class TournamentsViewModel: ObservableObject {
     init(repository: TournamentRepository) {
         self.repository = repository
         self.createViewModel = TournamentCreateViewModel()
+        #if DEBUG
+        self.showCreateSheet = DebugLaunch.has("-openCreateTournament")
+        #endif
     }
     
     func loadTournaments(for uid: String) async {
