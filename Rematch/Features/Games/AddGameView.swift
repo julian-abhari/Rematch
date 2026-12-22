@@ -26,15 +26,27 @@ struct AddGameView: View {
     @State private var errorTrigger = 0
     @FocusState private var titleFocused: Bool
 
-    let onSave: ((Game) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(initialTitle: String = "", onSave: ((Game) -> Void)? = nil) {
+    /// Called with the saved game and whether the optional cover upload failed (the sheet closes either way,
+    /// so the presenter shows the warning).
+    let onSave: ((Game, _ coverFailed: Bool) -> Void)?
+
+    init(initialTitle: String = "", onSave: ((Game, _ coverFailed: Bool) -> Void)? = nil) {
         _title = State(initialValue: initialTitle)
         self.onSave = onSave
     }
 
     private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var exactMatch: Game? { existing.first { $0.id == Game.slugId(from: trimmed) } }
+    private var slug: String { Game.slugId(from: trimmed) }
+    /// Same slug = same game (ids are bare slugs; kind is an attribute), whatever the kind/casing/punctuation.
+    private var exactMatch: Game? { existing.first { Game.slugId(from: $0.title) == slug } }
+    private var titleProblem: String? {
+        if !trimmed.isEmpty && slug.isEmpty { return "Use at least one letter or number." }
+        if trimmed.count > Game.maxTitleLength { return "Titles can be at most \(Game.maxTitleLength) characters." }
+        return nil
+    }
+    private var canSubmit: Bool { !trimmed.isEmpty && titleProblem == nil && !isSubmitting }
 
     var body: some View {
         Form {
@@ -42,6 +54,7 @@ struct AddGameView: View {
                 TextField("Title", text: $title)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
+                    .onSubmit { if canSubmit { submit() } }
                     .focused($titleFocused)
                     .accessibilityLabel("Game title")
                 Picker("Type", selection: $kind) {
@@ -55,8 +68,10 @@ struct AddGameView: View {
             } header: {
                 Text("Game details")
             } footer: {
-                if let exactMatch {
-                    Label("\(exactMatch.title) is already in the catalog. Adding will use that entry.", systemImage: "info.circle")
+                if let titleProblem {
+                    Label(titleProblem, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                } else if let exactMatch {
+                    Label("\(exactMatch.title) (\(exactMatch.kind.displayName)) is already in the catalog. Adding will use that entry.", systemImage: "info.circle")
                         .foregroundStyle(.orange)
                 } else if !existing.isEmpty {
                     Text("Similar: " + existing.prefix(3).map(\.title).joined(separator: ", "))
@@ -80,7 +95,7 @@ struct AddGameView: View {
                 }
                 if coverImage != nil {
                     Button("Remove photo", role: .destructive) {
-                        withAnimation(.snappy) { coverImage = nil; coverData = nil; selectedPhoto = nil }
+                        withAnimation(reduceMotion ? nil : .snappy) { coverImage = nil; coverData = nil; selectedPhoto = nil }
                     }
                 }
             }
@@ -93,7 +108,7 @@ struct AddGameView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
                 }
-                .disabled(trimmed.isEmpty || isSubmitting)
+                .disabled(!canSubmit)
             }
         }
         .navigationTitle("Add Game")
@@ -105,6 +120,7 @@ struct AddGameView: View {
         .onChange(of: selectedPhoto) { _, item in Task { await loadPhoto(item) } }
         .task(id: trimmed) { await lookup() }
         .onAppear { if title.isEmpty { titleFocused = true } }
+        .scrollDismissesKeyboard(.interactively)
         .alert("Couldn't add game", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
@@ -126,7 +142,7 @@ struct AddGameView: View {
         guard let item, let data = try? await item.loadTransferable(type: Data.self) else { return }
         let image = await Task.detached(priority: .userInitiated) { ImageDownsampler.image(from: data, maxPixel: 1200) }.value
         guard let image else { errorMessage = "That photo couldn't be read."; return }
-        withAnimation(.snappy) { coverImage = image; coverData = data }
+        withAnimation(reduceMotion ? nil : .snappy) { coverImage = image; coverData = data }
     }
 
     private func submit() {
@@ -139,19 +155,19 @@ struct AddGameView: View {
                 try await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
 
                 // Cover: Storage rules only let the game's creator add it, once.
-                var coverWarning: String?
-                if let coverImage, game.coverPhotoPath == nil, game.createdBy == uid {
+                var coverFailed = false
+                if let coverData, game.coverPhotoPath == nil, game.createdBy == uid {
                     do {
-                        let path = try await environment.storageService.uploadGameCover(image: coverImage, gameId: game.id)
+                        // Original bytes: downsampled/encoded once inside the storage service.
+                        let path = try await environment.storageService.uploadGameCover(data: coverData, gameId: game.id)
                         try await environment.gameRepository.setCoverPath(gameId: game.id, path: path)
                         game.coverPhotoPath = path
                     } catch {
-                        coverWarning = "The game was added, but the cover photo couldn't be uploaded."
+                        coverFailed = true
                     }
                 }
                 successTrigger += 1
-                onSave?(game)
-                if let coverWarning { errorMessage = coverWarning; try? await Task.sleep(for: .seconds(0.1)) }
+                onSave?(game, coverFailed)
                 dismiss()
             } catch {
                 errorTrigger += 1

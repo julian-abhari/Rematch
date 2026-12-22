@@ -27,6 +27,9 @@ struct GamesView: View {
     @State private var addedTrigger = 0
     @State private var errorTrigger = 0
     @State private var actionError: String?
+    @State private var refreshError: String?
+    @State private var searchFailed = false
+    @State private var toast: String?
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -86,7 +89,10 @@ struct GamesView: View {
                 }
                 .sheet(isPresented: $showingAddGame) {
                     NavigationStack {
-                        AddGameView(initialTitle: addGameTitle) { _ in Task { await load(showSpinner: false) } }
+                        AddGameView(initialTitle: addGameTitle) { _, coverFailed in
+                            Task { await load(showSpinner: false) }
+                            if coverFailed { showToast("Game added, but the cover photo couldn't be uploaded. Open the game to try again.") }
+                        }
                     }
                 }
                 .navigationDestination(item: $selectedGame) {
@@ -101,9 +107,48 @@ struct GamesView: View {
                 .task(id: trimmedQuery) { await search() }
                 .sensoryFeedback(.success, trigger: addedTrigger)
                 .sensoryFeedback(.error, trigger: errorTrigger)
+                .overlay(alignment: .bottom) { toastView }
                 .alert("Couldn't add game", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
                     Button("OK", role: .cancel) {}
                 } message: { Text(actionError ?? "") }
+        }
+    }
+
+    // MARK: - Toast / banners
+
+    @ViewBuilder private var toastView: some View {
+        if let toast {
+            Text(toast)
+                .font(.subheadline)
+                .padding(GamesTheme.spacingMD)
+                .background(.regularMaterial, in: GamesTheme.cardShape)
+                .padding(.horizontal, GamesTheme.spacingLG)
+                .padding(.bottom, 96)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityAddTraits(.isStaticText)
+        }
+    }
+
+    private func showToast(_ message: String) {
+        UIAccessibility.post(notification: .announcement, argument: message)
+        withAnimation(reduceMotion ? nil : .snappy) { toast = message }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(reduceMotion ? nil : .snappy) { if toast == message { toast = nil } }
+        }
+    }
+
+    @ViewBuilder private var refreshErrorBanner: some View {
+        if let refreshError {
+            HStack(spacing: GamesTheme.spacingSM) {
+                Image(systemName: "wifi.exclamationmark")
+                Text(refreshError).font(.subheadline)
+                Spacer(minLength: 0)
+                Button("Retry") { Task { await load(showSpinner: false) } }.font(.subheadline.weight(.semibold))
+            }
+            .padding(GamesTheme.spacingMD)
+            .background(GamesTheme.errorBackground, in: GamesTheme.cardShape)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -130,6 +175,7 @@ struct GamesView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: GamesTheme.spacingXL) {
+                        refreshErrorBanner
                         if !myGames.isEmpty && !isSearchActive { filterPicker }
 
                         if !visibleGames.isEmpty {
@@ -187,6 +233,10 @@ struct GamesView: View {
             sectionHeader("Catalog")
             if trimmedQuery.count < 2 {
                 Text("Keep typing to search the catalog.").font(.subheadline).foregroundStyle(.secondary)
+            } else if searchFailed && catalogOnly.isEmpty {
+                Label("Couldn't search the catalog. Check your connection.", systemImage: "wifi.exclamationmark")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("Try again") { Task { await search() } }.buttonStyle(.bordered)
             } else if isSearching && catalogOnly.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
             } else if catalogOnly.isEmpty && !catalogResults.isEmpty {
@@ -214,13 +264,22 @@ struct GamesView: View {
 
     private func catalogRow(_ game: Game) -> some View {
         HStack(spacing: GamesTheme.spacingMD) {
-            GameCoverView(game: game, maxPixel: 160)
-                .frame(width: 44, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusSM, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(game.title).font(.headline).lineLimit(2)
-                Text("\(game.kind.displayName) · \(game.mode.displayName)").font(.caption).foregroundStyle(.secondary)
+            Button { selectedGame = game } label: {
+                HStack(spacing: GamesTheme.spacingMD) {
+                    GameCoverView(game: game, maxPixel: 160)
+                        .frame(width: 44, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusSM, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(game.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                        Text("\(game.kind.displayName) · \(game.mode.displayName)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(game.title), \(game.kind.displayName), \(game.mode.displayName)")
+            .accessibilityHint("Opens the game")
             Spacer(minLength: GamesTheme.spacingSM)
             Button {
                 Task { await add(game) }
@@ -234,8 +293,6 @@ struct GamesView: View {
         }
         .padding(GamesTheme.spacingMD)
         .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
-        .contentShape(Rectangle())
-        .onTapGesture { selectedGame = game }
     }
 
     private var skeletonGrid: some View {
@@ -257,8 +314,8 @@ struct GamesView: View {
     private func load(showSpinner: Bool) async {
         if showSpinner && myGames.isEmpty { phase = .loading }
         do {
-            var games = try await environment.gameRepository.getMyGames(uid: uid, matchRepository: environment.matchRepository)
-            let matches = try await environment.matchRepository.getMatches(for: uid)
+            let matches = try await environment.matchRepository.getMatches(for: uid)   // one fetch, shared with the game query
+            var games = try await environment.gameRepository.getMyGames(uid: uid, matches: matches)
             #if DEBUG
             if CommandLine.arguments.contains("-debugEmptyGames") { games = [] }
             #endif
@@ -267,23 +324,32 @@ struct GamesView: View {
                 return GameEntry(game: game, record: stats.cardRecord(mode: game.mode))
             }
             .sorted { $0.game.title.localizedCaseInsensitiveCompare($1.game.title) == .orderedAscending }
-            withAnimation(.snappy) { myGames = entries; phase = .loaded }
+            withAnimation(reduceMotion ? nil : .snappy) { myGames = entries; phase = .loaded }
+            refreshError = nil
             #if DEBUG
             applyDebugLaunchArguments()
             #endif
         } catch {
             if myGames.isEmpty { phase = .failed(error.localizedDescription) }
+            else { refreshError = "Couldn't refresh your games. Showing what's saved on this device."; errorTrigger += 1 }
         }
     }
 
     private func search() async {
-        guard trimmedQuery.count >= 2 else { catalogResults = []; isSearching = false; return }
+        guard trimmedQuery.count >= 2 else { catalogResults = []; isSearching = false; searchFailed = false; return }
         isSearching = true
+        searchFailed = false
         try? await Task.sleep(for: .milliseconds(250))   // debounce; a newer query cancels this task
         guard !Task.isCancelled else { return }
-        let results = (try? await environment.gameRepository.searchGames(query: trimmedQuery, limit: 20)) ?? []
-        guard !Task.isCancelled else { return }
-        catalogResults = results
+        do {
+            let results = try await environment.gameRepository.searchGames(query: trimmedQuery, limit: 20)
+            guard !Task.isCancelled else { return }
+            catalogResults = results
+        } catch {
+            guard !Task.isCancelled else { return }
+            catalogResults = []
+            searchFailed = true
+        }
         isSearching = false
     }
 

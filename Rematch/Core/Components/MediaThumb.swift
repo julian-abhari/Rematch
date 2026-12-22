@@ -28,7 +28,11 @@ struct MediaThumb: View {
         self.onTap = onTap
     }
 
-    private var sourcePath: String { type == .video ? (thumbPath ?? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")) : path }
+    /// Small thumbnail when we have one (photos uploaded before thumbnails existed fall back to the full image).
+    private var sourcePath: String {
+        if let thumbPath { return thumbPath }
+        return type == .video ? StorageDestination.thumbPath(forMediaPath: path) : path
+    }
 
     var body: some View {
         Button {

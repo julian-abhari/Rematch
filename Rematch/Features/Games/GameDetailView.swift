@@ -23,6 +23,8 @@ struct GameDetailView: View {
     @State private var showNewMatchSheet = false
     @State private var viewerIndex: Int?
     @State private var libraryTrigger = 0
+    @State private var actionError: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Phase: Equatable { case loading, loaded, failed(String) }
@@ -67,6 +69,7 @@ struct GameDetailView: View {
             }
         }
         .contentMargins(.bottom, 24, for: .scrollContent)
+        .scrollDismissesKeyboard(.interactively)
         .task(id: phase) {
             #if DEBUG
             if phase == .loaded, CommandLine.arguments.contains("-debugScrollBottom") {
@@ -79,14 +82,19 @@ struct GameDetailView: View {
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.automatic, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)   // back button sits on the cover art: keep it legible
         .safeAreaInset(edge: .bottom) { logMatchBar }
-        .sheet(isPresented: $showNewMatchSheet, onDismiss: { Task { await loadData() } }) {
+        // No onDismiss reload: saving posts `.matchesDidChange`, which reloads once.
+        .sheet(isPresented: $showNewMatchSheet) {
             NewMatchSheet(environment: environment, selectedGameId: game.id, selectedGameTitle: game.title)
         }
         .mediaViewer(items: mediaItems, selection: $viewerIndex)
         .task { await loadData() }
         .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in Task { await loadData() } }
         .sensoryFeedback(.success, trigger: libraryTrigger)
+        .alert("Couldn't add game", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(actionError ?? "") }
     }
 
     // MARK: - Sections
@@ -98,6 +106,7 @@ struct GameDetailView: View {
                 .overlay { GameCoverView(game: game, maxPixel: 1200, showsSymbol: !typeSize.isAccessibilitySize) }
                 .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.35))   // scrim under the back button
             VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
                 Text(game.title)
                     .font(.largeTitle.bold())
@@ -118,7 +127,9 @@ struct GameDetailView: View {
         let record = game.mode == .coop ? stats.coop : stats.versus
         VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
             Text(game.mode == .coop ? "Team record" : "Your record").font(.title3.weight(.semibold))
-            if record.isEmpty && stats.latestProgress == nil {
+            if phase == .loading {
+                skeletonTiles
+            } else if record.isEmpty && stats.latestProgress == nil {
                 Text("No matches yet. Log one to start your record.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
@@ -135,6 +146,16 @@ struct GameDetailView: View {
                 }
             }
         }
+    }
+
+    /// Placeholder tiles while the first load is in flight (avoids a misleading "No matches yet" flash).
+    private var skeletonTiles: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 76), spacing: GamesTheme.spacingMD)],
+                  spacing: GamesTheme.spacingMD) {
+            ForEach(["Wins", "Losses", "Win %", "Streak"], id: \.self) { statTile($0, "00", nil) }
+        }
+        .redacted(reason: .placeholder)
+        .accessibilityLabel("Loading stats")
     }
 
     private func statTile(_ title: String, _ value: String, _ type: GamesStatType?) -> some View {
@@ -195,7 +216,13 @@ struct GameDetailView: View {
     private var mediaStrip: some View {
         VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
             Text("Photos & videos").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            if mediaItems.isEmpty {
+            if phase == .loading {
+                RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous)
+                    .fill(Color(.tertiarySystemFill))
+                    .frame(height: 120)
+                    .redacted(reason: .placeholder)
+                    .accessibilityLabel("Loading photos and videos")
+            } else if mediaItems.isEmpty {
                 HStack(spacing: GamesTheme.spacingMD) {
                     Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(.secondary)
                     Text("No photos or videos yet. Attach some when you log a match.")
@@ -235,8 +262,19 @@ struct GameDetailView: View {
                 VStack(spacing: 0) {
                     let sorted = matches.sorted { $0.playedAt > $1.playedAt }
                     ForEach(Array(sorted.enumerated()), id: \.element.id) { i, match in
-                        MatchSummaryRow(match: match, uid: uid, users: names)
-                            .padding(GamesTheme.spacingMD)
+                        NavigationLink {
+                            MatchDetailView(match: match, environment: environment, friends: Array(names.values))
+                        } label: {
+                            HStack(spacing: GamesTheme.spacingSM) {
+                                MatchSummaryRow(match: match, uid: uid, users: names)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens the match")
+                        .padding(GamesTheme.spacingMD)
                         if i < sorted.count - 1 { Divider().padding(.leading, 68) }
                     }
                 }
@@ -251,9 +289,13 @@ struct GameDetailView: View {
             if !inLibrary {
                 Button {
                     Task {
-                        try? await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
-                        withAnimation(.snappy) { inLibrary = true }
-                        libraryTrigger += 1
+                        do {
+                            try await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
+                            withAnimation(reduceMotion ? nil : .snappy) { inLibrary = true }
+                            libraryTrigger += 1
+                        } catch {
+                            actionError = error.localizedDescription   // button stays: nothing was added
+                        }
                     }
                 } label: {
                     Label("Add to My Games", systemImage: "plus.circle")
@@ -284,15 +326,21 @@ struct GameDetailView: View {
             let loaded = try await repo.getMatches(for: uid, gameId: game.id)
             houseRules = (try? await rules) ?? ""
             inLibrary = (try? await library) ?? true
-            withAnimation(.snappy) {
+            withAnimation(reduceMotion ? nil : .snappy) {
                 matches = loaded
                 stats = GameStats.compute(matches: loaded, uid: uid, gameId: game.id)
                 phase = .loaded
             }
             let others = Set(loaded.flatMap(\.participantIds)).subtracting([uid])
-            for other in others where names[other] == nil {
-                if let user = try? await environment.userRepository.getUser(uid: other) { names[other] = user }
+            let missing = others.filter { names[$0] == nil }
+            let users = environment.userRepository
+            let fetched = await withTaskGroup(of: User?.self) { group -> [User] in
+                for other in missing { group.addTask { try? await users.getUser(uid: other) } }
+                var out: [User] = []
+                for await user in group { if let user { out.append(user) } }
+                return out
             }
+            for user in fetched { names[user.id] = user }
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -321,11 +369,12 @@ struct HouseRulesSection: View {
     @State private var isSaving = false
     @State private var failed = false
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
             HStack {
-                Text("House rules").font(.title3.weight(.semibold))
+                Text("House rules").accessibilityAddTraits(.isHeader).font(.title3.weight(.semibold))
                 Spacer()
                 if !isEditing && !houseRules.isEmpty {
                     Button("Edit") { begin() }.frame(minHeight: GamesTheme.minHitSize)
@@ -335,6 +384,7 @@ struct HouseRulesSection: View {
                 TextField("e.g. No trading in the first 3 turns", text: $draft, axis: .vertical)
                     .lineLimit(3...10)
                     .focused($focused)
+                    .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
                     .padding(GamesTheme.spacingMD)
                     .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
                 if failed {
@@ -342,7 +392,7 @@ struct HouseRulesSection: View {
                         .font(.footnote).foregroundStyle(GamesTheme.error)
                 }
                 HStack {
-                    Button("Cancel", role: .cancel) { withAnimation(.snappy) { isEditing = false; failed = false } }
+                    Button("Cancel", role: .cancel) { withAnimation(reduceMotion ? nil : .snappy) { isEditing = false; failed = false } }
                         .buttonStyle(.bordered)
                     Spacer()
                     Button {
@@ -351,7 +401,7 @@ struct HouseRulesSection: View {
                             let ok = await onSave(draft.trimmingCharacters(in: .whitespacesAndNewlines))
                             isSaving = false
                             failed = !ok
-                            if ok { withAnimation(.snappy) { isEditing = false } }
+                            if ok { withAnimation(reduceMotion ? nil : .snappy) { isEditing = false } }
                         }
                     } label: {
                         if isSaving { ProgressView() } else { Text("Save") }
@@ -377,7 +427,7 @@ struct HouseRulesSection: View {
     private func begin() {
         draft = houseRules
         failed = false
-        withAnimation(.snappy) { isEditing = true }
+        withAnimation(reduceMotion ? nil : .snappy) { isEditing = true }
         focused = true
     }
 }
