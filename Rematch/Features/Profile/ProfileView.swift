@@ -63,7 +63,7 @@ struct ProfileView: View {
                     if let errorMessage {
                         Section {
                             Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                                .font(.footnote).foregroundStyle(Brand.heart)
+                                .font(.footnote).foregroundStyle(.red)
                         }
                     }
 
@@ -91,8 +91,6 @@ struct ProfileView: View {
                                            description: Text("Please sign in to view your profile."))
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Brand.parchment)
             .navigationTitle("Me")
             .refreshable { await loadUser() }
             .task {
@@ -248,7 +246,7 @@ struct ReauthSheet: View {
 
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(Brand.heart)
+                        .font(.footnote).foregroundStyle(.red)
                 }
                 Spacer(minLength: 0)
             }

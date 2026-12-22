@@ -185,7 +185,7 @@ struct TournamentDetailView: View {
             HStack(spacing: 16) {
                 Image(systemName: "trophy.fill")
                     .font(.largeTitle)
-                    .foregroundStyle(Brand.gold)
+                    .foregroundStyle(.yellow)
                     .symbolEffect(.bounce, value: completionTick)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Tournament complete!")
@@ -199,7 +199,7 @@ struct TournamentDetailView: View {
             .padding(.vertical, 8)
             .accessibilityElement(children: .combine)
         }
-        .listRowBackground(Brand.gold.opacity(0.15))
+        .listRowBackground(Color.yellow.opacity(0.15))
     }
     
     private var startSection: some View {
@@ -261,7 +261,7 @@ struct TournamentDetailView: View {
                 TournamentProgressBar(
                     covered: tournament.coveredGameIds.count,
                     total: tournament.gameIds.count,
-                    tint: tournament.status == .completed ? Brand.gold : Color.accentColor
+                    tint: tournament.status == .completed ? .green : .accentColor
                 )
                 if let date = tournament.scheduledDate {
                     iconText(date.formatted(.dateTime.weekday().month().day()), "calendar")
@@ -282,7 +282,7 @@ struct TournamentDetailView: View {
                 HStack(spacing: 12) {
                     Image(systemName: covered ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(covered ? Brand.forest : Color.secondary)
+                        .foregroundStyle(covered ? Color.green : Color.secondary)
                         .contentTransition(.symbolEffect(.replace))
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -332,7 +332,7 @@ struct TournamentDetailView: View {
                     Text(entry.name)
                     if entry.isLeader {
                         Image(systemName: "crown.fill")
-                            .foregroundStyle(Brand.gold)
+                            .foregroundStyle(.yellow)
                             .accessibilityHidden(true)
                     }
                     Spacer()

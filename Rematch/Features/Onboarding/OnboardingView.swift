@@ -53,34 +53,46 @@ struct OnboardingView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if step != .welcome && step != .done {
-                header
-                    .transition(.opacity)
+        ZStack {
+            GradientBackground(style: step == .welcome ? .hero : .calm)
+                .animation(.easeInOut(duration: 0.5), value: step == .welcome)
+
+            VStack(spacing: 0) {
+                if step != .welcome && step != .done {
+                    header
+                        .transition(.opacity)
+                }
+                ZStack {
+                    stepView
+                        .id(step)
+                        .transition(.asymmetric(
+                            insertion: .push(from: forward ? .trailing : .leading).combined(with: .opacity),
+                            removal: .push(from: forward ? .trailing : .leading).combined(with: .opacity)))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            ZStack {
-                stepView
-                    .id(step)
-                    .transition(.asymmetric(
-                        insertion: .push(from: forward ? .trailing : .leading).combined(with: .opacity),
-                        removal: .push(from: forward ? .trailing : .leading).combined(with: .opacity)))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Brand.parchment.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: step)
     }
 
     // MARK: Header (back + progress)
 
     private var header: some View {
-        VStack(spacing: 4) {
+        ZStack {
+            if let idx = step.progressIndex {
+                ProgressCapsules(count: OnboardingStep.progressSteps.count, index: idx)
+            }
             HStack {
                 if step == .auth {
                     Button { go(.welcome, forward: false) } label: {
-                        Label("Back", systemImage: "chevron.backward")
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderless)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .tint(.primary)
+                    .accessibilityLabel("Back")
                 }
                 Spacer()
                 if step == .profile && environment.isSignedIn {
@@ -91,16 +103,14 @@ struct OnboardingView: View {
                         environment.needsOnboarding = true
                         go(.welcome, forward: false)
                     }
-                    .buttonStyle(.borderless)
                     .font(.subheadline)
+                    .tint(.secondary)
+                    .frame(minHeight: 44)
                 }
             }
-            .frame(minHeight: 44)
-            if let idx = step.progressIndex {
-                StepProgress(count: OnboardingStep.progressSteps.count, index: idx)
-            }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
+        .frame(height: 44)
         .padding(.top, 4)
     }
 

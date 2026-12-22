@@ -21,7 +21,7 @@ struct FriendsFeedView: View {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.largeTitle)
-                            .foregroundStyle(Brand.warning)
+                            .foregroundColor(.orange)
                         
                         Text("Couldn't load friend activity")
                             .font(.headline)

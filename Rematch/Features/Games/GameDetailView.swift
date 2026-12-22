@@ -176,7 +176,7 @@ struct GameDetailView: View {
         let s = stats.streak
         return VStack(spacing: 4) {
             HStack(spacing: 4) {
-                Image(systemName: s >= 0 ? "flame.fill" : "snowflake").foregroundStyle(s >= 0 ? Brand.gold : Brand.shield)
+                Image(systemName: s >= 0 ? "flame.fill" : "snowflake").foregroundStyle(s >= 0 ? Color.orange : Color.blue)
                 Text(s == 0 ? "–" : "\(abs(s))").font(.title2.bold().monospacedDigit())
             }
             Text(s < 0 ? "Losing" : "Streak").font(.caption).foregroundStyle(.secondary)

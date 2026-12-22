@@ -38,7 +38,7 @@ struct TournamentProgressBar: View {
     VStack(spacing: 16) {
         TournamentProgressBar(covered: 0, total: 3)
         TournamentProgressBar(covered: 2, total: 3)
-        TournamentProgressBar(covered: 3, total: 3, tint: Brand.gold)
+        TournamentProgressBar(covered: 3, total: 3, tint: .green)
     }
     .padding()
 }

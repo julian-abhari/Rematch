@@ -94,12 +94,12 @@ struct MatchDetailView: View {
                 }
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(Brand.heart)
+                        .font(.footnote).foregroundStyle(.red)
                 }
             }
             .padding(Spacing.lg.rawValue)
         }
-        .background(Brand.parchment)
+        .background(Color(.systemGroupedBackground))
         .mediaViewer(items: match.media.map { MediaPath(path: $0.path, type: $0.type == .video ? .video : .photo) }, selection: $viewerIndex)
         .navigationTitle("Match")
         .navigationBarTitleDisplayMode(.inline)
@@ -149,7 +149,7 @@ struct MatchDetailView: View {
                 heroSide(left)
                 if match.mode == .versus, let a = score(left), let b = score(right) {
                     Text("\(Int(a)) – \(Int(b))")
-                        .font(.largeTitle.bold())
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .minimumScaleFactor(0.6)
                         .accessibilityLabel("\(Int(a)) to \(Int(b))")
                 } else {
@@ -174,9 +174,9 @@ struct MatchDetailView: View {
 
     private var heroTint: Color {
         switch match.result.type {
-        case .win: winnerUid == myUid ? Brand.gold : Brand.heart
-        case .coopWin: Brand.gold
-        case .coopLoss: Brand.heart
+        case .win: winnerUid == myUid ? .green : .red
+        case .coopWin: .green
+        case .coopLoss: .red
         default: .accentColor
         }
     }

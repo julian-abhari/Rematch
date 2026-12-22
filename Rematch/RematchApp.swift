@@ -21,7 +21,6 @@ struct RematchApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(environment)
-                .tint(.accentColor) // switches and pickers follow the forest accent instead of system green
                 .preferredColorScheme(DebugLaunch.colorScheme)
         }
     }

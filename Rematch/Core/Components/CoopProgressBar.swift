@@ -17,14 +17,16 @@ struct CoopProgressBar: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     // Background track
-                    Capsule()
-                        .fill(Color(.tertiarySystemFill))
+                    Rectangle()
+                        .fill(Color.gray.opacity(0.3))
                         .frame(height: 8)
+                        .cornerRadius(4)
                     
                     // Progress fill
-                    Capsule()
-                        .fill(progress >= 1 ? Brand.gold : Brand.forest)
+                    Rectangle()
+                        .fill(progressGradient)
                         .frame(width: geometry.size.width * min(max(progress, 0), 1))
+                        .cornerRadius(4)
                 }
             }
             .frame(height: 8)
@@ -37,6 +39,13 @@ struct CoopProgressBar: View {
         }
     }
     
+    private var progressGradient: LinearGradient {
+        LinearGradient(
+            colors: [Color.green.opacity(0.6), Color.green],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
 }
 
 /// Progress row component showing a single progress entry
@@ -84,13 +93,13 @@ struct ProgressRow: View {
     private func progressColor(for percent: Int) -> Color {
         switch percent {
         case 100:
-            return Brand.gold
+            return .green
         case 75..<100:
-            return Brand.forest
+            return .blue
         case 50..<75:
-            return Brand.shield
+            return .orange
         default:
-            return Color(.systemGray3)
+            return .yellow
         }
     }
     

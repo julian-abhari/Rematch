@@ -33,51 +33,20 @@ struct DemoTournamentView: View {
     var body: some View {
         ZStack {
             StepScaffold(
-                title: completed ? "Champion Crowned" : "Try a Tournament",
-                subtitle: completed ? "Log each game as it's played and the scoreboard keeps itself. Again, nothing here was saved."
+                title: completed ? "Champion crowned." : "Try a tournament",
+                subtitle: completed ? "Brackets and round robins run themselves: just log each game as it's played. Again, nothing here was saved."
                                     : (started ? "Tap each game to play it out. Wins tick the checklist." : "Bundle a few games into one night and track who comes out on top.")
             ) {
-                Section {
-                    LabeledContent("Status") {
-                        Text(status).contentTransition(.interpolate)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: Double(doneCount), total: Double(games.count))
-                            .tint(completed ? Brand.gold : .accentColor)
-                        Text("\(doneCount) of \(games.count) games played")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "trophy.fill").foregroundStyle(Brand.gold)
-                        Text("Game Night")
-                    }
-                    .font(.headline).textCase(nil).foregroundStyle(.primary)
-                }
-                Section("Games") {
-                    ForEach($games) { $g in row($g) }
-                }
-                if completed {
-                    Section("Champion") {
-                        HStack(spacing: 12) {
-                            InitialsAvatar(name: champion, size: 40, ring: true)
-                            Text(champion).font(.headline)
-                            Spacer()
-                            Image(systemName: "trophy.fill").foregroundStyle(Brand.gold).font(.title2)
-                        }
-                    }
-                }
+                card
             } actions: {
                 if completed {
-                    Button(action: onNext) { ActionLabel("Continue") }.primaryAction()
+                    Button(action: onNext) { Text("Next") }.buttonStyle(.pill)
                 } else if !started {
-                    Button { withAnimation(.snappy) { started = true } } label: { ActionLabel("Start Tournament") }
-                        .primaryAction()
-                    Button(action: onNext) { Text("Skip Demo").frame(minHeight: 44) }
-                        .buttonStyle(.borderless).font(.subheadline)
+                    Button { withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { started = true } } label: { Text("Start tournament") }
+                        .buttonStyle(.pill)
+                    Button(action: onNext) { Text("Skip demo") }.buttonStyle(TextLinkStyle())
                 } else {
-                    Button(action: onNext) { Text("Skip Demo").frame(minHeight: 44) }
-                        .buttonStyle(.borderless).font(.subheadline)
+                    Button(action: onNext) { Text("Skip demo") }.buttonStyle(TextLinkStyle())
                 }
             }
             if showConfetti { ConfettiView().ignoresSafeArea() }
@@ -95,31 +64,95 @@ struct DemoTournamentView: View {
         }
     }
 
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Label("Game Night", systemImage: "trophy.fill")
+                    .font(.system(.title3, design: .rounded).weight(.heavy))
+                Spacer()
+                Text(status)
+                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.white.opacity(0.2), in: Capsule())
+                    .contentTransition(.interpolate)
+            }
+
+            HStack(spacing: -10) {
+                InitialsAvatar(name: me, size: 36, ring: true)
+                InitialsAvatar(name: rival, size: 36, ring: true)
+            }
+
+            // Gradient progress
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule().fill(.white)
+                            .frame(width: proxy.size.width * CGFloat(doneCount) / CGFloat(games.count))
+                            .animation(.spring(response: 0.5, dampingFraction: 0.8), value: doneCount)
+                    }
+                }
+                .frame(height: 8)
+                Text("\(doneCount) of \(games.count) games played")
+                    .font(.system(.caption, design: .rounded).weight(.semibold)).opacity(0.9)
+            }
+
+            VStack(spacing: 8) {
+                ForEach($games) { $g in row($g) }
+            }
+
+            if completed {
+                HStack(spacing: 12) {
+                    InitialsAvatar(name: champion, size: 44, ring: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Champion").font(.system(.caption, design: .rounded).weight(.semibold)).opacity(0.85)
+                        Text(champion).font(.system(.headline, design: .rounded).weight(.heavy))
+                    }
+                    Spacer()
+                    Image(systemName: "trophy.fill").font(.title2)
+                }
+                .padding(14)
+                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(22)
+        .background(LinearGradient(colors: completed ? [Brand.magenta, Brand.orange] : [Brand.violet, Brand.magenta],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .shadow(color: Brand.violet.opacity(0.4), radius: 28, y: 14)
+        .animation(.easeInOut(duration: 0.4), value: completed)
+    }
+
     private func row(_ g: Binding<DemoGame>) -> some View {
         let done = g.wrappedValue.winner != nil
         return Button {
             guard started, !done else { return }
             // Alternate winners so the demo shows a real contest: me, rival, me
             let order = doneCount
-            withAnimation(.snappy) {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
                 g.wrappedValue.winner = order == 1 ? rival : me
             }
             if doneCount == games.count, !reduceMotion { showConfetti = true }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(done ? Brand.forest : .secondary)
+                    .font(.title3)
                     .contentTransition(.symbolEffect(.replace))
-                Text(g.wrappedValue.id).foregroundStyle(.primary)
+                Text(g.wrappedValue.id)
+                    .font(.system(.body, design: .rounded).weight(.semibold))
                 Spacer()
                 if let w = g.wrappedValue.winner {
                     Text(w == me ? "You won" : "\(rival.split(separator: " ").first ?? "") won")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.system(.caption, design: .rounded).weight(.bold)).opacity(0.9)
                 } else if started {
-                    Text("Tap to play").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Tap to play").font(.system(.caption, design: .rounded)).opacity(0.75)
                 }
             }
-            .contentShape(Rectangle())
+            .padding(.horizontal, 14).frame(minHeight: 52)
+            .background(.white.opacity(done ? 0.28 : 0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .opacity(started || done ? 1 : 0.65)
         }
         .buttonStyle(.plain)
         .disabled(!started)

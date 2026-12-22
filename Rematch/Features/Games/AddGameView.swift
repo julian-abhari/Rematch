@@ -69,10 +69,10 @@ struct AddGameView: View {
                 Text("Game details")
             } footer: {
                 if let titleProblem {
-                    Label(titleProblem, systemImage: "exclamationmark.triangle").foregroundStyle(Brand.heart)
+                    Label(titleProblem, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 } else if let exactMatch {
                     Label("\(exactMatch.title) (\(exactMatch.kind.displayName)) is already in the catalog. Adding will use that entry.", systemImage: "info.circle")
-                        .foregroundStyle(Brand.warning)
+                        .foregroundStyle(.orange)
                 } else if !existing.isEmpty {
                     Text("Similar: " + existing.prefix(3).map(\.title).joined(separator: ", "))
                 }

@@ -94,7 +94,7 @@ struct CreateTournamentView: View {
                                         viewModel.removeGame(game)
                                     } label: {
                                         Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(Brand.heart)
+                                            .foregroundStyle(.red)
                                             .frame(minWidth: 44, minHeight: 44)
                                     }
                                     .buttonStyle(.borderless)
@@ -189,7 +189,7 @@ struct CreateTournamentView: View {
                         Text("Reminders are local to this device.")
                         if notificationsDenied && viewModel.reminderTime != nil {
                             Text("Notifications are turned off for Rematch, so this reminder won't fire.")
-                                .foregroundStyle(Brand.warning)
+                                .foregroundStyle(.orange)
                             Button("Open Settings") {
                                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                             }
@@ -398,7 +398,7 @@ struct FriendRow: View {
                 
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Brand.forest)
+                        .foregroundStyle(.green)
                 }
             }
             .frame(minHeight: 44)
@@ -467,7 +467,7 @@ struct GamePickerView: View {
                     }
                 }
                 if let errorMessage {
-                    Section { Text(errorMessage).foregroundStyle(Brand.heart) }
+                    Section { Text(errorMessage).foregroundStyle(.red) }
                 }
             }
             .searchable(text: $searchText, prompt: "Search games")
@@ -608,7 +608,7 @@ struct GameRow: View {
                     HStack(spacing: 4) {
                         BadgeView(text: game.kind.rawValue, color: .blue)
                         
-                        BadgeView(text: game.mode.displayName, color: Brand.forest)
+                        BadgeView(text: game.mode.displayName, color: .green)
                     }
                 }
                 
@@ -616,7 +616,7 @@ struct GameRow: View {
                 
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Brand.forest)
+                        .foregroundStyle(.green)
                 }
             }
             .frame(minHeight: 44)

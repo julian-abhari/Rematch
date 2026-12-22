@@ -2,7 +2,7 @@
 //  GamesTheme.swift
 //  Rematch
 //
-//  Consistent theme system for a native iOS look and feel
+//  Consistent theme system for premium iOS look and feel
 //
 
 import SwiftUI
@@ -32,7 +32,7 @@ enum GamesTheme {
     // MARK: - Colors (Semantic)
     
     static let cardBackground = Color(.secondarySystemGroupedBackground)  // same as Theme.cardStyle()
-    static let cardBorder = Color(.separator).opacity(0.3)
+    static let cardBorder = Color(.systemGray5).opacity(0.3)
     
     // Success/Error colors live in Brand (adaptive, AA contrast).
     static let success = Brand.success
@@ -41,10 +41,10 @@ enum GamesTheme {
     static let errorBackground = Brand.errorBackground
     
     // Mode badges with tinted backgrounds for better contrast
-    static let versusModeTint = Brand.goldText
-    static let versusModeBackground = Brand.gold.opacity(0.18)
-    static let coopModeTint = Brand.shield
-    static let coopModeBackground = Brand.shield.opacity(0.14)
+    static let versusModeTint = Color.orange
+    static let versusModeBackground = Color.orange.opacity(0.15)
+    static let coopModeTint = Color.green
+    static let coopModeBackground = Color.green.opacity(0.15)
     
     // MARK: - Typography
     
