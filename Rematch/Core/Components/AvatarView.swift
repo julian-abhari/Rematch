@@ -34,7 +34,7 @@ struct AvatarView: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(AvatarPalette.gradient(for: seed))
+            Circle().fill(AvatarPalette.color(for: seed))
             if let photoURL {
                 AsyncImage(url: photoURL) { image in
                     image.resizable().scaledToFill()
@@ -48,9 +48,6 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .overlay {
-            Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
-        }
-        .overlay {
             if showsRing {
                 Circle()
                     .strokeBorder(Color.accentColor, lineWidth: max(2, size * 0.04))
@@ -60,7 +57,7 @@ struct AvatarView: View {
         .overlay(alignment: .bottomTrailing) {
             if let isOnline {
                 Circle()
-                    .fill(isOnline ? Color.green : Color.gray)
+                    .fill(isOnline ? Brand.forest : Color.gray)
                     .frame(width: size * 0.26, height: size * 0.26)
                     .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: max(1.5, size * 0.04)))
             }
@@ -76,7 +73,7 @@ struct AvatarView: View {
                 .foregroundStyle(.white.opacity(0.95))
         } else {
             Text(initials)
-                .font(.system(size: size * 0.4, weight: .semibold, design: .rounded))
+                .font(.system(size: size * 0.4, weight: .semibold))
                 .foregroundStyle(.white)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -84,30 +81,27 @@ struct AvatarView: View {
     }
 }
 
-/// Curated gradient pairs; mid-tone so white initials read in light and dark.
+/// Curated flat colors, all dark enough for white initials (>= 4.5:1) in light and dark mode.
 enum AvatarPalette {
-    static let pairs: [(Color, Color)] = [
-        (Color(red: 0.36, green: 0.42, blue: 0.93), Color(red: 0.55, green: 0.30, blue: 0.85)), // indigo-violet
-        (Color(red: 0.10, green: 0.56, blue: 0.78), Color(red: 0.12, green: 0.70, blue: 0.62)), // ocean-teal
-        (Color(red: 0.93, green: 0.42, blue: 0.36), Color(red: 0.90, green: 0.30, blue: 0.55)), // coral-rose
-        (Color(red: 0.95, green: 0.58, blue: 0.20), Color(red: 0.92, green: 0.38, blue: 0.30)), // amber-orange
-        (Color(red: 0.20, green: 0.65, blue: 0.45), Color(red: 0.10, green: 0.55, blue: 0.62)), // green-teal
-        (Color(red: 0.55, green: 0.38, blue: 0.82), Color(red: 0.85, green: 0.38, blue: 0.70)), // purple-pink
-        (Color(red: 0.25, green: 0.50, blue: 0.90), Color(red: 0.20, green: 0.68, blue: 0.85)), // blue-sky
-        (Color(red: 0.55, green: 0.60, blue: 0.25), Color(red: 0.30, green: 0.62, blue: 0.40)), // olive-green
+    static let colors: [Color] = [
+        Color(red: 0.11, green: 0.48, blue: 0.24), // forest
+        Color(red: 0.13, green: 0.34, blue: 0.66), // shield blue
+        Color(red: 0.70, green: 0.22, blue: 0.20), // heart red
+        Color(red: 0.55, green: 0.37, blue: 0.02), // antique gold
+        Color(red: 0.08, green: 0.45, blue: 0.47), // lake teal
+        Color(red: 0.29, green: 0.33, blue: 0.40), // stone
+        Color(red: 0.45, green: 0.26, blue: 0.52), // dusk plum
+        Color(red: 0.36, green: 0.40, blue: 0.12), // moss
     ]
 
     /// Stable across launches (Swift's hashValue is randomized, so use FNV-1a).
     static func index(for seed: String) -> Int {
         var h: UInt64 = 0xcbf29ce484222325
         for b in seed.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
-        return Int(h % UInt64(pairs.count))
+        return Int(h % UInt64(colors.count))
     }
 
-    static func gradient(for seed: String) -> LinearGradient {
-        let p = pairs[index(for: seed)]
-        return LinearGradient(colors: [p.0, p.1], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
+    static func color(for seed: String) -> Color { colors[index(for: seed)] }
 }
 
 #Preview("Avatars") {

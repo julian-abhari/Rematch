@@ -2,13 +2,13 @@
 //  GameCard.swift
 //  Rematch
 //
-//  Game card: 3:4 cover (cached, downsampled) with a deterministic gradient placeholder.
+//  Game card: 3:4 cover (cached, downsampled) with a deterministic flat palette placeholder.
 //
 
 import SwiftUI
 
 /// Cover art for a game: loads `coverPhotoPath` through the shared pipeline, otherwise a
-/// gradient placeholder with the game's kind symbol. Fills the space offered (clip it yourself).
+/// flat palette placeholder with the game's kind symbol. Fills the space offered (clip it yourself).
 struct GameCoverView: View {
     let game: Game
     var maxPixel: CGFloat = 600
@@ -25,7 +25,7 @@ struct GameCoverView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: Self.gradient(for: game.id), startPoint: .topLeading, endPoint: .bottomTrailing)
+            Self.placeholderColor(for: game.id)
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -48,13 +48,8 @@ struct GameCoverView: View {
         }
     }
 
-    /// Stable per-game colors (same game, same gradient, light or dark).
-    static func gradient(for key: String) -> [Color] {
-        let seed = key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }
-        let hue = Double(seed) / 360
-        return [Color(hue: hue, saturation: 0.55, brightness: 0.78),
-                Color(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.58)]
-    }
+    /// Stable per-game flat color from the app palette (same game, same color, light or dark).
+    static func placeholderColor(for key: String) -> Color { AvatarPalette.color(for: key) }
 }
 
 struct GameCard: View {
@@ -76,7 +71,6 @@ struct GameCard: View {
                         if let record { RecordChip(text: record).padding(GamesTheme.spacingSM) }
                     }
                     .clipShape(GamesTheme.cardShape)
-                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
 
                 VStack(alignment: .leading, spacing: GamesTheme.spacingXS) {
                     Text(game.title)

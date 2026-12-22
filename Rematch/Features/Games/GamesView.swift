@@ -79,6 +79,7 @@ struct GamesView: View {
     var body: some View {
         NavigationStack {
             content
+                .background(Brand.parchment)
                 .navigationTitle("Games")
                 .navigationBarTitleDisplayMode(.large)
                 .searchable(text: $searchText, prompt: "Search games")

@@ -165,7 +165,7 @@ struct MediaTile: View {
                 .accessibilityLabel("Waiting to upload")
         case .done:
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.white, .green)
+                .foregroundStyle(.white, Brand.forest)
                 .font(.title3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .padding(Spacing.xs.rawValue)

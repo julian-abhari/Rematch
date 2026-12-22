@@ -79,7 +79,7 @@ struct TournamentsView: View {
                                             Button { Task { await start(tournament) } } label: {
                                                 Label("Start", systemImage: "play.fill")
                                             }
-                                            .tint(.green)
+                                            .tint(Brand.forest)
                                         }
                                     }
                                     .contextMenu {
@@ -99,13 +99,13 @@ struct TournamentsView: View {
                             }
                             .listStyle(.plain)
                             .scrollContentBackground(.hidden)
-                            .background(Color(.systemGroupedBackground))
+                            .background(Brand.parchment)
                         }
                     }
                 }
                 .animation(.snappy, value: selectedSegment)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Brand.parchment)
             .navigationTitle("Tournaments")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {

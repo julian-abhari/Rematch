@@ -113,7 +113,7 @@ struct NewMatchSheet: View {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Brand.heart)
                     }
                 }
             }
@@ -220,7 +220,7 @@ struct NewMatchSheet: View {
         if prefillTournamentId != nil, editingMatch == nil {
             Section {
                 HStack(spacing: Spacing.md.rawValue) {
-                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                    Image(systemName: "trophy.fill").foregroundStyle(Brand.gold)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tournamentTitle ?? "Tournament").font(.headline)
                         if let round = prefillTournamentRound {
@@ -360,7 +360,7 @@ struct NewMatchSheet: View {
                 AvatarView(config: avatar, expression: isWinner ? .smug : .shocked, size: 64, name: avatarName ?? name, id: uid, showsRing: isWinner)
                 Text(name).font(.subheadline.weight(.medium)).lineLimit(1)
                 Image(systemName: isWinner ? "crown.fill" : "crown")
-                    .foregroundStyle(isWinner ? Color.yellow : Color.secondary)
+                    .foregroundStyle(isWinner ? Brand.gold : Color.secondary)
                     .symbolEffect(.bounce, value: isWinner)
             }
             .padding(Spacing.md.rawValue)
@@ -422,7 +422,7 @@ struct NewMatchSheet: View {
                 HStack { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
             }
             if let loadError = mediaDraft.loadError {
-                Label(loadError, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                Label(loadError, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Brand.warning)
             }
             if !uploads.pendingItems.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -442,7 +442,7 @@ struct NewMatchSheet: View {
                     }
                 } else if uploads.hasFailures {
                     Label("Match saved. Some media didn't upload. Retry or tap Done to skip them.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.orange)
+                        .font(.footnote).foregroundStyle(Brand.warning)
                 }
             } else if !mediaDraft.drafts.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

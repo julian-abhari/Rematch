@@ -8,14 +8,14 @@
 //  - Spacing: .spacing(.sm), .spacing(.md), etc. (8/12/16/24 pt scale)
 //  - Radius: .radius(.sm), .radius(.lg) (continuous corner radius)
 //  - CardStyle: modifier for consistent card backgrounds
-//  - PrimaryButtonStyle: full-width 50pt primary action buttons
+//  - Brand (Brand.swift): the palette. forest accent, gold highlight, shield blue, heart red, parchment
 //  - Haptics: sensory feedback helpers for key interactions
 //
-//  Accent: `AccentColor` in Assets is the brand violet (light + dark variants) so system controls,
-//  `.borderedProminent`, selected chips and tab tint match onboarding's `Brand.violet`.
-//  Typography decision: body UI uses the system font with Dynamic Type text styles. The rounded
-//  design (`.system(design: .rounded)`) is reserved for display moments (onboarding headlines,
-//  hero scores) and should use @ScaledMetric or a text style, never a fixed size.
+//  Accent: `AccentColor` in Assets is Hylian forest green (light + dark variants, same values as
+//  `Brand.forest`) so system controls, `.borderedProminent`, toggles and tab tint pick it up.
+//  Typography: system font and Dynamic Type text styles only. No rounded design, no fixed sizes.
+//  Buttons: `.borderedProminent` / `.bordered` with `.controlSize(.large)`. Lists: insetGrouped.
+//  Colors and mood only; no logos, characters, emblems or fonts from any franchise.
 //
 //  Usage: Apply these consistently across all views. Other agents will adopt
 //  this design system after merge, so keep the API small and documented.
@@ -79,27 +79,6 @@ public extension View {
     }
 }
 
-// MARK: - Primary Button Style
-
-/// Full-width primary action button style (50pt tall)
-public struct PrimaryButtonStyle: ButtonStyle {
-    public static let height: CGFloat = 50
-    
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .frame(height: PrimaryButtonStyle.height)
-            .buttonStyle(.borderedProminent)
-            .tint(.accentColor)
-    }
-}
-
-public extension Button {
-    /// Apply primary button style (full-width, 50pt tall)
-    func primaryStyle() -> some View {
-        buttonStyle(PrimaryButtonStyle())
-    }
-}
-
 // MARK: - Haptics Helpers
 
 /// Haptic feedback helpers for key interactions
@@ -140,18 +119,11 @@ public enum Haptics {
 
 // MARK: - Text Styles
 
-/// Helper for consistent text styling with Dynamic Type support
+/// Native text styles only: system font, Dynamic Type. Add weight, never a fixed size or rounded design.
 public extension Font {
-    /// Large title with rounded design (for hero scores)
-    static func heroTitle() -> Font {
-        .system(.largeTitle, design: .rounded)
-            .weight(.bold)
-    }
-    
-    /// Title with rounded design (for section headers)
-    static func heroTitleSmall() -> Font {
-        .system(.title, design: .rounded)
-            .weight(.bold)
+    /// Big head-to-head score: largest text style, bold, monospaced digits.
+    static func scoreDisplay() -> Font {
+        Font.largeTitle.weight(.bold).monospacedDigit()
     }
 }
 

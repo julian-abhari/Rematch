@@ -81,14 +81,14 @@ struct MatchesView: View {
                     filterBar
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(Brand.heart)
                     }
                     content
                 }
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.bottom, Spacing.xl.rawValue)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Brand.parchment)
             .navigationTitle("Matches")
             .navigationBarTitleDisplayMode(.large)
             .searchable(text: $searchText, prompt: "Search game, friend or note")

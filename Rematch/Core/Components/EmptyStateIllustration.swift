@@ -2,12 +2,12 @@
 //  EmptyStateIllustration.swift
 //  Rematch
 //
-//  Friendly empty state: SF Symbol on a soft gradient disc, headline, message, optional CTA.
+//  Friendly empty state: SF Symbol on a soft tinted disc, headline, message, optional CTA.
 //
 
 import SwiftUI
 
-/// Symbol composed on a soft gradient disc.
+/// Symbol on a soft tinted disc.
 struct EmptyStateArt: View {
     var symbol = "gamecontroller.fill"
     var secondarySymbol: String?
@@ -15,11 +15,7 @@ struct EmptyStateArt: View {
 
     var body: some View {
         ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [Color.accentColor.opacity(0.22), Color.accentColor.opacity(0.07)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-            Circle().strokeBorder(Color.accentColor.opacity(0.15), lineWidth: 1)
+            Circle().fill(Color.accentColor.opacity(0.12))
             Image(systemName: symbol)
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
