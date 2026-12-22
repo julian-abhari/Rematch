@@ -23,7 +23,7 @@ struct MatchDetailView: View {
     
     // Helper to resolve participant name from uid using injected friends list
     private func getParticipantName(_ uid: String) -> String {
-        friends.first(where: { $0.id == uid })?.displayName ?? uid.prefix(8)
+        friends.first(where: { $0.id == uid })?.displayName ?? String(uid.prefix(8))
     }
     
     // Check if current user is a participant (can edit/delete)
@@ -393,11 +393,11 @@ struct SectionView<T: View>: View {
 
 #Preview("Win") {
     let friends: [User] = [
-        User(id: "user_raptor_001", displayName: "Raptor Player", avatar: AvatarConfig(), friendIds: []),
-        User(id: "user_tricera_002", displayName: "Tricera Friend", avatar: AvatarConfig(), friendIds: [])
+        User(id: "user_raptor_001", displayName: "Raptor Player", userTag: "raptor#0001", avatar: AvatarConfig(), friendIds: []),
+        User(id: "user_tricera_002", displayName: "Tricera Friend", userTag: "tricera#0002", avatar: AvatarConfig(), friendIds: [])
     ]
     
-    return MatchDetailView(
+    MatchDetailView(
         match: Match(
             id: "match1",
             participantIds: ["user_raptor_001", "user_tricera_002"],
@@ -451,6 +451,7 @@ struct SectionView<T: View>: View {
             createdAt: Date(),
             updatedAt: Date()
         ),
-        environment: AppEnvironment(useInMemory: true)
+        environment: AppEnvironment(useInMemory: true),
+        friends: []
     )
 }

@@ -49,7 +49,7 @@ struct MatchesView: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(filteredMatches, id: \.id) { match in
-                                MatchRow(match: match, friends: friends)
+                                MatchRow(match: match, currentUid: environment.authProvider.currentUserUid ?? "", environment: environment, friends: friends)
                                     .padding(.horizontal)
                             }
                         }

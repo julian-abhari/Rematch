@@ -278,7 +278,7 @@ struct HomeView: View {
                 )
             } else {
                 ForEach(recentMatches.prefix(10), id: \.id) { match in
-                    MatchRow(match: match, currentUid: myUid ?? "", friends: friends)
+                    MatchRow(match: match, currentUid: myUid ?? "", environment: environment, friends: friends)
                 }
             }
         }
@@ -290,6 +290,7 @@ struct HomeView: View {
 struct MatchRow: View {
     let match: Match
     let currentUid: String
+    let environment: AppEnvironment
     // Inject friends list to resolve user names/avatars
     let friends: [User]
     
@@ -319,7 +320,7 @@ struct MatchRow: View {
     }
     
     var body: some View {
-        NavigationLink(destination: MatchDetailView(match: match, environment: friends.first.map { _ in AppEnvironment(useInMemory: true) } ?? AppEnvironment(useInMemory: true))) {
+        NavigationLink(destination: MatchDetailView(match: match, environment: environment, friends: friends)) {
             HStack(spacing: 12) {
                 // Opponent avatar (or my avatar for co-op/single player)
                 let opponentAvatar = opponent?.avatar ?? AvatarConfig()
@@ -406,7 +407,7 @@ struct HomeFriendMatchRow: View {
     
     // Helper to resolve participant name from uid
     private func getParticipantName(_ uid: String) -> String {
-        friends.first(where: { $0.id == uid })?.displayName ?? uid.prefix(8)
+        friends.first(where: { $0.id == uid })?.displayName ?? String(uid.prefix(8))
     }
     
     // Helper to get result text with actual player names
@@ -508,5 +509,5 @@ struct RivalChip: View {
 }
 
 #Preview {
-    HomeView(environment: AppEnvironment(useInMemory: true))
+    HomeView(environment: AppEnvironment(useInMemory: true), showNewMatchSheet: .constant(false))
 }
