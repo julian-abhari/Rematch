@@ -48,6 +48,7 @@ struct NewMatchSheet: View {
     @State private var pickerSelection: [PhotosPickerItem] = []
     /// Set once the match doc exists (create or edit). Drives the upload/retry phase.
     @State private var savedMatch: Match?
+    @State private var tournamentTitle: String?
 
     init(
         environment: AppEnvironment,
@@ -77,6 +78,7 @@ struct NewMatchSheet: View {
                 #if DEBUG
                 if DebugLaunch.has("-debugMediaFirst") { mediaSection }
                 #endif
+                tournamentContextSection
                 opponentSection
                 gameSection
                 modeSection
@@ -177,8 +179,40 @@ struct NewMatchSheet: View {
         }
     }
 
+    /// Shown when the sheet was opened from a tournament: which tournament/round this match counts toward.
+    @ViewBuilder private var tournamentContextSection: some View {
+        if prefillTournamentId != nil, editingMatch == nil {
+            Section {
+                HStack(spacing: Spacing.md.rawValue) {
+                    Image(systemName: "trophy.fill").foregroundStyle(.yellow)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tournamentTitle ?? "Tournament").font(.headline)
+                        if let round = prefillTournamentRound {
+                            Text("Round \(round) · counts toward this tournament").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Tournament \(tournamentTitle ?? ""), round \(prefillTournamentRound ?? 1)")
+            }
+        }
+    }
+
+    private var gameLocked: Bool { prefillTournamentId != nil && selectedGameTitle != nil && editingMatch == nil }
+
     private var gameSection: some View {
         Section("Game") {
+            if gameLocked {
+                HStack {
+                    Label(selectedGameTitle ?? "", systemImage: "gamecontroller")
+                    Spacer()
+                    Image(systemName: "lock.fill").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+                .accessibilityLabel("Game \(selectedGameTitle ?? ""), locked by tournament")
+            } else {
             Menu {
                 ForEach(games) { game in
                     Button(game.title) { selectedGameId = game.id; selectedGameTitle = game.title; Haptics.selection() }
@@ -195,6 +229,7 @@ struct NewMatchSheet: View {
                     Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 44)
+            }
             }
         }
     }
@@ -402,6 +437,7 @@ struct NewMatchSheet: View {
         isLoading = true
         guard !myUid.isEmpty else { errorMessage = "Not signed in"; isLoading = false; return }
         me = try? await environment.userRepository.getUser(uid: myUid)
+        if let tid = prefillTournamentId { tournamentTitle = (try? await environment.tournamentRepository.getTournament(id: tid))?.title }
         do {
             friends = try await environment.friendRepository.getFriends(uid: myUid)
         } catch {
