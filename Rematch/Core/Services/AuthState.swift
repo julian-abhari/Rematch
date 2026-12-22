@@ -54,16 +54,20 @@ final class AuthState {
     
     /// Generate a cryptographically secure nonce for Sign in with Apple using SecRandomCopyBytes
     func generateNonce() -> String {
-        let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        let letters = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
         var result = ""
-        for _ in 0..<32 {
-            var randomValue: UInt8 = 0
-            let status = SecRandomCopyBytes(kSecRandomDefault, 1, &randomValue)
-            if status == errSecSuccess {
-                let index = Int(randomValue) % letters.count
-                if let idx = letters.index(letters.startIndex, offsetBy: index, limitedBy: letters.endIndex) {
-                    result.append(letters[idx])
-                }
+        result.reserveCapacity(32)
+        // Rejection sampling: only bytes < 248 (4 * 62) map uniformly onto 62 symbols.
+        while result.count < 32 {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+                // Never emit a short/weak nonce: fall back to the system CSPRNG
+                var g = SystemRandomNumberGenerator()
+                result.append(letters[Int.random(in: 0..<letters.count, using: &g)])
+                continue
+            }
+            for byte in bytes where byte < 248 && result.count < 32 {
+                result.append(letters[Int(byte) % letters.count])
             }
         }
         return result
@@ -144,6 +148,9 @@ enum AuthError: LocalizedError {
     case operationNotAllowed
     case networkError
     case requiresRecentLogin
+    case invalidCredential
+    case tooManyRequests
+    case userDisabled
     case notImplemented(String)
     case unknown(Error)
     
@@ -156,9 +163,12 @@ enum AuthError: LocalizedError {
         case .userNotFound: "No account found for this email. Create an account first."
         case .operationNotAllowed: "Sign-in is currently disabled. Please try again later."
         case .networkError: "Network error. Please check your connection and try again."
-        case .requiresRecentLogin: "For security, please sign out and sign back in, then try again."
+        case .requiresRecentLogin: "For security, please confirm it's you and try again."
+        case .invalidCredential: "Email or password is incorrect."
+        case .tooManyRequests: "Too many attempts. Please wait a few minutes and try again."
+        case .userDisabled: "This account has been disabled. Contact support if you think this is a mistake."
         case .notImplemented(let message): message
-        case .unknown(let error): "An unknown error occurred: \(error.localizedDescription)"
+        case .unknown: "Something went wrong. Please try again."
         }
     }
     
@@ -171,6 +181,10 @@ enum AuthError: LocalizedError {
         case .userNotFound: self = .userNotFound
         case .operationNotAllowed: self = .operationNotAllowed
         case .networkError: self = .networkError
+        case .invalidCredential: self = .invalidCredential
+        case .tooManyRequests: self = .tooManyRequests
+        case .userDisabled: self = .userDisabled
+        case .requiresRecentLogin: self = .requiresRecentLogin
         default:
             let authError = code as NSError
             self = .unknown(authError)

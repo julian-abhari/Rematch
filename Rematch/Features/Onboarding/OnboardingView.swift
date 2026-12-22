@@ -95,6 +95,18 @@ struct OnboardingView: View {
                     .accessibilityLabel("Back")
                 }
                 Spacer()
+                if step == .profile && environment.isSignedIn {
+                    // Wrong Apple ID / email? Don't strand the user on the profile step.
+                    Button("Not you? Sign out") {
+                        try? environment.authProvider.signOut()
+                        environment.refreshAuth()
+                        environment.needsOnboarding = true
+                        go(.welcome, forward: false)
+                    }
+                    .font(.subheadline)
+                    .tint(.secondary)
+                    .frame(minHeight: 44)
+                }
             }
         }
         .padding(.horizontal, 12)

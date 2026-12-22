@@ -22,10 +22,26 @@ protocol AuthProviding {
     /// Delete the signed-in auth user. Callers must clean up Firestore FIRST (rules need auth).
     func deleteCurrentUser() async throws
     
+    /// Which sign-in method the current user used, so account deletion can pick the right re-auth.
+    var primarySignInMethod: SignInMethod { get }
+    /// Complete a Sign in with Apple. The display-name update is best-effort and never fails the sign-in.
+    func signInWithApple(credential: OAuthCredential, fullName: PersonNameComponents?) async throws -> AppleSignInResult
+    /// Re-authenticate the current user (needed before deleting the account).
+    func reauthenticate(password: String) async throws
+    func reauthenticate(appleCredential: OAuthCredential) async throws
+
     // Nonce generation for Sign in with Apple (FirebaseAuthProvider only)
     func generateNonce() -> String
     func hashNonce(_ nonce: String) -> String
     func createAppleCredential(idToken: String, rawNonce: String) -> OAuthCredential
+}
+
+enum SignInMethod { case apple, password, unknown }
+
+struct AppleSignInResult {
+    let uid: String
+    /// Name to prefill the profile step (from Apple on first sign-in, else the account's existing name).
+    let suggestedName: String?
 }
 
 /// Firebase implementation of AuthProviding
@@ -73,6 +89,57 @@ final class FirebaseAuthProvider: AuthProviding {
         }
     }
     
+    var primarySignInMethod: SignInMethod {
+        let ids = Auth.auth().currentUser?.providerData.map(\.providerID) ?? []
+        if ids.contains("apple.com") { return .apple }
+        if ids.contains("password") { return .password }
+        return .unknown
+    }
+
+    func signInWithApple(credential: OAuthCredential, fullName: PersonNameComponents?) async throws -> AppleSignInResult {
+        let result: AuthDataResult
+        do {
+            result = try await Auth.auth().signIn(with: credential)
+        } catch {
+            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
+            throw AuthError.unknown(error)
+        }
+        var suggested: String?
+        // Apple only sends fullName on first sign-in
+        if let name = fullName, let given = name.givenName,
+           !given.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let display = "\(given) \(name.familyName ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
+            suggested = display
+            // Best effort: the user is already signed in, so a failed profile update must not surface as an error
+            let change = result.user.createProfileChangeRequest()
+            change.displayName = display
+            try? await change.commitChanges()
+        } else if let existing = result.user.displayName, !existing.isEmpty {
+            suggested = existing
+        }
+        return AppleSignInResult(uid: result.user.uid, suggestedName: suggested)
+    }
+
+    func reauthenticate(password: String) async throws {
+        guard let user = Auth.auth().currentUser, let email = user.email else { throw AuthError.invalidCredential }
+        do {
+            try await user.reauthenticate(with: EmailAuthProvider.credential(withEmail: email, password: password))
+        } catch {
+            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
+            throw AuthError.unknown(error)
+        }
+    }
+
+    func reauthenticate(appleCredential: OAuthCredential) async throws {
+        guard let user = Auth.auth().currentUser else { throw AuthError.invalidCredential }
+        do {
+            try await user.reauthenticate(with: appleCredential)
+        } catch {
+            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
+            throw AuthError.unknown(error)
+        }
+    }
+
     var hasRecentSignIn: Bool {
         guard let last = Auth.auth().currentUser?.metadata.lastSignInDate else { return false }
         return Date().timeIntervalSince(last) < 5 * 60
@@ -170,6 +237,13 @@ final class InMemoryAuthProvider: AuthProviding {
     }
     
     var hasRecentSignIn: Bool { true }
+    var primarySignInMethod: SignInMethod { .password }
+    func signInWithApple(credential: OAuthCredential, fullName: PersonNameComponents?) async throws -> AppleSignInResult {
+        signedInUid = "user_raptor_001"
+        return AppleSignInResult(uid: "user_raptor_001", suggestedName: nil)
+    }
+    func reauthenticate(password: String) async throws {}
+    func reauthenticate(appleCredential: OAuthCredential) async throws {}
 
     func deleteCurrentUser() async throws {
         signedInUid = nil
