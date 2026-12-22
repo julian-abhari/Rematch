@@ -252,3 +252,33 @@ STILL UNVERIFIED at runtime: everything listed in the G3 section above, plus the
 ---
 ## UPDATE from orchestrator (G4 lost its connection, no new work) — you are Agent G5 (Sonnet builder). Read this first.
 State at b66b2e5: BUILD SUCCEEDED (verified by orchestrator), rules untouched. G4 made no code changes after my fix; its task list in the G4 section above is entirely OPEN. Follow it in order (walk the Games flow in the simulator with `-useInMemory`, screenshots to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_g5/ and LOOK at them; real upload cancel/retry/thumbnails; MediaViewer verified; search/add-to-My-Games/"Log match"/real stats; tests; premium pass with GamesTheme). Do NOT create or edit Core/Design/*. NewMatchSheet edits must be minimal (F4 owns it). Emulator ports: firestore 8281, storage 9291, auth 9391 (firebase.local.json, uncommitted); serial tests.
+
+---
+## G5 report (Sonnet builder) — state at wrap-up
+
+**Verified by running** (xcodebuild `** BUILD SUCCEEDED **` before each commit; simulator iPhone 17 Pro, `-useInMemory`; screenshots in `/private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_g5/`): Games grid with real records, filter, search + empty-catalog row, Add Game sheet, Game detail (hero, record/win%/streak, head-to-head with avatar, house rules, sticky Log match). Emulator suites: `Tests: 3 skipped, 77 passed, 80 total` (4 suites). Rules NOT touched (`git diff main -- firestore.rules storage.rules` is empty), so no new rules tests; paths/contentType the client now sends (`matches/{id}/{uuid}.jpg|.mp4|{uuid}_thumb.jpg`, explicit `image/jpeg` / `video/mp4`) match what the existing storage tests exercise.
+**Self-checks (pure logic + upload coordinator):** `xcrun simctl launch booted Julian-abhari.Rematch -useInMemory -runGamesSelfCheck`, then `cat /private/tmp/g5_selfcheck.txt` → `GAMES_SELF_CHECK: PASS (18 checks)` (slug dedupe, versus/co-op stats, head-to-head, streak, win-by-other-is-loss, upload fail → retry with remembered matchId → storage path (not URL), cancel). There is no XCTest target in the project; add one and move `GamesSelfCheck` into it when convenient.
+
+**Debug launch args (DEBUG only):** `-debugGames` (Games tab alone), `-debugOpenGame`, `-debugAddGame`, `-debugSearch <text>`, `-runGamesSelfCheck`.
+
+**Changes to shared files (tell the merger):**
+- `Core/Services/AuthProviding.swift`: `InMemoryAuthProvider` now STARTS signed in as `user_raptor_001` (before, `-useInMemory` landed on Onboarding; F1's note said otherwise). One line.
+- `RematchApp.swift` `RootView`: DEBUG-only branches for `-debugGames` / `-runGamesSelfCheck`; auth gate moved into `authGate`. No release behavior change.
+- `Core/Services/AppEnvironment.swift`: last line of `init` calls `ImagePipeline.shared.configure(storage:)`.
+- `Features/Matches/NewMatchSheet.swift`: NOT edited by me. `GameDetailView` presents it directly (no extra NavigationStack: it has its own) via `NewMatchSheet(environment:selectedGameId:selectedGameTitle:)` (G2's additive initializer). The coordinator call sites it uses (`addItems`, `startUploads(forMatchId:storageService:)`, `getSuccessfulUploads`, `isUploading`, `overallProgress`) are unchanged in signature, BUT `MediaUploadCoordinator` is now `@MainActor` (it compiles with the current sheet).
+
+**Done in this pass**
+- `StorageService`: protocol returns Storage paths; `uploadMatchMedia(url:matchId:progress:)`; real Task-cancellation → `StorageUploadTask.cancel()`; stable destination file id (previous computed `path` generated a new UUID on every access); photos ImageIO-downsampled (EXIF/GPS dropped); video export 720p capped at 60 s with `.forSharing()` metadata filter and temp cleanup; video thumbnail uploaded as `{id}_thumb.jpg` and returned as `thumbPath`; `downloadData`/`downloadFile`. `InMemoryStorageService` simulates progress, supports failure injection (`failNextUploads`) and cancel.
+- `MediaUploadCoordinator`: per-item Task, cancel, retry (matchId remembered), `.cancelled`/`.failed` states, temp source file deleted after success.
+- `ImagePipeline`: reads bytes through the injected `StorageService` (no direct Firebase in views/pipeline), memory + disk cache, in-flight de-dup, ImageIO downsampling.
+- `MediaViewer`: paged, UIScrollView pinch/double-tap zoom, `ShareLink`, video with system controls (downloaded to temp), per-page error + Retry, tap toggles chrome, `.mediaViewer(items:selection:)` modifier. `MediaThumb` uses video thumb path, retry on failure. `GameDetailView` shows match media and opens the viewer.
+- Games UI: `GameCard`/`GameCoverView` (3:4, deterministic gradient, cached cover), `GamesView` (filter, search → catalog rows with Add, prefilled "Add 'x' as new game", skeleton/empty/error states, refreshable, haptics), `AddGameView` (dedupe hint, downsampled cover once, adds to My Games, alerts), real `GameStats` (record, win %, streak, head-to-head).
+
+**NOT verified / open**
+- Real Firebase (Storage/Firestore) path was never exercised here: only compiled. Cancel → `StorageErrorCode.cancelled` mapping and `ref.writeAsync(toFile:)` are untested against a live/emulated Storage from the app.
+- Camera/photo picker flow, video export, `MediaViewer` video playback, pinch zoom and ShareLink were NOT driven in the simulator (no UI driver available; I only had launch args + screenshots). Viewer and upload progress UI beyond the coordinator logic are compiled but unseen.
+- Dark mode and Dynamic Type accessibility sizes: previews exist, no screenshots taken. Reduce Motion: `PressableCardStyle` honors it; other `.snappy` animations do not check it.
+- `GamePicker.swift`, `MediaPicker.swift` (full-file `Data` loads, no remove button / progress tiles), `TournamentGameSelector` untouched. `GamePicker` still uses an invalid SF Symbol (`boardgame.pieces`) and tab icon fix is in F's area.
+- Firestore game-catalog rule hardening (review S3), `getLibraryGames` N+1 reads, `updateHouseRules` on missing doc: not done.
+- AddGameView: if the cover upload fails after the game is created, the warning alert is set right before `dismiss()` and will not be seen.
+- `ModeBadge` (GamePicker) still uses `.cornerRadius`.

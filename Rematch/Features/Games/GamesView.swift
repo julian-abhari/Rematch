@@ -18,6 +18,7 @@ struct GamesView: View {
     @State private var phase: LoadPhase = .loading
     @State private var filter: GameFilter = .all
     @State private var showingAddGame = false
+    @State private var addGameTitle = ""
     @State private var selectedGame: Game?
     @State private var addedTrigger = 0
     @State private var errorTrigger = 0
@@ -75,12 +76,12 @@ struct GamesView: View {
                 .searchable(text: $searchText, prompt: "Search games")
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Button { showingAddGame = true } label: { Label("Add Game", systemImage: "plus") }
+                        Button { addGameTitle = ""; showingAddGame = true } label: { Label("Add Game", systemImage: "plus") }
                     }
                 }
                 .sheet(isPresented: $showingAddGame) {
                     NavigationStack {
-                        AddGameView { _ in Task { await load(showSpinner: false) } }
+                        AddGameView(initialTitle: addGameTitle) { _ in Task { await load(showSpinner: false) } }
                     }
                 }
                 .navigationDestination(item: $selectedGame) { GameDetailView(game: $0) }
@@ -152,7 +153,7 @@ struct GamesView: View {
             Text("No games yet").font(.title2.bold())
             Text("Add a game you play, or search the catalog to find one your friends already track.")
                 .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button { showingAddGame = true } label: {
+            Button { addGameTitle = ""; showingAddGame = true } label: {
                 Label("Add your first game", systemImage: "plus")
                     .frame(minHeight: GamesTheme.minHitSize)
             }
@@ -181,9 +182,17 @@ struct GamesView: View {
                 Text("Keep typing to search the catalog.").font(.subheadline).foregroundStyle(.secondary)
             } else if isSearching && catalogOnly.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
+            } else if catalogOnly.isEmpty && !catalogResults.isEmpty {
+                Text("Everything in the catalog that matches is already in My Games.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button { addGameTitle = trimmedQuery; showingAddGame = true } label: {
+                    Label("Add \"\(trimmedQuery)\" as a new game", systemImage: "plus.circle.fill")
+                        .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
+                }
+                .buttonStyle(.bordered)
             } else if catalogOnly.isEmpty {
                 ContentUnavailableView.search(text: trimmedQuery)
-                Button { showingAddGame = true } label: {
+                Button { addGameTitle = trimmedQuery; showingAddGame = true } label: {
                     Label("Add \"\(trimmedQuery)\" as a new game", systemImage: "plus.circle.fill")
                         .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
                 }
