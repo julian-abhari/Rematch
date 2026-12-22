@@ -11,6 +11,7 @@ struct MatchDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let match: Match
     let environment: AppEnvironment
+    let friends: [User]  // Injected friends list to resolve participant names
     
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirm = false
@@ -19,6 +20,11 @@ struct MatchDetailView: View {
     
     // Current user uid for permission checks
     private var myUid: String { environment.authProvider.currentUserUid ?? "" }
+    
+    // Helper to resolve participant name from uid using injected friends list
+    private func getParticipantName(_ uid: String) -> String {
+        friends.first(where: { $0.id == uid })?.displayName ?? uid.prefix(8)
+    }
     
     // Check if current user is a participant (can edit/delete)
     private var canEdit: Bool {
@@ -208,8 +214,8 @@ struct MatchDetailView: View {
                     // For now, use placeholder - would need friends list injected
                     DinoAvatarView(config: AvatarConfig(), size: 40)
                     
-                    // Show participant name (in real app, resolve from user repository)
-                    let displayName = participant.uid  // Placeholder - would be user.displayName
+                    // Show participant name (resolved from friends list)
+                    let displayName = getParticipantName(participant.uid)
                     
                     Text(displayName)
                         .font(.subheadline)
@@ -232,7 +238,7 @@ struct MatchDetailView: View {
             ForEach(match.participants, id: \.uid) { participant in
                 HStack {
                     DinoAvatarView(config: AvatarConfig(), size: 30)
-                    Text(participant.uid.prefix(8))
+                    Text(getParticipantName(participant.uid))
                         .font(.subheadline)
                     Spacer()
                     if let score = participant.score {
@@ -386,7 +392,12 @@ struct SectionView<T: View>: View {
 // MARK: - Preview
 
 #Preview("Win") {
-    MatchDetailView(
+    let friends: [User] = [
+        User(id: "user_raptor_001", displayName: "Raptor Player", avatar: AvatarConfig(), friendIds: []),
+        User(id: "user_tricera_002", displayName: "Tricera Friend", avatar: AvatarConfig(), friendIds: [])
+    ]
+    
+    return MatchDetailView(
         match: Match(
             id: "match1",
             participantIds: ["user_raptor_001", "user_tricera_002"],
@@ -410,7 +421,8 @@ struct SectionView<T: View>: View {
             createdAt: Date(),
             updatedAt: Date()
         ),
-        environment: AppEnvironment(useInMemory: true)
+        environment: AppEnvironment(useInMemory: true),
+        friends: friends
     )
 }
 

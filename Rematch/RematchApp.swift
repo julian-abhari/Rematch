@@ -42,7 +42,7 @@ struct TabNavigationView: View {
     
     var body: some View {
         TabView(selection: $selection) {
-            HomeView(environment: environment)
+            HomeView(environment: environment, showNewMatchSheet: $showNewMatchSheet)
                 .tabItem {
                     Label("Home", systemImage: "house")
                 }

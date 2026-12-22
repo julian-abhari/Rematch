@@ -9,6 +9,7 @@ import SwiftUI
 
 struct HomeView: View {
     let environment: AppEnvironment
+    @Binding var showNewMatchSheet: Bool
     @State private var friendsFeedMatches: [Match] = []
     @State private var recentMatches: [Match] = []
     @State private var friends: [User] = []
@@ -118,6 +119,12 @@ struct HomeView: View {
             }
             .onAppear {
                 if friendsFeedMatches.isEmpty && recentMatches.isEmpty {
+                    Task { await loadContent() }
+                }
+            }
+            .onDisappear {
+                // Reload when sheet dismisses (new match saved)
+                if showNewMatchSheet {
                     Task { await loadContent() }
                 }
             }
@@ -245,7 +252,7 @@ struct HomeView: View {
                 )
             } else {
                 ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
-                    HomeFriendMatchRow(match: match)
+                    HomeFriendMatchRow(match: match, friends: friends)
                 }
             }
         }
@@ -271,7 +278,7 @@ struct HomeView: View {
                 )
             } else {
                 ForEach(recentMatches.prefix(10), id: \.id) { match in
-                    MatchRow(match: match, friends: friends)
+                    MatchRow(match: match, currentUid: myUid ?? "", friends: friends)
                 }
             }
         }
@@ -282,11 +289,12 @@ struct HomeView: View {
 
 struct MatchRow: View {
     let match: Match
+    let currentUid: String
     // Inject friends list to resolve user names/avatars
     let friends: [User]
     
-    // Helper to get my uid from match (first participant is treated as "me" for display)
-    private var myUid: String { match.participantIds.first ?? "" }
+    // Helper to get my uid (use injected currentUid, not participantIds.first)
+    private var myUid: String { currentUid }
     
     // Get opponent (non-me participant)
     private var opponent: User? {
@@ -394,12 +402,19 @@ struct MatchRow: View {
 
 struct HomeFriendMatchRow: View {
     let match: Match
+    let friends: [User]
+    
+    // Helper to resolve participant name from uid
+    private func getParticipantName(_ uid: String) -> String {
+        friends.first(where: { $0.id == uid })?.displayName ?? uid.prefix(8)
+    }
     
     // Helper to get result text with actual player names
     private var matchResultText: String {
-        // Get participant names (in real app, resolve from user repository)
-        let p1Name = "Friend"  // Placeholder - would be participant displayName
-        let p2Name = "Friend"  // Placeholder
+        let p1Uid = match.participantIds.first ?? ""
+        let p2Uid = match.participantIds.last ?? ""
+        let p1Name = getParticipantName(p1Uid)
+        let p2Name = getParticipantName(p2Uid)
         
         switch match.result.type {
         case .win:
