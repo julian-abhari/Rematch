@@ -75,6 +75,10 @@ final class MatchMediaDraft: ObservableObject {
         if failed > 0 { loadError = "\(failed) item\(failed == 1 ? "" : "s") couldn't be loaded." }
     }
 
+    func appendDraft(url: URL, type: PendingMediaItem.MediaType, thumbnail: UIImage?) {
+        drafts.append(Draft(id: UUID(), url: url, type: type, thumbnail: thumbnail))
+    }
+
     func remove(_ id: UUID) {
         guard let draft = drafts.first(where: { $0.id == id }) else { return }
         try? FileManager.default.removeItem(at: draft.url)
@@ -115,7 +119,7 @@ struct MediaTile: View {
         ZStack {
             Rectangle().fill(Color(.tertiarySystemFill))
             if let thumbnail {
-                Image(uiImage: thumbnail).resizable().scaledToFill()
+                Image(uiImage: thumbnail).resizable().scaledToFill().frame(width: 96, height: 96).clipped()
             } else {
                 Image(systemName: isVideo ? "video" : "photo").foregroundStyle(.secondary)
             }
@@ -149,7 +153,11 @@ struct MediaTile: View {
         case .uploading(let progress):
             ZStack {
                 Color.black.opacity(0.35)
-                ProgressView(value: progress).progressViewStyle(.circular).tint(.white)
+                Circle().stroke(.white.opacity(0.3), lineWidth: 4).frame(width: 32, height: 32)
+                Circle().trim(from: 0, to: max(progress, 0.03))
+                    .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90)).frame(width: 32, height: 32)
+                    .animation(.snappy, value: progress)
             }
             .accessibilityLabel("Uploading, \(Int(progress * 100)) percent")
         case .queued:
@@ -180,3 +188,25 @@ struct MediaTile: View {
         }
     }
 }
+
+#if DEBUG
+extension MatchMediaDraft {
+    /// DEBUG: attach generated sample images so the Media section renders without the photo picker.
+    func attachSamples(count: Int = 2) {
+        let colors: [UIColor] = [.systemTeal, .systemOrange, .systemPink]
+        for i in 0..<count {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600))
+            let image = renderer.image { ctx in
+                colors[i % colors.count].setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+                let text = "Sample \(i + 1)" as NSString
+                text.draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 80), .foregroundColor: UIColor.white])
+            }
+            guard let data = image.jpegData(compressionQuality: 0.8) else { continue }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("sample_\(UUID().uuidString).jpg")
+            try? data.write(to: url)
+            appendDraft(url: url, type: .photo, thumbnail: ImageDownsampler.image(from: data, maxPixel: 240))
+        }
+    }
+}
+#endif

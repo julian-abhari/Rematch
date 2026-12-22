@@ -19,6 +19,7 @@ struct MatchDetailView: View {
     @State private var showingDeleteConfirm = false
     @State private var isDeleting = false
     @State private var errorMessage: String?
+    @State private var viewerIndex: Int?
 
     init(match: Match, environment: AppEnvironment, friends: [User]) {
         _match = State(initialValue: match)
@@ -72,6 +73,22 @@ struct MatchDetailView: View {
                             .background(Capsule().fill(Color.accentColor.opacity(0.15)))
                     }
                 }
+                if !match.media.isEmpty {
+                    infoCard(title: "Media", systemImage: "photo.on.rectangle") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: Spacing.md.rawValue) {
+                                ForEach(Array(match.media.enumerated()), id: \.offset) { index, item in
+                                    MediaThumb(path: item.path, type: item.type == .video ? .video : .photo,
+                                               thumbPath: item.thumbPath, size: CGSize(width: 140, height: 140)) {
+                                        viewerIndex = index
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous))
+                                    .accessibilityLabel("\(item.type == .video ? "Video" : "Photo") \(index + 1) of \(match.media.count)")
+                                }
+                            }
+                        }
+                    }
+                }
                 infoCard(title: "When", systemImage: "calendar") {
                     Text(match.playedAt.formatted(date: .long, time: .shortened))
                 }
@@ -83,6 +100,7 @@ struct MatchDetailView: View {
             .padding(Spacing.lg.rawValue)
         }
         .background(Color(.systemGroupedBackground))
+        .mediaViewer(items: match.media.map { MediaPath(path: $0.path, type: $0.type == .video ? .video : .photo) }, selection: $viewerIndex)
         .navigationTitle("Match")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

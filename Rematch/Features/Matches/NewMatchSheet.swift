@@ -74,13 +74,20 @@ struct NewMatchSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if DEBUG
+                if DebugLaunch.has("-debugMediaFirst") { mediaSection }
+                #endif
                 opponentSection
                 gameSection
                 modeSection
                 resultSection
                 if mode == .versus && selectedFriend != nil { scoreSection }
                 detailsSection
+                #if DEBUG
+                if !DebugLaunch.has("-debugMediaFirst") { mediaSection }
+                #else
                 mediaSection
+                #endif
                 if let errorMessage {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -126,6 +133,11 @@ struct NewMatchSheet: View {
             .task {
                 await load()
                 #if DEBUG
+                if DebugLaunch.has("-debugAttachSample") { mediaDraft.attachSamples(count: 2) }
+                if let mem = environment.storageService as? InMemoryStorageService {
+                    if let n = DebugLaunch.value(after: "-debugFailUploads").flatMap(Int.init) { mem.failNextUploads = n }
+                    if DebugLaunch.has("-debugSlowUpload") { mem.stepDelay = .seconds(2) }
+                }
                 if DebugLaunch.has("-autoSave") {
                     try? await Task.sleep(for: .seconds(2))
                     await saveMatch()
