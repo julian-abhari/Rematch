@@ -88,7 +88,7 @@ struct MatchesView: View {
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.bottom, Spacing.xl.rawValue)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Brand.parchment)
             .navigationTitle("Matches")
             .navigationBarTitleDisplayMode(.large)
             .searchable(text: $searchText, prompt: "Search game, friend or note")

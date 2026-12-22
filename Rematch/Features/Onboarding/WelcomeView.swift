@@ -15,6 +15,7 @@ struct WelcomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
+    @ScaledMetric(relativeTo: .title) private var iconWidth: CGFloat = 40
 
     private struct Feature: Identifiable {
         let id: String
@@ -51,7 +52,7 @@ struct WelcomeView: View {
                             Image(systemName: f.symbol)
                                 .font(.title)
                                 .foregroundStyle(f.tint)
-                                .frame(width: 40)
+                                .frame(width: iconWidth)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(f.id).font(.headline)

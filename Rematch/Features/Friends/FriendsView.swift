@@ -76,7 +76,7 @@ struct FriendsView: View {
                                    onUnfriend: { friend in unfriendTarget = friend })
                 }
             }
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
+            .background(Brand.parchment)
             .navigationTitle("Friends")
             .onAppear {
                 loadFriendsData()

@@ -99,7 +99,7 @@ struct MatchDetailView: View {
             }
             .padding(Spacing.lg.rawValue)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Brand.parchment)
         .mediaViewer(items: match.media.map { MediaPath(path: $0.path, type: $0.type == .video ? .video : .photo) }, selection: $viewerIndex)
         .navigationTitle("Match")
         .navigationBarTitleDisplayMode(.inline)
@@ -174,8 +174,8 @@ struct MatchDetailView: View {
 
     private var heroTint: Color {
         switch match.result.type {
-        case .win: winnerUid == myUid ? Brand.forest : Brand.heart
-        case .coopWin: Brand.forest
+        case .win: winnerUid == myUid ? Brand.gold : Brand.heart
+        case .coopWin: Brand.gold
         case .coopLoss: Brand.heart
         default: .accentColor
         }
