@@ -10,9 +10,10 @@ import Foundation
 /// In-memory tournament repository with realistic seed data
 final class InMemoryTournamentRepository: TournamentRepository {
     private var tournaments: [String: Tournament] = [:]
-    /// Counted matches per tournament (matchId -> data), used for idempotent recompute.
+    /// Matches per tournament round (matchId -> data), used for idempotent recompute (progress included; the engine ignores it).
     private var counted: [String: [String: TournamentEngine.RawMatchData]] = [:]
-    private var observers: [String: [UUID: AsyncStream<Tournament>.Continuation]] = [:]
+    private var observers: [String: [UUID: AsyncThrowingStream<Tournament, Error>.Continuation]] = [:]
+    private var listObservers: [UUID: (uid: String, continuation: AsyncThrowingStream<[Tournament], Error>.Continuation)] = [:]
     
     init() {
         seedData()
@@ -71,6 +72,17 @@ final class InMemoryTournamentRepository: TournamentRepository {
     private func store(_ tournament: Tournament) {
         tournaments[tournament.id] = tournament
         observers[tournament.id]?.values.forEach { $0.yield(tournament) }
+        notifyLists()
+    }
+    
+    private func notifyLists() {
+        for (_, entry) in listObservers {
+            entry.continuation.yield(sortedTournaments(for: entry.uid))
+        }
+    }
+    
+    private func sortedTournaments(for uid: String) -> [Tournament] {
+        tournaments.values.filter { $0.participantIds.contains(uid) }.sorted { $0.createdAt > $1.createdAt }
     }
     
     func createTournament(_ tournament: Tournament) async throws {
@@ -82,56 +94,66 @@ final class InMemoryTournamentRepository: TournamentRepository {
     }
     
     func updateTournament(_ tournament: Tournament) async throws {
-        store(tournament)
+        // Edit fields only (mirrors Firestore): progress fields come from recompute.
+        guard var existing = tournaments[tournament.id] else { return }
+        existing.title = tournament.title
+        existing.scheduledDate = tournament.scheduledDate
+        existing.recurrence = tournament.recurrence
+        existing.reminderTime = tournament.reminderTime
+        if existing.status == .upcoming { existing.gameIds = tournament.gameIds }
+        store(existing)
+    }
+    
+    func deleteTournament(id: String) async throws {
+        tournaments.removeValue(forKey: id)
+        counted.removeValue(forKey: id)
+        observers[id]?.values.forEach { $0.finish() }
+        observers[id] = nil
+        notifyLists()
     }
     
     func getTournaments(for uid: String) async throws -> [Tournament] {
-        tournaments.values
-            .filter { $0.participantIds.contains(uid) }
-            .sorted { $0.createdAt > $1.createdAt }
+        sortedTournaments(for: uid)
     }
     
     func getTournaments(for uid: String, status: TournamentStatus) async throws -> [Tournament] {
-        tournaments.values
-            .filter { $0.participantIds.contains(uid) && $0.status == status }
-            .sorted { $0.createdAt > $1.createdAt }
+        sortedTournaments(for: uid).filter { $0.status == status }
     }
     
     func startTournament(id: String) async throws {
-        guard var tournament = tournaments[id] else { return }
+        guard var tournament = tournaments[id], tournament.status == .upcoming else { return }
         tournament.status = .ongoing
         tournament.startedAt = Date()
         store(tournament)
+        recompute(id)   // matches already logged for all games complete it right away
     }
     
     func completeTournament(id: String, winnerUids: [String]?) async throws {
-        guard var tournament = tournaments[id] else { return }
-        
-        let historyEntry = TournamentHistoryEntry(
-            round: tournament.round,
-            completedAt: Date(),
-            winnerUids: winnerUids
-        )
-        
+        guard var tournament = tournaments[id], tournament.status != .completed else { return }
         tournament.status = .completed
         tournament.completedAt = Date()
-        tournament.history.append(historyEntry)
-        
+        tournament.history.removeAll { $0.round == tournament.round }
+        tournament.history.append(TournamentHistoryEntry(round: tournament.round, completedAt: Date(), winnerUids: winnerUids))
         store(tournament)
     }
     
     func onMatchSaved(_ match: Match) async throws {
-        guard let tid = match.tournamentId, let t = tournaments[tid],
-              match.tournamentRound == t.round, t.status == .ongoing,
-              let gameId = match.gameId, t.gameIds.contains(gameId) else { return }
-        if TournamentEngine.isCountedResult(match.result) {
-            counted[tid, default: [:]][match.id] = .init(
-                gameId: gameId, resultType: match.result.type,
-                winnerUids: match.result.winnerUids, participantIds: match.participantIds)
-        } else {
-            counted[tid]?.removeValue(forKey: match.id)
+        // Drop the match from every tournament it no longer belongs to (edit moved it), then (re)add it.
+        var affected = Set<String>()
+        for tid in counted.keys where counted[tid]?[match.id] != nil {
+            if tid != match.tournamentId { counted[tid]?.removeValue(forKey: match.id); affected.insert(tid) }
         }
-        recompute(tid)
+        if let tid = match.tournamentId, let t = tournaments[tid], match.tournamentRound == t.round {
+            if let gameId = match.gameId, t.gameIds.contains(gameId) {
+                counted[tid, default: [:]][match.id] = .init(
+                    gameId: gameId, resultType: match.result.type,
+                    winnerUids: match.result.winnerUids, participantIds: match.participantIds)
+            } else {
+                counted[tid]?.removeValue(forKey: match.id)   // edited to a game outside the tournament
+            }
+            affected.insert(tid)
+        }
+        affected.forEach(recompute)
     }
     
     func onMatchDeleted(matchId: String, gameId: String?) async throws {
@@ -141,38 +163,37 @@ final class InMemoryTournamentRepository: TournamentRepository {
         }
     }
     
-    /// Idempotent recompute from all counted matches of the current round.
+    /// Idempotent recompute from the current round's matches. Same engine call and same
+    /// re-arm / cleanup rules as `TournamentMatchCoordinator` (the Firestore path).
     private func recompute(_ tid: String) {
-        guard var t = tournaments[tid] else { return }
-        let raw = Array((counted[tid] ?? [:]).values)
-        if t.status == .completed {
-            // A deletion reverts a completed round (matches the Firestore coordinator).
-            t.status = .ongoing
-            t.completedAt = nil
-            if !t.history.isEmpty { t.history.removeLast() }
+        guard let t = tournaments[tid] else { return }
+        let outcome = TournamentEngine.recompute(tournament: t, rawMatches: Array((counted[tid] ?? [:]).values))
+        guard outcome.changed, t.status != .upcoming else { return }
+        store(outcome.tournament)
+        let nextId = "\(t.id)_r\(t.round + 1)"
+        if outcome.shouldRearm, tournaments[nextId] == nil {
+            store(TournamentEngine.rearmRecurringTournament(outcome.tournament))
         }
-        t.coveredGameIds = t.gameIds.filter { g in raw.contains { $0.gameId == g } }
-        let result = TournamentEngine.computeTournamentState(from: raw, for: t)
-        store(result.tournament)
-        if result.wasCompleted && t.recurrence != .none {
-            let next = TournamentEngine.rearmRecurringTournament(result.tournament)
-            if tournaments[next.id] == nil { store(next) }
+        if outcome.reverted, let next = tournaments[nextId], TournamentEngine.isUntouchedNextRound(next) {
+            tournaments.removeValue(forKey: nextId)
+            counted.removeValue(forKey: nextId)
+            notifyLists()
         }
     }
     
-    func observeTournaments(for uid: String) -> AsyncStream<[Tournament]> {
-        AsyncStream { continuation in
-            Task {
-                if let tournaments = try? await self.getTournaments(for: uid) {
-                    continuation.yield(tournaments)
-                }
-                continuation.finish()
+    func observeTournaments(for uid: String) -> AsyncThrowingStream<[Tournament], Error> {
+        AsyncThrowingStream { continuation in
+            let token = UUID()
+            continuation.yield(sortedTournaments(for: uid))
+            listObservers[token] = (uid, continuation)
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.listObservers.removeValue(forKey: token) }
             }
         }
     }
     
-    func observeTournament(id: String) -> AsyncStream<Tournament> {
-        AsyncStream { continuation in
+    func observeTournament(id: String) -> AsyncThrowingStream<Tournament, Error> {
+        AsyncThrowingStream { continuation in
             let token = UUID()
             if let current = tournaments[id] { continuation.yield(current) }
             observers[id, default: [:]][token] = continuation

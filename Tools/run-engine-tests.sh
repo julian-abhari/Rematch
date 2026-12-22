@@ -11,7 +11,7 @@ REMATCH_DIR="$SCRIPT_DIR/../Rematch"
 echo "=== Compiling TournamentEngine tests with real source files ==="
 
 # Compile all the necessary source files together
-swiftc -o /tmp/engine-tests \
+swiftc -o /tmp/fixt-engine-tests \
     "$REMATCH_DIR/Core/Models/DinoTypes.swift" \
     "$REMATCH_DIR/Core/Models/MatchResult.swift" \
     "$REMATCH_DIR/Core/Models/MediaItem.swift" \
@@ -25,7 +25,8 @@ swiftc -o /tmp/engine-tests \
     "$REMATCH_DIR/Core/Services/Stats/HeadToHeadStats.swift" \
     "$SCRIPT_DIR/ReminderStatsTests.swift" \
     "$SCRIPT_DIR/TournamentEngineTests.swift" \
+    "$SCRIPT_DIR/TournamentRecomputeTests.swift" \
     "$SCRIPT_DIR/main.swift"
 
 echo "=== Running tests ==="
-/tmp/engine-tests
+/tmp/fixt-engine-tests

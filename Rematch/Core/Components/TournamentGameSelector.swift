@@ -151,7 +151,7 @@ final class TournamentCreateViewModel: ObservableObject {
     }
     
     var isValid: Bool {
-        !title.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !selectedParticipants.isEmpty &&
         !selectedGames.isEmpty
     }

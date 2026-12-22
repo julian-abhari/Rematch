@@ -40,7 +40,9 @@ enum TournamentEngine {
         matchResult: MatchResult,
         gameId: String
     ) -> TournamentUpdateResult {
-        precondition(isCountedResult(matchResult), "Only counted results should be passed to applyCountedMatch")
+        guard isCountedResult(matchResult) else {
+            return TournamentUpdateResult(tournament: tournament, wasCompleted: false, winnerUids: nil, message: nil)
+        }
         
         var updated = tournament
         var wasCompleted = false
@@ -77,7 +79,7 @@ enum TournamentEngine {
                 // Co-op loss doesn't determine tournament winner
                 message = "Team defeat — try again?"
             case .progress:
-                fatalError("Progress should not reach this code path")
+                break  // unreachable: filtered by the guard above
             }
             
             // Add to history
@@ -189,7 +191,7 @@ enum TournamentEngine {
             case .win:
                 // Winner(s) get a win point
                 if let winners = match.winnerUids {
-                    for winnerId in winners {
+                    for winnerId in winners where playerWinTallies[winnerId] != nil {
                         playerWinTallies[winnerId, default: 0] += 1
                     }
                 }
@@ -198,7 +200,7 @@ enum TournamentEngine {
                 break
             case .coopWin:
                 // Co-op win: ALL participants get a win point (team victory)
-                for participantId in match.participantIds {
+                for participantId in match.participantIds where playerWinTallies[participantId] != nil {
                     playerWinTallies[participantId, default: 0] += 1
                 }
             case .coopLoss:
@@ -241,6 +243,80 @@ enum TournamentEngine {
         }
     }
     
+
+    // MARK: - Full recompute (single source of truth for Firestore + in-memory paths)
+    
+    /// Outcome of `recompute`: the new tournament state plus what the caller must persist.
+    struct RecomputeOutcome {
+        var tournament: Tournament
+        /// True when coverage, status, completedAt or this round's history entry differ from the input.
+        var changed: Bool
+        /// True when the round just completed and the recurrence should spawn the next round.
+        var shouldRearm: Bool
+        /// True when a completed round reopened (the next-round stub may need cleanup).
+        var reverted: Bool
+        var winnerUids: [String]?
+        var message: String?
+    }
+    
+    /// Derive tournament state purely from the round's matches. IDEMPOTENT and independent of
+    /// whether the trigger was a create, edit or delete:
+    /// - coverage = games with at least one counted match (progress never counts)
+    /// - ongoing + all covered -> completed (+ history entry for this round)
+    /// - completed + NOT all covered -> reverted to ongoing (this round's history entry removed)
+    /// - completed + all covered -> stays completed; the winner entry is refreshed (an edit may change it)
+    /// - upcoming -> coverage only; status is untouched (Start recomputes)
+    /// `rawMatches` may include progress results; they are ignored.
+    static func recompute(
+        tournament: Tournament,
+        rawMatches: [RawMatchData],
+        now: Date = Date()
+    ) -> RecomputeOutcome {
+        let counted = rawMatches.filter { $0.resultType != .progress }
+        var t = tournament
+        let coveredFromMatches = Set(counted.map { $0.gameId })
+        t.coveredGameIds = tournament.gameIds.filter { coveredFromMatches.contains($0) }.sorted()
+        let allCovered = !t.gameIds.isEmpty && t.gameIds.allSatisfy { t.coveredGameIds.contains($0) }
+        let winner = determineWinner(from: counted, participants: t.participantIds)
+        var shouldRearm = false
+        var reverted = false
+        
+        switch t.status {
+        case .ongoing where allCovered:
+            t.status = .completed
+            t.completedAt = now
+            t.history.removeAll { $0.round == t.round }
+            t.history.append(TournamentHistoryEntry(round: t.round, completedAt: now, winnerUids: winner.winnerUids))
+            shouldRearm = t.recurrence != .none
+        case .completed where !allCovered:
+            t.status = .ongoing
+            t.completedAt = nil
+            t.history.removeAll { $0.round == t.round }
+            reverted = true
+        case .completed:
+            if let idx = t.history.lastIndex(where: { $0.round == t.round }) {
+                t.history[idx].winnerUids = winner.winnerUids
+            }
+        default:
+            break
+        }
+        
+        let changed = t.coveredGameIds != tournament.coveredGameIds
+            || t.status != tournament.status
+            || (t.completedAt == nil) != (tournament.completedAt == nil)
+            || t.history != tournament.history
+        return RecomputeOutcome(
+            tournament: t, changed: changed, shouldRearm: shouldRearm, reverted: reverted,
+            winnerUids: t.status == .completed ? winner.winnerUids : nil,
+            message: t.status == .completed ? winner.message : nil)
+    }
+    
+    /// True when a next-round stub is safe to delete after its parent round reopened:
+    /// still upcoming and untouched.
+    static func isUntouchedNextRound(_ next: Tournament) -> Bool {
+        next.status == .upcoming && next.coveredGameIds.isEmpty
+    }
+
     /// Recompute tournament state after a match is deleted
     /// Removes the game from coveredGameIds if no other counted matches exist for that game
     static func recomputeAfterMatchDeletion(
@@ -286,10 +362,8 @@ enum TournamentEngine {
     
     /// Recurrence re-arm: create next round after completion
     static func rearmRecurringTournament(_ tournament: Tournament, now: Date = Date()) -> Tournament {
-        precondition(tournament.recurrence != .none, "Only recurring tournaments can be re-armed")
-        precondition(tournament.status == .completed, "Only completed tournaments can be re-armed")
-        
-        var next = Tournament(
+        // Callers guard on recurrence/status; a bad call just yields a fresh next round rather than a crash.
+        let next = Tournament(
             id: "\(tournament.id)_r\(tournament.round + 1)",  // Deterministic: retries/concurrent devices write the same doc
             participantIds: tournament.participantIds,
             title: tournament.title,

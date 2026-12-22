@@ -58,8 +58,24 @@ struct Tournament: Codable, Identifiable, Hashable {
     
     // MARK: - Hashable
     
+    /// Full-value equality (so SwiftUI diffing / onChange see progress changes);
+    /// hashing stays id-only, which is consistent with == and keeps navigation values stable.
     static func == (lhs: Tournament, rhs: Tournament) -> Bool {
         lhs.id == rhs.id
+            && lhs.participantIds == rhs.participantIds
+            && lhs.title == rhs.title
+            && lhs.gameIds == rhs.gameIds
+            && lhs.coveredGameIds == rhs.coveredGameIds
+            && lhs.status == rhs.status
+            && lhs.scheduledDate == rhs.scheduledDate
+            && lhs.recurrence == rhs.recurrence
+            && lhs.reminderTime == rhs.reminderTime
+            && lhs.round == rhs.round
+            && lhs.history == rhs.history
+            && lhs.startedAt == rhs.startedAt
+            && lhs.completedAt == rhs.completedAt
+            && lhs.createdBy == rhs.createdBy
+            && lhs.createdAt == rhs.createdAt
     }
     
     func hash(into hasher: inout Hasher) {
