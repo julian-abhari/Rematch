@@ -192,7 +192,13 @@ struct MatchesView: View {
             }
             .animation(.snappy, value: hasActiveFilters)
             .padding(.vertical, Spacing.xs.rawValue)
+            .padding(.trailing, Spacing.xl.rawValue)
         }
+        // Trailing fade = "there's more" scroll cue
+        .mask(HStack(spacing: 0) {
+            Rectangle()
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 24)
+        })
     }
 
     private func chip(_ title: String, active: Bool, icon: String) -> some View {

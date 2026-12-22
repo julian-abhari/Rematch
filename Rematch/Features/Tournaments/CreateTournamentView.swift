@@ -52,7 +52,7 @@ struct CreateTournamentView: View {
                                 Button(role: .destructive) {
                                     viewModel.removeParticipant(uid)
                                 } label: {
-                                    Image(systemName: "minus.circle.fill")
+                                    Image(systemName: "xmark.circle.fill")
                                         .accessibilityLabel("Remove participant")
                                 }
                             }

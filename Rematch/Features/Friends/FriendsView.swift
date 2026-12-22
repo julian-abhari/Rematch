@@ -328,42 +328,36 @@ struct FriendRequestCard: View {
     @State private var isProcessing = false
     
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+            VStack(alignment: .leading, spacing: Spacing.xs.rawValue) {
                 Text("\(senderName) wants to be friends")
-                    .font(.subheadline)
-                
+                    .font(.subheadline.weight(.medium))
                 Text("Requested \(formatDate(request.createdAt))")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
-            
-            Spacer()
-            
-            VStack {
+            HStack(spacing: Spacing.md.rawValue) {
                 Button(action: onAccept) {
-                    Image(systemName: "checkmark")
-                        .foregroundColor(.green)
-                        .font(.headline)
-                        .padding(8)
+                    Label("Accept", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
                 .disabled(isProcessing)
-                .accessibilityLabel("Accept friend request from \(request.fromUid)")
-                
-                Button(action: onDecline) {
-                    Image(systemName: "xmark")
-                        .foregroundColor(.red)
-                        .font(.headline)
-                        .padding(8)
+                .accessibilityLabel("Accept friend request from \(senderName)")
+
+                Button(role: .destructive, action: onDecline) {
+                    Label("Decline", systemImage: "xmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .buttonStyle(.bordered)
                 .disabled(isProcessing)
-                .accessibilityLabel("Decline friend request from \(request.fromUid)")
+                .accessibilityLabel("Decline friend request from \(senderName)")
             }
         }
-        .padding()
-        .background(Color.secondary.opacity(0.05))
-        .cornerRadius(12)
-        .padding(.horizontal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.lg.rawValue)
+        .cardStyle()
     }
     
     private func formatDate(_ date: Date) -> String {
