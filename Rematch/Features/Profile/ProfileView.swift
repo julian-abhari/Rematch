@@ -73,7 +73,14 @@ struct ProfileView: View {
             }
             .navigationTitle("Me")
             .refreshable { loadUser() }
-            .onAppear { loadUser() }
+            .onAppear {
+                loadUser()
+                #if DEBUG
+                if DebugLaunch.has("-deleteAccount") {
+                    Task { try? await Task.sleep(for: .seconds(2)); await handleDeleteAccount() }
+                }
+                #endif
+            }
             .confirmationDialog("Sign Out", isPresented: $showSignOutConfirm) {
                 Button("Sign Out", role: .destructive) { Task { await handleSignOut() } }
                 Button("Cancel", role: .cancel) {}
@@ -121,27 +128,33 @@ struct ProfileView: View {
         }
     }
     
+    /// Order matters: Firestore rules need an authenticated user, so cleanup must happen BEFORE the
+    /// auth user is deleted. To avoid losing data when Firebase demands a recent login, check that
+    /// first and abort before touching anything.
     private func handleDeleteAccount() async {
         guard let uid = environment.authProvider.currentUserUid else { return }
-        
+        errorMessage = nil
+
+        guard environment.authProvider.hasRecentSignIn else {
+            Haptics.error()
+            errorMessage = AuthError.requiresRecentLogin.errorDescription
+            return
+        }
+
         do {
-            // First, clean up Firestore (user document and usernames lock)
+            // 1. Firestore cleanup (user document + user-tag lock) while still authenticated
             try await environment.userRepository.deleteUser(uid: uid)
-            
-            // Then delete from Firebase Auth
-            try await Auth.auth().currentUser?.delete()
-            
-            // Sign out after successful deletion
-            try environment.authProvider.signOut()
+            // 2. Delete the auth user
+            try await environment.authProvider.deleteCurrentUser()
+            // 3. Route to onboarding
+            try? environment.authProvider.signOut()
             environment.refreshAuth()
-            
-        } catch let error as AuthErrorCode {
-            errorMessage = "Failed to delete account: \(error.localizedDescription)"
         } catch {
+            Haptics.error()
             errorMessage = "Failed to delete account: \(error.localizedDescription)"
         }
     }
-    
+
     private func copyUserTag(_ tag: String) {
         #if os(iOS)
         UIPasteboard.general.string = "@\(tag)"

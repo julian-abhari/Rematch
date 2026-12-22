@@ -16,6 +16,11 @@ protocol AuthProviding {
     func signInWithEmail(email: String, password: String) async throws -> String
     func createUserWithEmail(email: String, password: String, displayName: String?) async throws -> String
     func signOut() throws
+
+    /// True if the current sign-in is recent enough to delete the account without re-authenticating.
+    var hasRecentSignIn: Bool { get }
+    /// Delete the signed-in auth user. Callers must clean up Firestore FIRST (rules need auth).
+    func deleteCurrentUser() async throws
     
     // Nonce generation for Sign in with Apple (FirebaseAuthProvider only)
     func generateNonce() -> String
@@ -68,6 +73,22 @@ final class FirebaseAuthProvider: AuthProviding {
         }
     }
     
+    var hasRecentSignIn: Bool {
+        guard let last = Auth.auth().currentUser?.metadata.lastSignInDate else { return false }
+        return Date().timeIntervalSince(last) < 5 * 60
+    }
+
+    func deleteCurrentUser() async throws {
+        do {
+            try await Auth.auth().currentUser?.delete()
+        } catch {
+            if let code = AuthErrorCode(_bridgedNSError: error as NSError), code.code == .requiresRecentLogin {
+                throw AuthError.requiresRecentLogin
+            }
+            throw error
+        }
+    }
+
     func signOut() throws {
         try Auth.auth().signOut()
     }
@@ -148,6 +169,12 @@ final class InMemoryAuthProvider: AuthProviding {
         return "user_raptor_001"
     }
     
+    var hasRecentSignIn: Bool { true }
+
+    func deleteCurrentUser() async throws {
+        signedInUid = nil
+    }
+
     func signOut() throws {
         signedInUid = nil
     }
