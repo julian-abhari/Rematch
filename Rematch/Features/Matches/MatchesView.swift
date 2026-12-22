@@ -21,6 +21,7 @@ struct MatchesView: View {
     @State private var selectedGameId: String?
     @State private var selectedResultType: MatchFilter.ResultType?
     @State private var selectedTournamentId: String?
+    @State private var tournamentTitles: [String: String] = [:]
 
     private var myUid: String { environment.authProvider.currentUserUid ?? "" }
 
@@ -177,10 +178,10 @@ struct MatchesView: View {
                     Menu {
                         Button("All matches") { selectedTournamentId = nil }
                         ForEach(availableTournamentIds, id: \.self) { id in
-                            Button("Tournament \(id.prefix(6))") { selectedTournamentId = (selectedTournamentId == id ? nil : id) }
+                            Button(tournamentTitles[id] ?? "Tournament") { selectedTournamentId = (selectedTournamentId == id ? nil : id) }
                         }
                     } label: {
-                        chip("Tournament", active: selectedTournamentId != nil, icon: "trophy.fill")
+                        chip(selectedTournamentId.flatMap { tournamentTitles[$0] } ?? "Tournament", active: selectedTournamentId != nil, icon: "trophy.fill")
                     }
                 }
 
@@ -234,6 +235,10 @@ struct MatchesView: View {
                 if let u = try? await environment.userRepository.getUser(uid: id) { users.append(u) }
             }
             directory = users
+            // Resolve tournament titles for the filter menu (best effort)
+            for tid in Set(allMatches.compactMap(\.tournamentId)) where tournamentTitles[tid] == nil {
+                if let t = try? await environment.tournamentRepository.getTournament(id: tid) { tournamentTitles[tid] = t.title }
+            }
         } catch {
             errorMessage = "Couldn't load matches: \(error.localizedDescription)"
         }

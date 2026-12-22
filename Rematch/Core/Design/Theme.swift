@@ -11,6 +11,12 @@
 //  - PrimaryButtonStyle: full-width 50pt primary action buttons
 //  - Haptics: sensory feedback helpers for key interactions
 //
+//  Accent: `AccentColor` in Assets is the brand violet (light + dark variants) so system controls,
+//  `.borderedProminent`, selected chips and tab tint match onboarding's `Brand.violet`.
+//  Typography decision: body UI uses the system font with Dynamic Type text styles. The rounded
+//  design (`.system(design: .rounded)`) is reserved for display moments (onboarding headlines,
+//  hero scores) and should use @ScaledMetric or a text style, never a fixed size.
+//
 //  Usage: Apply these consistently across all views. Other agents will adopt
 //  this design system after merge, so keep the API small and documented.
 
