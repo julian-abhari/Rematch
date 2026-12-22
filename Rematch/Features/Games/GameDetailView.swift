@@ -42,6 +42,7 @@ struct GameDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: GamesTheme.spacingXL) {
                 hero
@@ -55,18 +56,28 @@ struct GameDetailView: View {
                     } else {
                         statsSection
                         if !stats.opponents.isEmpty { leaderboard }
-                        if !mediaItems.isEmpty { mediaStrip }
+                        mediaStrip
                         HouseRulesSection(houseRules: $houseRules, onSave: saveHouseRules)
                         history
                     }
                 }
                 .padding(.horizontal, GamesTheme.spacingLG)
-                .padding(.bottom, 100)
+                .padding(.bottom, GamesTheme.spacingXL)
             }
+        }
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .task(id: phase) {
+            #if DEBUG
+            if phase == .loaded, CommandLine.arguments.contains("-debugScrollBottom") {
+                try? await Task.sleep(for: .milliseconds(400))
+                withAnimation(nil) { proxy.scrollTo("history", anchor: .top) }
+            }
+            #endif
+        }
         }
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarBackground(.automatic, for: .navigationBar)
         .safeAreaInset(edge: .bottom) { logMatchBar }
         .sheet(isPresented: $showNewMatchSheet, onDismiss: { Task { await loadData() } }) {
             NewMatchSheet(environment: environment, selectedGameId: game.id, selectedGameTitle: game.title)
@@ -180,12 +191,24 @@ struct GameDetailView: View {
 
     private var mediaStrip: some View {
         VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
-            Text("Photos & videos").font(.title3.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: GamesTheme.spacingSM) {
-                    ForEach(Array(mediaItems.enumerated()), id: \.offset) { i, item in
-                        MediaThumb(path: item.path, type: item.type == .video ? .video : .photo,
-                                   thumbPath: thumbPaths[i], size: CGSize(width: 120, height: 120)) { viewerIndex = i }
+            Text("Photos & videos").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if mediaItems.isEmpty {
+                HStack(spacing: GamesTheme.spacingMD) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(.secondary)
+                    Text("No photos or videos yet. Attach some when you log a match.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(GamesTheme.spacingLG)
+                .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+                .accessibilityElement(children: .combine)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GamesTheme.spacingSM) {
+                        ForEach(Array(mediaItems.enumerated()), id: \.offset) { i, item in
+                            MediaThumb(path: item.path, type: item.type == .video ? .video : .photo,
+                                       thumbPath: thumbPaths[i], size: CGSize(width: 120, height: 120)) { viewerIndex = i }
+                        }
                     }
                 }
             }
@@ -194,23 +217,29 @@ struct GameDetailView: View {
 
     @ViewBuilder private var history: some View {
         VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
-            Text("Match history").font(.title3.weight(.semibold))
+            Text("Match history").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if phase == .loading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             } else if matches.isEmpty {
-                ContentUnavailableView("No Matches Yet", systemImage: "list.bullet.clipboard",
-                                       description: Text("Log your first match of \(game.title)."))
+                DinoEmptyState(
+                    title: "No matches yet",
+                    message: "Log your first \(game.title) match to start a record and a rivalry.",
+                    actionTitle: "Log a match", actionSymbol: "plus", action: { showNewMatchSheet = true }, compact: true
+                )
+                .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(matches.sorted { $0.playedAt > $1.playedAt }) { match in
-                        MatchSummaryRow(match: match, uid: uid)
+                    let sorted = matches.sorted { $0.playedAt > $1.playedAt }
+                    ForEach(Array(sorted.enumerated()), id: \.element.id) { i, match in
+                        MatchSummaryRow(match: match, uid: uid, users: names)
                             .padding(GamesTheme.spacingMD)
-                        Divider().padding(.leading, GamesTheme.spacingMD)
+                        if i < sorted.count - 1 { Divider().padding(.leading, 68) }
                     }
                 }
                 .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
             }
         }
+        .id("history")
     }
 
     private var logMatchBar: some View {
@@ -256,8 +285,9 @@ struct GameDetailView: View {
                 stats = GameStats.compute(matches: loaded, uid: uid, gameId: game.id)
                 phase = .loaded
             }
-            for opp in stats.opponents where names[opp.uid] == nil {
-                if let user = try? await environment.userRepository.getUser(uid: opp.uid) { names[opp.uid] = user }
+            let others = Set(loaded.flatMap(\.participantIds)).subtracting([uid])
+            for other in others where names[other] == nil {
+                if let user = try? await environment.userRepository.getUser(uid: other) { names[other] = user }
             }
         } catch {
             phase = .failed(error.localizedDescription)
@@ -351,6 +381,9 @@ struct HouseRulesSection: View {
 struct MatchSummaryRow: View {
     let match: Match
     var uid: String = ""
+    var users: [String: User] = [:]
+
+    private var opponents: [String] { match.participantIds.filter { $0 != uid } }
 
     private var outcome: (text: String, symbol: String, color: Color) {
         switch match.result.type {
@@ -358,26 +391,43 @@ struct MatchSummaryRow: View {
             (match.result.winnerUids ?? []).contains(uid)
                 ? ("Win", "arrow.up.circle.fill", GamesTheme.success) : ("Loss", "arrow.down.circle.fill", GamesTheme.error)
         case .draw: ("Draw", "equal.circle.fill", .secondary)
-        case .coopWin: ("Co-op win", "arrow.up.circle.fill", GamesTheme.success)
-        case .coopLoss: ("Co-op loss", "arrow.down.circle.fill", GamesTheme.error)
+        case .coopWin: ("Win", "arrow.up.circle.fill", GamesTheme.success)
+        case .coopLoss: ("Loss", "arrow.down.circle.fill", GamesTheme.error)
         case .progress: ("Progress", "flag.checkered", .blue)
         }
     }
 
+    private var title: String {
+        let names = opponents.compactMap { users[$0]?.displayName }
+        guard !names.isEmpty else { return match.mode == .coop ? "Co-op session" : "Match" }
+        return (match.mode == .coop ? "With " : "vs ") + names.joined(separator: ", ")
+    }
+
     var body: some View {
         HStack(spacing: GamesTheme.spacingMD) {
-            Image(systemName: outcome.symbol).foregroundStyle(outcome.color).font(.title3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(outcome.text).font(.headline)
-                if let desc = match.description, !desc.isEmpty {
-                    Text(desc).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            Group {
+                if let first = opponents.first, let user = users[first] {
+                    DinoAvatarView(config: user.avatar, size: 40)
+                } else {
+                    Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
                 }
             }
-            Spacer()
-            Text(match.playedAt, format: .dateTime.month(.abbreviated).day().year())
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).lineLimit(1)
+                Text(match.playedAt, format: .relative(presentation: .named))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let desc = match.description, !desc.isEmpty {
+                    Text(desc).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: GamesTheme.spacingSM)
+            Label(outcome.text, systemImage: outcome.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(outcome.color)
+                .labelStyle(.titleAndIcon)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(outcome.text), \(match.playedAt.formatted(.relative(presentation: .named)))")
     }
 }
 
