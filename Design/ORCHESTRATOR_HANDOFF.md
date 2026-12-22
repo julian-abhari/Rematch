@@ -2,6 +2,15 @@
 
 Written 2026-12-22 at the end of the first orchestrated build. State at handoff: `main` == `julian-abhari/integration` == `827e213`, pushed to https://github.com/julian-abhari/Rematch.
 
+## 0. Update 2026-12-22 (sign-in fix + native restyle)
+- Sign-in failure cause: Firebase Authentication was not set up (`CONFIGURATION_NOT_FOUND`). The owner has since enabled it.
+- Open blocker: Firestore returns "Permission denied on the service" for `rematch-8ea49` (service level, not security rules). Owner to check the database exists, the Firestore API is enabled and billing is active, then deploy rules + indexes.
+- Auth errors are mapped in `Core/Services/AuthErrorMapping.swift`; test with `Tools/run-auth-tests.sh`.
+- UI restyled to native SwiftUI with a forest/gold/shield/heart palette (`Core/Design/Brand.swift`). Older notes about gradients and pill buttons are obsolete.
+- Owner has uncommitted bundle ID (`com.julian-abhari.rematch`) and `GoogleService-Info.plist` changes in the main checkout. The plist is tracked and public since `cce49e8`; owner to decide.
+- Verified: generic simulator build, engine tests 61/61, auth tests. Not rerun: emulator suite, backend harness (no repository or rules changes).
+- Not visually checked: game detail, tournament detail, create tournament, add game, media viewer, sign-out and delete dialogs.
+
 ## 1. What Rematch is
 - Friends-first iOS app (SwiftUI, iOS 17+, Firebase) for tracking who beats whom in video/board games, co-op progress, tournaments.
 - Bundle ID `Julian-abhari.Rematch`. Firebase project `rematch-8ea49`. Sign in with Apple + email. Firestore SDK offline persistence (no SwiftData).
