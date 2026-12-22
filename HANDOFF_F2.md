@@ -56,3 +56,7 @@ Do in this order, committing after each and running xcodebuild before EVERY comm
 7) Friends/Profile polish. 
 8) Premium pass with Theme.swift (spacing, radius, haptics, Dynamic Type, dark mode, Reduce Motion, VoiceOver, previews). 
 Emulator tests only if you touch rules (you shouldn't). Wrap up at ~65%.
+
+---
+## UPDATE from orchestrator (F3 lost its connection mid-edit) — you are Agent F4 (Sonnet builder). Read this first.
+State at bdeda32: the tree has F3's UNFINISHED edits and the build is BROKEN: HomeView.swift:322 missing argument 'friends'; :409 Substring passed where String expected; :511 missing argument 'showNewMatchSheet'. Fix these FIRST (build must be green before anything else), then continue the F3 task list above from step 1 (walk the app in the simulator with -useInMemory; screenshots to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_f4/ and LOOK at them). Review the F3 diff (`git log -p 8dfcf3b..HEAD`) before building on it; revert anything wrong. Keep `NewMatchSheet(environment:selectedGameId:selectedGameTitle:)` optional prefill params plus optional `tournamentId`/`tournamentRound` (other branches call it). You own Core/Design/*. Don't edit Games/Tournaments folders. Run xcodebuild before EVERY commit; commit often; report the exact build line.
