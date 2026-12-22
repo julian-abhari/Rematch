@@ -34,18 +34,11 @@ enum GamesTheme {
     static let cardBackground = Color(.secondarySystemGroupedBackground)  // same as Theme.cardStyle()
     static let cardBorder = Color(.systemGray5).opacity(0.3)
     
-    // Success/Error colors: adaptive (lighter in dark mode so text keeps >= 4.5:1 on grouped backgrounds)
-    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
-    }
-    static let success = adaptive(light: UIColor(red: 0.13, green: 0.55, blue: 0.24, alpha: 1),
-                                  dark: UIColor(red: 0.35, green: 0.82, blue: 0.48, alpha: 1))
-    static let successBackground = adaptive(light: UIColor(red: 0.9, green: 0.96, blue: 0.92, alpha: 1),
-                                            dark: UIColor(red: 0.35, green: 0.82, blue: 0.48, alpha: 0.18))
-    static let error = adaptive(light: UIColor(red: 0.75, green: 0.2, blue: 0.25, alpha: 1),
-                                dark: UIColor(red: 1.0, green: 0.45, blue: 0.45, alpha: 1))
-    static let errorBackground = adaptive(light: UIColor(red: 0.96, green: 0.92, blue: 0.92, alpha: 1),
-                                          dark: UIColor(red: 1.0, green: 0.45, blue: 0.45, alpha: 0.18))
+    // Success/Error colors live in Brand (adaptive, AA contrast).
+    static let success = Brand.success
+    static let successBackground = Brand.successBackground
+    static let error = Brand.error
+    static let errorBackground = Brand.errorBackground
     
     // Mode badges with tinted backgrounds for better contrast
     static let versusModeTint = Color.orange

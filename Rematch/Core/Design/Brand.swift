@@ -23,15 +23,22 @@ enum Brand {
     /// Warm gradient for highlights (winner, confetti-moment accents).
     static let warm = LinearGradient(colors: [magenta, orange], startPoint: .topLeading, endPoint: .bottomTrailing)
 
-    /// Avatar gradient pairs; picked deterministically from a name.
-    static let avatarPairs: [(Color, Color)] = [
-        (violet, magenta),
-        (Color(red: 0.20, green: 0.45, blue: 0.98), violet),
-        (magenta, orange),
-        (Color(red: 0.10, green: 0.70, blue: 0.80), Color(red: 0.20, green: 0.45, blue: 0.98)),
-        (Color(red: 0.16, green: 0.78, blue: 0.55), Color(red: 0.10, green: 0.62, blue: 0.80)),
-        (orange, Color(red: 0.98, green: 0.78, blue: 0.30)),
-    ]
+    // Semantic status colors: adaptive, so text keeps >= 4.5:1 (WCAG AA) on grouped backgrounds in both
+    // appearances. GamesTheme and the onboarding banners alias these; do not hard-code greens/reds.
+    private static func adaptive(light: UIColor, dark: UIColor) -> Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+    static let success = adaptive(light: UIColor(red: 0.13, green: 0.55, blue: 0.24, alpha: 1),
+                                  dark: UIColor(red: 0.35, green: 0.82, blue: 0.48, alpha: 1))
+    static let successBackground = adaptive(light: UIColor(red: 0.9, green: 0.96, blue: 0.92, alpha: 1),
+                                            dark: UIColor(red: 0.35, green: 0.82, blue: 0.48, alpha: 0.18))
+    /// Text on a mint tint (onboarding "It's yours"): ~7:1 light, ~11:1 dark.
+    static let availableText = adaptive(light: UIColor(red: 0.00, green: 0.38, blue: 0.27, alpha: 1),
+                                        dark: UIColor(red: 0.45, green: 0.90, blue: 0.72, alpha: 1))
+    static let error = adaptive(light: UIColor(red: 0.75, green: 0.2, blue: 0.25, alpha: 1),
+                                dark: UIColor(red: 1.0, green: 0.45, blue: 0.45, alpha: 1))
+    static let errorBackground = adaptive(light: UIColor(red: 0.96, green: 0.92, blue: 0.92, alpha: 1),
+                                          dark: UIColor(red: 1.0, green: 0.45, blue: 0.45, alpha: 0.18))
 }
 
 // MARK: - Gradient Background
@@ -156,10 +163,8 @@ struct InitialsAvatar: View {
         return letters.isEmpty ? "?" : letters.joined()
     }
 
-    private var pair: (Color, Color) {
-        let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-        return Brand.avatarPairs[sum % Brand.avatarPairs.count]
-    }
+    /// Same palette and stable hash as the in-app `AvatarView`, so a person keeps one look everywhere.
+    private var pair: (Color, Color) { AvatarPalette.pairs[AvatarPalette.index(for: name)] }
 
     var body: some View {
         Text(initials)
