@@ -85,8 +85,6 @@ struct ActionLabel: View {
         self.loading = loading
     }
 
-    @Environment(\.isEnabled) private var isEnabled
-
     var body: some View {
         ZStack {
             Group {
@@ -96,8 +94,6 @@ struct ActionLabel: View {
             if loading { ProgressView() }
         }
         .frame(maxWidth: .infinity)
-        // Disabled prominent buttons dim their white label into the gray fill; keep the text readable.
-        .foregroundStyle(isEnabled ? Color.white : Color.primary)
     }
 }
 
@@ -106,9 +102,9 @@ extension View {
     func primaryAction() -> some View {
         modifier(PrimaryActionModifier())
     }
-    /// Secondary action: large bordered system button with a primary-colored label (readable in dark mode).
+    /// Secondary action: large borderless system button, as in Apple setup screens.
     func secondaryAction() -> some View {
-        buttonStyle(.bordered).controlSize(.large).tint(.primary)
+        buttonStyle(.borderless).controlSize(.large).padding(.vertical, 8)
     }
 }
 
@@ -119,6 +115,8 @@ private struct PrimaryActionModifier: ViewModifier {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .tint(isEnabled ? Color.accentColor : Color(.systemGray))
+            // Disabled prominent buttons dim their white label into the gray fill; keep the text readable.
+            .foregroundStyle(isEnabled ? Color.white : Color.primary)
     }
 }
 
