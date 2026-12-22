@@ -194,21 +194,23 @@ struct HomeView: View {
         }
         
         do {
-            me = try? await environment.userRepository.getUser(uid: uid)
-            // Load friends first (needed for rival header)
-            friends = try await environment.friendRepository.getFriends(uid: uid)
-            
-            // Set default rival to first friend if not set
-            recentMatches = try await environment.matchRepository.getMatches(for: uid)
+            // Independent reads run in parallel (not serialized behind each other)
+            async let meResult = try? environment.userRepository.getUser(uid: uid)
+            async let friendsResult = environment.friendRepository.getFriends(uid: uid)
+            async let matchesResult = environment.matchRepository.getMatches(for: uid)
+            me = await meResult
+            friends = try await friendsResult
+            recentMatches = try await matchesResult
 
             // Resolve opponents who aren't friends (batch, de-duplicated)
             let known = Set(friends.map(\.id) + [uid])
             let unknown = Set(recentMatches.flatMap(\.participantIds)).subtracting(known)
-            var fetched: [User] = []
-            for id in unknown {
-                if let u = try? await environment.userRepository.getUser(uid: id) { fetched.append(u) }
+            extraUsers = await withTaskGroup(of: User?.self) { group in
+                for id in unknown { group.addTask { try? await environment.userRepository.getUser(uid: id) } }
+                var users: [User] = []
+                for await u in group { if let u { users.append(u) } }
+                return users
             }
-            extraUsers = fetched
 
             // Default rival = friend I most recently played 1:1
             if selectedRivalId == nil {
