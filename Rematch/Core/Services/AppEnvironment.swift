@@ -24,10 +24,17 @@ final class AppEnvironment: ObservableObject {
     // Auth provider (protocol-based for testing)
     let authProvider: AuthProviding
     
+    /// Launch-arg driven demo sign-in: `-signedIn` (demo user) or `-signedInAs <uid>`.
+    static func debugSignedInUid() -> String? {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "-signedInAs"), i + 1 < args.count { return args[i + 1] }
+        return args.contains("-signedIn") ? "user_raptor_001" : nil
+    }
+    
     init(useInMemory: Bool = false) {
         if useInMemory {
             // In-memory implementations for demo/previews
-            let inMemoryAuth = InMemoryAuthProvider(signedInAs: CommandLine.arguments.contains("-signedIn") ? "user_raptor_001" : nil)
+            let inMemoryAuth = InMemoryAuthProvider(signedInAs: AppEnvironment.debugSignedInUid())
             self.authProvider = inMemoryAuth
             self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()
