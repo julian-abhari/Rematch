@@ -26,7 +26,9 @@ struct RootView: View {
         Group {
             #if DEBUG
             // Debug-only: `-debugGames` shows the Games tab alone (simulator walkthroughs without a UI-test target).
-            if CommandLine.arguments.contains("-debugGames") {
+            if CommandLine.arguments.contains("-runGamesSelfCheck") {
+                Text("Running self-checks…").task { await GamesSelfCheck.run() }
+            } else if CommandLine.arguments.contains("-debugGames") {
                 GamesView()
             } else { authGate }
             #else

@@ -2,122 +2,78 @@
 //  MediaThumb.swift
 //  Rematch
 //
-//  Thumbnail component for media items with cached image pipeline
+//  Thumbnail for a photo or video (videos use their thumbnail path). Cached + downsampled,
+//  with a retry affordance when loading fails.
 //
 
 import SwiftUI
 
 struct MediaThumb: View {
+    enum MediaType { case photo, video }
+
     let path: String
     let type: MediaType
+    var thumbPath: String? = nil
     var size: CGSize = .init(width: 200, height: 150)
     var onTap: (() -> Void)? = nil
-    
+
     @State private var image: UIImage?
-    @State private var isLoading = true
-    @State private var error: Error?
-    
-    enum MediaType {
-        case photo
-        case video
-    }
-    
-    init(path: String, type: MediaType, size: CGSize = .init(width: 200, height: 150), onTap: (() -> Void)? = nil) {
+    @State private var failed = false
+
+    init(path: String, type: MediaType, thumbPath: String? = nil, size: CGSize = .init(width: 200, height: 150), onTap: (() -> Void)? = nil) {
         self.path = path
         self.type = type
+        self.thumbPath = thumbPath
         self.size = size
         self.onTap = onTap
     }
-    
+
+    private var sourcePath: String { type == .video ? (thumbPath ?? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")) : path }
+
     var body: some View {
-        Button(action: {
-            onTap?()
-            GamesHaptics.impactLight()
-        }) {
+        Button {
+            if failed { Task { await load() } } else { onTap?() }
+        } label: {
             ZStack {
-                // Placeholder with card styling
-                Rectangle()
-                    .fill(GamesTheme.cardBackground)
-                    .frame(width: size.width, height: size.height)
-                    .clipShape(GamesTheme.cardShape)
-                
-                if let uiImage = image {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .clipShape(GamesTheme.cardShape)
-                } else if isLoading {
+                Rectangle().fill(Color(.tertiarySystemFill))
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                } else if failed {
+                    VStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Retry").font(.caption)
+                    }.foregroundStyle(.secondary)
+                } else {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .primary))
-                        .tint(.secondary)
                 }
-                
-                // Video indicator overlay
-                if type == .video {
-                    VStack {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title2)
-                            .foregroundColor(.white)
-                            .shadow(radius: 3)
-                    }
+                if type == .video && !failed {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(.white)
+                        .shadow(radius: 3)
                 }
             }
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
+            .animation(.easeOut(duration: 0.2), value: image != nil)
         }
-        .buttonStyle(PlainButtonStyle())
-        .accessibilityLabel(type == .video ? "Video thumbnail, double-tap to view" : "Photo thumbnail, double-tap to view")
-        .task {
-            await loadImage()
-        }
+        .buttonStyle(PressableCardStyle())
+        .accessibilityLabel(failed ? "Failed to load, double-tap to retry" : (type == .video ? "Video" : "Photo"))
+        .accessibilityHint(failed ? "" : "Double-tap to view")
+        .task(id: sourcePath) { await load() }
     }
-    
-    private func loadImage() async {
-        isLoading = true
-        error = nil
-        
-        // Use thumbnail path for videos (base path + "_thumb.jpg")
-        let thumbPath = type == .video ? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg") : path
-        
+
+    private func load() async {
+        failed = false
         do {
-            // Use shared image pipeline with downsampling
-            let uiImage = try await ImagePipeline.shared.loadImage(
-                from: thumbPath,
-                size: CGSize(width: size.width * 2, height: size.height * 2)
-            )
-            
-            await MainActor.run {
-                self.image = uiImage
-                isLoading = false
-            }
+            image = try await ImagePipeline.shared.image(path: sourcePath, maxPixel: max(size.width, size.height) * 3)
         } catch {
-            await MainActor.run {
-                self.error = error
-                isLoading = false
-            }
+            if !Task.isCancelled { failed = true }
         }
     }
 }
 
-#Preview("Photo") {
-    MediaThumb(path: "games/test-game/cover.jpg", type: .photo)
-        .frame(width: 200, height: 150)
-}
-
-#Preview("Video") {
-    MediaThumb(path: "matches/test-match/media1.mp4", type: .video)
-        .frame(width: 200, height: 150)
-}
-
-#Preview("Loading") {
-    MediaThumb(path: "games/loading/cover.jpg", type: .photo)
-        .frame(width: 200, height: 150)
-}
-
-#Preview("With Tap Action") {
-    MediaThumb(
-        path: "games/test-game/cover.jpg",
-        type: .photo,
-        onTap: { print("Tapped!") }
-    )
-    .frame(width: 200, height: 150)
+#Preview("Placeholder (in-memory)") {
+    MediaThumb(path: "missing.jpg", type: .photo, size: .init(width: 120, height: 120))
+        .environmentObject(AppEnvironment(useInMemory: true))
 }

@@ -31,7 +31,7 @@ enum GamesTheme {
     
     // MARK: - Colors (Semantic)
     
-    static let cardBackground = Color(.secondarySystemGroupedBackground)
+    static let cardBackground = Color(.secondarySystemBackground)
     static let cardBorder = Color(.systemGray5).opacity(0.3)
     
     // Success/Error colors with good contrast
