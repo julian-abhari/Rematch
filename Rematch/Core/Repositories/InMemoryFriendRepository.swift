@@ -46,7 +46,7 @@ final class InMemoryFriendRepository: FriendRepository {
             id: "user_raptor_001",
             displayName: "Alice",
             userTag: "alice",
-            avatar: AvatarConfig(),
+            avatar: .dressed("rex", "🎩", "🕶️"),
             friendIds: ["user_tricera_002"],
             onboardingComplete: true,
             createdAt: Date()
@@ -56,7 +56,7 @@ final class InMemoryFriendRepository: FriendRepository {
             id: "user_tricera_002",
             displayName: "Bob",
             userTag: "bob",
-            avatar: AvatarConfig(),
+            avatar: .dressed("tops", "👑"),
             friendIds: ["user_raptor_001"],
             onboardingComplete: true,
             createdAt: Date()
@@ -66,7 +66,7 @@ final class InMemoryFriendRepository: FriendRepository {
             id: "user_trex_003",
             displayName: "Charlie",
             userTag: "charlie",
-            avatar: AvatarConfig(),
+            avatar: .dressed("stego", "🎧", "🧣"),
             friendIds: ["user_raptor_001"],
             onboardingComplete: true,
             createdAt: Date()
@@ -76,7 +76,7 @@ final class InMemoryFriendRepository: FriendRepository {
             id: "user_ptero_004",
             displayName: "Dana",
             userTag: "dana",
-            avatar: AvatarConfig(species: .pterodactyl, outfit: "party hat", expression: .happy, colorway: "purple"),
+            avatar: AvatarConfig(),
             friendIds: [],
             onboardingComplete: true,
             createdAt: Date()

@@ -42,6 +42,12 @@ final class FirestoreUserRepository: UserRepository {
         try await db.collection("users").document(user.id).setData(data, merge: true)
     }
     
+    /// Replaces the whole `avatar` map (drops legacy species/outfit fields) and nothing else.
+    func updateAvatar(uid: String, avatar: AvatarConfig) async throws {
+        let data = try Firestore.Encoder().encode(avatar.sanitized())
+        try await db.collection("users").document(uid).updateData(["avatar": data])
+    }
+    
     /// Claim a user tag in a transaction (M1)
     func claimUserTag(uid: String, displayName: String, userTag: String, avatar: AvatarConfig) async throws {
         let tagLower = userTag.lowercased()
@@ -71,7 +77,7 @@ final class FirestoreUserRepository: UserRepository {
                 id: uid,
                 displayName: displayName,
                 userTag: userTag,
-                avatar: avatar,
+                avatar: avatar.sanitized(),
                 onboardingComplete: true,
                 createdAt: Date()
             )

@@ -16,7 +16,7 @@ Signed-in but incomplete resumes at profile. Signing in to an already-complete a
 Note: `claimUserTag` sets onboardingComplete=true, so quitting during demos/add-friend lands on Home next launch (demos are optional extras).
 
 ## DEBUG hooks (all #if DEBUG via DebugLaunch)
-`-onboardingStep <welcome|auth|profile|demoMatch|demoTournament|addFriend|done|0-6>`, `-authEmail`, `-authError`, `-profileName`, `-profileTag`, `-demoPicked`, `-demoDone`, `-demoStarted`, `-friendQuery <tag>`
+`-onboardingStep <welcome|auth|profile|avatar|demoMatch|demoTournament|addFriend|done|0-7>`, `-authEmail`, `-authError`, `-profileName`, `-profileTag`, `-demoPicked`, `-demoDone`, `-demoStarted`, `-friendQuery <tag>`
 
 ## Known
 - In-memory email sign-in/up returns seeded complete user "Alice", so RootView exits onboarding; use `-onboardingStep` to view later steps.

@@ -18,18 +18,18 @@ final class InMemoryUserRepository: UserRepository {
     
     private func seedData() {
         // Same cast as InMemoryFriendRepository / InMemoryAuthProvider: Alice (me), Bob, Charlie
-        let cast: [(String, String, String, DinoSpecies, String, DinoExpression, String)] = [
-            ("user_raptor_001", "Alice", "alice", .raptor, "sunglasses", .smug, "green"),
-            ("user_tricera_002", "Bob", "bob", .triceratops, "party hat", .happy, "blue"),
-            ("user_trex_003", "Charlie", "charlie", .trex, "crown", .determined, "orange"),
-            ("user_ptero_004", "Dana", "dana", .pterodactyl, "party hat", .happy, "purple"),
+        let cast: [(String, String, String, AvatarConfig)] = [
+            ("user_raptor_001", "Alice", "alice", .dressed("rex", "🎩", "🕶️")),
+            ("user_tricera_002", "Bob", "bob", .dressed("tops", "👑")),
+            ("user_trex_003", "Charlie", "charlie", .dressed("stego", "🎧", "🧣")),
+            ("user_ptero_004", "Dana", "dana", AvatarConfig()), // no dino chosen: initials fallback
         ]
-        for (id, name, tag, species, outfit, expr, color) in cast {
+        for (id, name, tag, avatar) in cast {
             let user = User(
                 id: id,
                 displayName: name,
                 userTag: tag,
-                avatar: AvatarConfig(species: species, outfit: outfit, expression: expr, colorway: color),
+                avatar: avatar,
                 friendIds: id == "user_raptor_001" ? ["user_tricera_002", "user_trex_003"] : (id == "user_ptero_004" ? [] : ["user_raptor_001"]),
                 onboardingComplete: true,
                 createdAt: Date().addingTimeInterval(-86400 * 30)
@@ -50,6 +50,12 @@ final class InMemoryUserRepository: UserRepository {
         users[user.id] = user
     }
     
+    func updateAvatar(uid: String, avatar: AvatarConfig) async throws {
+        guard var user = users[uid] else { throw UserRepositoryError.notFound(uid) }
+        user.avatar = avatar.sanitized()
+        users[uid] = user
+    }
+    
     func claimUserTag(uid: String, displayName: String, userTag: String, avatar: AvatarConfig) async throws {
         let tagLower = userTag.lowercased()
         if userTags[tagLower] != nil {
@@ -60,7 +66,7 @@ final class InMemoryUserRepository: UserRepository {
             id: uid,
             displayName: displayName,
             userTag: userTag,
-            avatar: avatar,
+            avatar: avatar.sanitized(),
             onboardingComplete: true,
             createdAt: Date()
         )

@@ -98,7 +98,7 @@ struct AddFriendStepView: View {
 
     private func resultCard(_ user: User) -> some View {
         HStack(spacing: 14) {
-            InitialsAvatar(name: user.displayName, size: 52)
+            AvatarView(config: user.avatar, size: 52, name: user.displayName, id: user.id)
             VStack(alignment: .leading, spacing: 2) {
                 Text(user.displayName).font(.headline)
                 Text("@\(user.userTag)").font(.subheadline).foregroundStyle(.secondary)

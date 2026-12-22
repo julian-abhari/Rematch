@@ -2,28 +2,30 @@
 //  AvatarView.swift
 //  Rematch
 //
-//  Single avatar component: initials on a deterministic gradient, circular.
-//  Hand-drawn art / outfit customizer can plug in later via `artwork`.
+//  Single avatar component, circular. Shows the user's dinosaur with their wearable emojis when
+//  `config` has a dino from DinoCatalog; otherwise initials on a deterministic gradient.
+//  Every call site must pass THAT user's `AvatarConfig` (`user.avatar`).
 //
 
 import SwiftUI
 
 struct AvatarView: View {
-    /// Kept so existing call sites compile; art-based avatars will read this later.
+    /// The user's stored avatar. Default (no dino) renders initials.
     var config: AvatarConfig = AvatarConfig()
-    /// Unused for now (reserved for art-based avatars).
+    /// Unused (kept so older call sites compile).
     var expression: DinoExpression? = nil
     var size: CGFloat = 60
     /// Display name used for initials. Nil falls back to a person glyph.
     var name: String? = nil
     /// Stable id (user id) that seeds the gradient. Falls back to name.
     var id: String? = nil
-    /// Photo to show instead of initials (not wired to uploads yet).
+    /// Photo to show instead of initials when there is no dino (not wired to uploads yet).
     var photoURL: URL? = nil
     var showsRing = false
     var isOnline: Bool? = nil
 
-    private var seed: String { id ?? name ?? config.colorway }
+    private var dino: DinoOption? { DinoCatalog.option(for: config.dino) }
+    private var seed: String { id ?? name ?? config.dino ?? "avatar" }
 
     private var initials: String {
         guard let name else { return "" }
@@ -35,7 +37,10 @@ struct AvatarView: View {
     var body: some View {
         ZStack {
             Circle().fill(AvatarPalette.gradient(for: seed))
-            if let photoURL {
+            if let dino {
+                DinoArtwork(option: dino, size: size)
+                AccessoryLayer(accessories: config.accessories, size: size)
+            } else if let photoURL {
                 AsyncImage(url: photoURL) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
@@ -47,6 +52,7 @@ struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
+        .clipShape(Circle())
         .overlay {
             Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5)
         }
@@ -66,7 +72,14 @@ struct AvatarView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(name.map { "\($0) avatar" } ?? "Avatar")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let base = name.map { "\($0) avatar" } ?? "Avatar"
+        guard dino != nil, !config.accessories.isEmpty else { return base }
+        let worn = config.accessories.map { WearableCatalog.name(for: $0.emoji) }.joined(separator: ", ")
+        return "\(base), wearing \(worn)"
     }
 
     @ViewBuilder private var initialsLabel: some View {
@@ -81,6 +94,41 @@ struct AvatarView: View {
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
         }
+    }
+}
+
+/// The dino image (vector asset), inset so wearables near the edge still have room.
+struct DinoArtwork: View {
+    let option: DinoOption
+    let size: CGFloat
+
+    var body: some View {
+        Image(option.assetName)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size * 0.86, height: size * 0.86)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Draws accessories at positions normalized to `size` (0...1), so they look right at any avatar size.
+struct AccessoryLayer: View {
+    let accessories: [AvatarAccessory]
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(accessories) { a in
+                Text(a.emoji)
+                    .font(.system(size: a.scale * size))
+                    .fixedSize()
+                    .rotationEffect(.degrees(a.rotation))
+                    .position(x: a.x * size, y: a.y * size)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -116,6 +164,7 @@ enum AvatarPalette {
         AvatarView(size: 56, name: "Sam Chen", id: "user_b", showsRing: true)
         AvatarView(size: 56, name: "Jo", id: "user_c", isOnline: true)
         AvatarView(size: 56)
+        AvatarView(config: .dressed("rex", "🎩", "🕶️"), size: 56, name: "Dino", id: "user_d")
     }
     .padding()
 }

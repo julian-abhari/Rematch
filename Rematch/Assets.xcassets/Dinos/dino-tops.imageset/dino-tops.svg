@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+  <!-- PLACEHOLDER ART (neutral stand-in). Replace this file with the real vector dino; keep the file name. -->
+  <ellipse cx="100" cy="150" rx="56" ry="42" fill="#9AA58F"/>
+  <ellipse cx="100" cy="158" rx="34" ry="28" fill="#CDD4C6"/>
+  <circle cx="100" cy="72" r="58" fill="#7F8B75"/>
+  <circle cx="100" cy="72" r="46" fill="#9AA58F"/>
+  <polygon points="66,50 56,10 82,44" fill="#E6E1D3"/>
+  <polygon points="134,50 144,10 118,44" fill="#E6E1D3"/>
+  <ellipse cx="100" cy="86" rx="32" ry="24" fill="#B3BEA9"/>
+  <polygon points="94,76 100,56 106,76" fill="#E6E1D3"/>
+  <circle cx="82" cy="66" r="6.5" fill="#2B3036"/>
+  <circle cx="118" cy="66" r="6.5" fill="#2B3036"/>
+  <circle cx="92" cy="92" r="2.5" fill="#6F7B67"/>
+  <circle cx="108" cy="92" r="2.5" fill="#6F7B67"/>
+</svg>

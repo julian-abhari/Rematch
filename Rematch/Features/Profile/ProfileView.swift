@@ -19,6 +19,7 @@ struct ProfileView: View {
     @State private var showReauth = false
     @State private var isDeleting = false
     @State private var lifetime: LifetimeStats?
+    @State private var showAvatarEditor = false
     
     var body: some View {
         NavigationStack {
@@ -28,7 +29,12 @@ struct ProfileView: View {
                 } else if let user {
                     Section {
                         VStack(spacing: Spacing.md.rawValue) {
-                            AvatarView(config: user.avatar, size: 100, name: user.displayName, id: user.id)
+                            Button { showAvatarEditor = true } label: {
+                                AvatarView(config: user.avatar, size: 100, name: user.displayName, id: user.id)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Edit avatar")
+                            .accessibilityHint("Opens the avatar editor")
                             Text(user.displayName).font(.title2.weight(.semibold))
                             Button {
                                 copyUserTag(user.userTag)
@@ -44,6 +50,11 @@ struct ProfileView: View {
                                 .frame(minHeight: 44)
                             }
                             .accessibilityLabel("Copy user tag \(user.userTag)")
+                            Button { showAvatarEditor = true } label: {
+                                Label("Edit avatar", systemImage: "face.smiling")
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                            }
                             ShareLink(item: "Add me on Rematch: @\(user.userTag)") {
                                 Label("Share my tag", systemImage: "square.and.arrow.up")
                                     .font(.subheadline)
@@ -96,10 +107,18 @@ struct ProfileView: View {
             .task {
                 await loadUser()
                 #if DEBUG
+                if DebugLaunch.has("-openAvatarEditor") { showAvatarEditor = true }
                 if DebugLaunch.has("-deleteAccount") {
                     try? await Task.sleep(for: .seconds(2)); await handleDeleteAccount()
                 }
                 #endif
+            }
+            .sheet(isPresented: $showAvatarEditor) {
+                if let user {
+                    AvatarEditorSheet(environment: environment, user: user) { saved in
+                        self.user?.avatar = saved
+                    }
+                }
             }
             .sheet(isPresented: $showReauth) {
                 ReauthSheet(environment: environment) {

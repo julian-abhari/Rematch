@@ -13,7 +13,7 @@ users/{uid}
   displayName: string
   userTag: string                 // display casing
   userTagLower: string            // for lookups
-  avatar: { species, outfit, expression, colorway }
+  avatar: { dino?: string, accessories: [{ id, emoji, x, y, scale, rotation }] }   // see "Avatar" below
   friendIds: [uid]                // mirrored on both sides when a request is accepted
   onboardingComplete: bool
   createdAt: timestamp
@@ -185,16 +185,29 @@ Before launch: split public profile fields out of `users`, validate `friendIds` 
 
 **Storage rules:** match media should be readable by participants and their friends. Storage rules can call `firestore.get(/databases/(default)/documents/matches/$(matchId))` to reuse the same check. Game covers: readable by any signed-in user, writable once by the creator.
 
+## Avatar
+
+`users/{uid}.avatar = { dino: "rex", accessories: [{ id, emoji, x, y, scale, rotation }] }`. Only a catalog key and emoji strings are stored, no images.
+- **Old shape** `{ species, outfit, expression, colorway }` still decodes: it is read as "no dino chosen" (initials). Nothing migrates it; the first save from the editor replaces the whole map (`updateAvatar` uses `updateData(["avatar": ...])`).
+- **Decoding never fails.** Wrong types, a non-object, bad accessories are dropped or defaulted. Count (6), size, position and rotation are clamped on read and before every save, because `firestore.rules` does not validate the avatar map (owner can write any shape; clients are tolerant instead).
+- Positions are normalized to the avatar size, so one accessory looks the same at 28pt and 280pt.
+- Save: `UserRepository.updateAvatar(uid:avatar:)` (Firestore: updates only `avatar`; InMemory: same). Onboarding creates the user with an empty avatar (tag step), then the avatar step calls `updateAvatar`.
+- Dinos live in `Core/Models/DinoCatalog.swift`; tests: `Tools/run-avatar-tests.sh`.
+
 ## Swift models (starting point)
 ```swift
-enum DinoSpecies: String, Codable, CaseIterable { case raptor, triceratops, trex, pterodactyl }
-enum DinoExpression: String, Codable, CaseIterable { case happy, smug, shocked, sad, determined, sleepy }
+enum DinoExpression: String, Codable, CaseIterable { case happy, smug, shocked, sad, determined, sleepy, neutral } // legacy, unused by the avatar
 
+// Avatar: see "Avatar" section. Foundation only; decoding never fails.
 struct AvatarConfig: Codable, Equatable {
-    var species: DinoSpecies
-    var outfit: String
-    var expression: DinoExpression
-    var colorway: String
+    var dino: String?                 // DinoCatalog key; nil/unknown = initials fallback
+    var accessories: [AvatarAccessory]  // back to front, max 6
+}
+struct AvatarAccessory: Codable, Equatable, Identifiable {
+    var id: String; var emoji: String
+    var x: Double; var y: Double      // center, 0...1 of the avatar square (kept inside the circle, radius 0.46)
+    var scale: Double                 // emoji size / avatar size, 0.12...0.9
+    var rotation: Double              // degrees, -180...180
 }
 
 enum GameMode: String, Codable { case versus, coop }

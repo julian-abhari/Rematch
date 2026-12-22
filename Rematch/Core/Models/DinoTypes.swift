@@ -2,35 +2,10 @@
 //  DinoTypes.swift
 //  Rematch
 //
-//  Dino species and expression enums for avatar configuration
+//  Expression enum (legacy, unused by the avatar) plus game/tournament enums
 //
 
 import Foundation
-
-/// Dino species available for avatar customization
-enum DinoSpecies: String, Codable, CaseIterable {
-    case raptor
-    case triceratops
-    case trex
-    case pterodactyl
-    
-    var displayName: String {
-        switch self {
-        case .raptor: "Raptor"
-        case .triceratops: "Triceratops"
-        case .trex: "T. Rex"
-        case .pterodactyl: "Pterodactyl"
-        }
-    }
-    
-    var emoji: String {
-        switch self {
-        case .raptor, .trex: "🦖"
-        case .triceratops: "🦕"
-        case .pterodactyl: "🦇"
-        }
-    }
-}
 
 /// Dino expressions for avatar face states
 enum DinoExpression: String, Codable, CaseIterable {

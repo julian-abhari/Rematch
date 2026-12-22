@@ -18,6 +18,9 @@ protocol UserRepository {
     /// Claim a unique user tag (transactional - fails if taken)
     func claimUserTag(uid: String, displayName: String, userTag: String, avatar: AvatarConfig) async throws
     
+    /// Save only the avatar (dino + wearables) on `users/{uid}`. Leaves every other field untouched.
+    func updateAvatar(uid: String, avatar: AvatarConfig) async throws
+    
     /// Check if a user tag is available
     func isUserTagAvailable(_ userTag: String) async throws -> Bool
     

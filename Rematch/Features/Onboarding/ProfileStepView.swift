@@ -3,7 +3,7 @@
 //  Rematch
 //
 //  Claim a user-tag (debounced live availability) + display name.
-//  Assigns a neutral initials avatar; the stored AvatarConfig stays at its defaults so art can plug in later.
+//  Creates the profile with an empty avatar (initials); the next step (AvatarStepView) picks the dino.
 //
 
 import SwiftUI
@@ -178,7 +178,7 @@ struct ProfileStepView: View {
         }
 
         do {
-            // Avatar fields stay at AvatarConfig defaults; the UI shows an initials avatar until art ships.
+            // Empty avatar for now (initials); AvatarStepView saves the chosen dino next.
             try await environment.userRepository.claimUserTag(uid: uid, displayName: trimmedName, userTag: tag, avatar: AvatarConfig())
             userTag = tag
             successTick += 1

@@ -3,7 +3,7 @@
 //  Rematch
 //
 //  Onboarding container: owns the step state machine, background, progress, and transitions.
-//  Steps live in sibling files: WelcomeView, AuthStepView, ProfileStepView, DemoMatchView,
+//  Steps live in sibling files: WelcomeView, AuthStepView, ProfileStepView, AvatarStepView, DemoMatchView,
 //  DemoTournamentView, AddFriendStepView, OnboardingDoneView.
 //
 
@@ -12,13 +12,13 @@ import SwiftUI
 // MARK: - Steps
 
 enum OnboardingStep: Int, CaseIterable {
-    case welcome, auth, profile, demoMatch, demoTournament, addFriend, done
+    case welcome, auth, profile, avatar, demoMatch, demoTournament, addFriend, done
 
     /// Steps shown in the progress indicator (everything between welcome and done).
-    static let progressSteps: [OnboardingStep] = [.auth, .profile, .demoMatch, .demoTournament, .addFriend]
+    static let progressSteps: [OnboardingStep] = [.auth, .profile, .avatar, .demoMatch, .demoTournament, .addFriend]
     var progressIndex: Int? { Self.progressSteps.firstIndex(of: self) }
 
-    /// DEBUG: `-onboardingStep <0-6 | name>` jumps straight to a step for screenshots.
+    /// DEBUG: `-onboardingStep <0-7 | name>` (0 welcome, 1 auth, 2 profile, 3 avatar, 4 demoMatch, 5 demoTournament, 6 addFriend, 7 done) jumps straight to a step for screenshots.
     static var debugStart: OnboardingStep? {
         #if DEBUG
         guard let v = DebugLaunch.value(after: "-onboardingStep") else { return nil }
@@ -135,7 +135,9 @@ struct OnboardingView: View {
             }
         case .profile:
             ProfileStepView(environment: environment, suggestedName: suggestedName,
-                            displayName: $displayName, userTag: $userTag) { go(.demoMatch) }
+                            displayName: $displayName, userTag: $userTag) { go(.avatar) }
+        case .avatar:
+            AvatarStepView(environment: environment, displayName: displayName) { go(.demoMatch) }
         case .demoMatch:
             DemoMatchView(myName: displayName) { go(.demoTournament) }
         case .demoTournament:

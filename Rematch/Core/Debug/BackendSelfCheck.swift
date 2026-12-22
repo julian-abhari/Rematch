@@ -330,6 +330,15 @@ enum BackendSelfCheck {
                        "name=\(after.displayName) friends=\(after.friendIds) tag=\(after.userTag)")
             return "profile edit did not touch friendIds/userTag"
         }
+        await check("users: updateAvatar saves the avatar only (friendIds/tag untouched)") {
+            try await signIn(alice)
+            let avatar = AvatarConfig.dressed("rex", "🎩", "🕶️")
+            try await users.updateAvatar(uid: alice.uid, avatar: avatar)
+            let after = try await users.getUser(uid: alice.uid)
+            try expect(after.avatar == avatar && after.friendIds == [bob.uid] && after.userTag == alice.tag,
+                       "avatar=\(after.avatar) friends=\(after.friendIds) tag=\(after.userTag)")
+            return "dino + \(after.avatar.accessories.count) wearables round-tripped"
+        }
         await check("friendRequests observe stream emits") {
             try await signIn(alice)
             let v = await first(of: friends.observeFriendRequests(uid: alice.uid))
