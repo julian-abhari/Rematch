@@ -15,6 +15,7 @@ struct CreateTournamentView: View {
     
     @State private var showFriendPicker = false
     @State private var showGamePicker = false
+    @State private var saveTrigger = 0
     
     var onSave: ((Tournament) -> Void)?
     
@@ -61,7 +62,7 @@ struct CreateTournamentView: View {
                     }
                     .accessibilityLabel("Add a friend as participant")
                 } header: { Text("Participants") } footer: {
-                    Text("Select at least 2 participants")
+                    Text("Add at least 1 friend. You are included automatically.")
                 }
                 
                 // Games section (using TournamentGameSelector)
@@ -109,6 +110,7 @@ struct CreateTournamentView: View {
                             in: Date()...,
                             displayedComponents: .date
                         )
+                        .datePickerStyle(.compact)
                         .accessibilityLabel("Select tournament date")
                     }
                 }
@@ -122,38 +124,36 @@ struct CreateTournamentView: View {
                         Text("Monthly").tag(Recurrence.monthly)
                     }
                     .accessibilityLabel("Select tournament recurrence")
-                    
-                    if viewModel.recurrence != .none {
-                        Toggle("Set reminder", isOn: Binding(
-                            get: { viewModel.reminderTime != nil },
-                            set: { if !$0 { viewModel.reminderTime = nil } else if viewModel.reminderTime == nil { viewModel.reminderTime = ReminderTime(hour: 19, minute: 0) } }
-                        ))
-                        .accessibilityLabel("Enable tournament reminder")
-                        
-                        if viewModel.reminderTime != nil {
-                            HStack(spacing: 12) {
-                                Text("At")
-                                    .foregroundStyle(.secondary)
-                                
-                                Picker("Hour", selection: Binding(get: { viewModel.reminderTime?.hour ?? 19 }, set: { viewModel.reminderTime = ReminderTime(hour: $0, minute: viewModel.reminderTime?.minute ?? 0) })) {
-                                    ForEach(0..<24, id: \.self) { hour in
-                                        Text(hour < 10 ? "0\(hour)" : "\(hour)").tag(hour)
-                                    }
-                                }
-                                .accessibilityLabel("Select reminder hour")
-                                
-                                Text(":")
-                                    .foregroundStyle(.secondary)
-                                
-                                Picker("Minute", selection: Binding(get: { viewModel.reminderTime?.minute ?? 0 }, set: { viewModel.reminderTime = ReminderTime(hour: viewModel.reminderTime?.hour ?? 19, minute: $0) })) {
-                                    ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { minute in
-                                        Text(minute < 10 ? "0\(minute)" : "\(minute)").tag(minute)
-                                    }
-                                }
-                                .accessibilityLabel("Select reminder minute")
+                }
+                
+                // Reminder section (any tournament)
+                Section {
+                    Toggle("Remind me", isOn: Binding(
+                        get: { viewModel.reminderTime != nil },
+                        set: { on in
+                            withAnimation(.snappy) {
+                                viewModel.reminderTime = on ? (viewModel.reminderTime ?? ReminderTime(hour: 19, minute: 0)) : nil
                             }
+                            if on { Task { _ = await ReminderScheduler().requestPermissions() } }
                         }
+                    ))
+                    .accessibilityLabel("Enable tournament reminder")
+                    
+                    if viewModel.reminderTime != nil {
+                        DatePicker("Reminder time", selection: Binding(
+                            get: {
+                                let t = viewModel.reminderTime ?? ReminderTime(hour: 19, minute: 0)
+                                return Calendar.current.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: Date()) ?? Date()
+                            },
+                            set: {
+                                let c = Calendar.current.dateComponents([.hour, .minute], from: $0)
+                                viewModel.reminderTime = ReminderTime(hour: c.hour ?? 19, minute: c.minute ?? 0)
+                            }
+                        ), displayedComponents: .hourAndMinute)
+                        .accessibilityLabel("Reminder time")
                     }
+                } header: { Text("Reminder") } footer: {
+                    Text("Reminders are local to this device.")
                 }
                 
                 // Summary
@@ -192,6 +192,7 @@ struct CreateTournamentView: View {
         .sheet(isPresented: $showFriendPicker) {
             FriendPickerView(selectedFriends: $viewModel.selectedParticipants)
         }
+        .sensoryFeedback(.success, trigger: saveTrigger)
         .sheet(isPresented: $showGamePicker) {
             GamePickerView(selectedGames: $viewModel.selectedGames)
         }
@@ -228,10 +229,7 @@ struct CreateTournamentView: View {
         
         onSave?(tournament)
         
-        // Trigger haptic feedback on successful creation
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.impactOccurred()
-        
+        saveTrigger += 1
         dismiss()
     }
 }

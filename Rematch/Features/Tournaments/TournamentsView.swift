@@ -29,30 +29,48 @@ struct TournamentsView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
                 
+                .padding(.vertical, 8)
+                
                 Group {
-                    if viewModel.isLoading {
-                        ProgressView("Loading tournaments...")
-                            .accessibilityLabel("Loading tournaments")
+                    if viewModel.isLoading && viewModel.tournaments.isEmpty {
+                        ProgressView("Loading tournaments…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let error = viewModel.errorMessage, viewModel.tournaments.isEmpty {
+                        ContentUnavailableView {
+                            Label("Couldn't load tournaments", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Try Again") { Task { await reload() } }
+                                .buttonStyle(.borderedProminent)
+                        }
                     } else {
-                        List {
-                            let filteredTournaments = filteredTournamentsList
-                            
-                            if filteredTournaments.isEmpty {
-                                EmptyStateView(
-                                    title: emptyMessage,
-                                    message: emptyDescription.isEmpty ? nil : emptyDescription
-                                )
-                            } else {
-                                ForEach(filteredTournaments) { tournament in
+                        let filtered = filteredTournamentsList
+                        if filtered.isEmpty {
+                            ContentUnavailableView {
+                                Label(emptyMessage, systemImage: "trophy")
+                            } description: {
+                                Text(emptyDescription)
+                            } actions: {
+                                Button("Create Tournament") { viewModel.showCreateSheet = true }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                        } else {
+                            List {
+                                ForEach(filtered) { tournament in
                                     NavigationLink(value: tournament) {
                                         TournamentCard(tournament: tournament)
                                     }
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
                                     .accessibilityLabel("\(tournament.title), \(statusAccessibilityText(for: tournament.status)), progress \(tournament.coveredGameIds.count) of \(tournament.gameIds.count)")
                                 }
                             }
+                            .listStyle(.plain)
                         }
                     }
                 }
+                .animation(.snappy, value: selectedSegment)
             }
             .navigationTitle("Tournaments")
             .toolbar {
@@ -61,6 +79,7 @@ struct TournamentsView: View {
                         viewModel.showCreateSheet = true
                     } label: {
                         Image(systemName: "plus")
+                            .frame(minWidth: 44, minHeight: 44)
                             .accessibilityLabel("Create new tournament")
                     }
                 }
@@ -70,30 +89,34 @@ struct TournamentsView: View {
             }
             .task {
                 // Load tournaments on appear
-                if let uid = environment.authProvider.currentUserUid {
-                    await viewModel.loadTournaments(for: uid)
-                }
+                await reload()
+                if viewModel.tournaments.contains(where: { $0.status == .ongoing }) { selectedSegment = 1 }
             }
-            .refreshable {
-                if let uid = environment.authProvider.currentUserUid {
-                    await viewModel.loadTournaments(for: uid)
-                }
-            }
+            .refreshable { await reload() }
         }
         .sheet(isPresented: $viewModel.showCreateSheet) {
             CreateTournamentView(viewModel: viewModel.createViewModel) { tournament in
                 Task {
                     do {
                         try await viewModel.repository.createTournament(tournament)
-                        // Refresh the list after creating
-                        if let uid = environment.authProvider.currentUserUid {
-                            await viewModel.loadTournaments(for: uid)
+                        if tournament.reminderTime != nil {
+                            try? await ReminderScheduler().scheduleReminder(for: tournament)
                         }
+                        viewModel.createViewModel.reset()
+                        // Refresh the list after creating
+                        await reload()
+                        selectedSegment = 0
                     } catch {
-                        print("Failed to create tournament: \(error)")
+                        viewModel.errorMessage = "Couldn't create the tournament. Check your connection and try again."
                     }
                 }
             }
+        }
+    }
+    
+    private func reload() async {
+        if let uid = environment.authProvider.currentUserUid {
+            await viewModel.loadTournaments(for: uid)
         }
     }
     
@@ -151,6 +174,7 @@ final class TournamentsViewModel: ObservableObject {
     @Published var tournaments: [Tournament] = []
     @Published var isLoading: Bool = false
     @Published var showCreateSheet: Bool = false
+    @Published var errorMessage: String?
     
     let repository: TournamentRepository
     let createViewModel: TournamentCreateViewModel
@@ -164,8 +188,9 @@ final class TournamentsViewModel: ObservableObject {
         isLoading = true
         do {
             tournaments = try await repository.getTournaments(for: uid)
+            errorMessage = nil
         } catch {
-            print("Failed to load tournaments: \(error)")
+            errorMessage = "Check your connection and try again."
         }
         isLoading = false
     }

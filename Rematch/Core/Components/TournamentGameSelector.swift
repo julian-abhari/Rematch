@@ -129,6 +129,15 @@ final class TournamentCreateViewModel: ObservableObject {
         selectedGames.append(game)
     }
     
+    func reset() {
+        title = ""
+        selectedParticipants = []
+        selectedGames = []
+        scheduledDate = nil
+        recurrence = .none
+        reminderTime = nil
+    }
+    
     func removeParticipant(_ uid: String) {
         selectedParticipants.removeAll { $0 == uid }
     }
@@ -143,7 +152,7 @@ final class TournamentCreateViewModel: ObservableObject {
     
     var isValid: Bool {
         !title.trimmingCharacters(in: .whitespaces).isEmpty &&
-        selectedParticipants.count >= 2 &&
+        !selectedParticipants.isEmpty &&
         !selectedGames.isEmpty
     }
 }
