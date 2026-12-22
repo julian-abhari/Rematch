@@ -9,6 +9,7 @@ import SwiftUI
 
 struct TournamentCard: View {
     let tournament: Tournament
+    var showsChevron = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -50,7 +51,17 @@ struct TournamentCard: View {
             }
         }
         .padding(16)
+        .padding(.trailing, showsChevron ? 20 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .trailing) {
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, 14)
+                    .accessibilityHidden(true)
+            }
+        }
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
     }
