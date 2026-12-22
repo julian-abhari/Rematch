@@ -2,7 +2,7 @@
 //  CreateTournamentView.swift
 //  Rematch
 //
-//  Create tournament sheet/view
+//  Create tournament sheet/view - with friend picker and game picker
 //
 
 import SwiftUI
@@ -11,6 +11,10 @@ import PhotosUI
 struct CreateTournamentView: View {
     @ObservedObject var viewModel: TournamentCreateViewModel
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var environment: AppEnvironment
+    
+    @State private var showFriendPicker = false
+    @State private var showGamePicker = false
     
     var onSave: ((Tournament) -> Void)?
     
@@ -26,17 +30,34 @@ struct CreateTournamentView: View {
                 Section("Title") {
                     TextField("Tournament name", text: $viewModel.title)
                         .autocapitalization(.words)
+                        .textInputAutocapitalization(.words)
                         .accessibilityLabel("Tournament name")
                 }
                 
                 // Participants section
                 Section {
-                    ForEach(viewModel.selectedParticipants, id: \.self) { uid in
-                        Text("Participant \(uid)")  // Would show actual names with friend lookup
+                    if viewModel.selectedParticipants.isEmpty {
+                        Text("No participants added")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.selectedParticipants, id: \.self) { uid in
+                            HStack {
+                                Text(uid)  // TODO: Replace with actual friend name lookup
+                                
+                                Spacer()
+                                
+                                Button(role: .destructive) {
+                                    viewModel.removeParticipant(uid)
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .accessibilityLabel("Remove participant")
+                                }
+                            }
+                        }
                     }
                     
                     Button("Add Friend") {
-                        // Would open friend picker
+                        showFriendPicker = true
                     }
                     .accessibilityLabel("Add a friend as participant")
                 } header: { Text("Participants") } footer: {
@@ -45,29 +66,29 @@ struct CreateTournamentView: View {
                 
                 // Games section (using TournamentGameSelector)
                 Section {
-                    ForEach(viewModel.selectedGames, id: \.id) { game in
-                        HStack {
-                            Text(game.title)
-                            
-                            Spacer()
-                            
-                            Button(role: .destructive) {
-                                viewModel.removeGame(game)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.red)
+                    if viewModel.selectedGames.isEmpty {
+                        Text("No games selected")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.selectedGames, id: \.id) { game in
+                            HStack {
+                                Text(game.title)
+                                
+                                Spacer()
+                                
+                                Button(role: .destructive) {
+                                    viewModel.removeGame(game)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.red)
+                                }
+                                .accessibilityLabel("Remove \(game.title) from tournament")
                             }
-                            .accessibilityLabel("Remove \(game.title) from tournament")
                         }
                     }
                     
-                    if viewModel.selectedGames.isEmpty {
-                        Text("No games selected")
-                            .foregroundColor(.secondary)
-                    }
-                    
                     Button("Add Game") {
-                        viewModel.showGamePicker = true
+                        showGamePicker = true
                     }
                     .accessibilityLabel("Add a game to the tournament")
                 } header: { Text("Games") } footer: {
@@ -80,10 +101,15 @@ struct CreateTournamentView: View {
                         get: { viewModel.scheduledDate != nil },
                         set: { if !$0 { viewModel.scheduledDate = nil } else if viewModel.scheduledDate == nil { viewModel.scheduledDate = Date() } }
                     ))
+                    .accessibilityLabel("Set tournament date")
                     
                     if viewModel.scheduledDate != nil {
-                        DatePicker("Scheduled date", selection: Binding(get: { viewModel.scheduledDate ?? Date() }, set: { viewModel.scheduledDate = $0 }), in: Date()...)
-                            .datePickerStyle(.graphical)
+                        DatePicker("Scheduled date",
+                            selection: Binding(get: { viewModel.scheduledDate ?? Date() }, set: { viewModel.scheduledDate = $0 }),
+                            in: Date()...,
+                            displayedComponents: .date
+                        )
+                        .accessibilityLabel("Select tournament date")
                     }
                 }
                 
@@ -95,32 +121,36 @@ struct CreateTournamentView: View {
                         Text("Weekly").tag(Recurrence.weekly)
                         Text("Monthly").tag(Recurrence.monthly)
                     }
+                    .accessibilityLabel("Select tournament recurrence")
                     
                     if viewModel.recurrence != .none {
-                        // Reminder time picker
-                        Picker("Reminder time", selection: Binding(
+                        Toggle("Set reminder", isOn: Binding(
                             get: { viewModel.reminderTime != nil },
                             set: { if !$0 { viewModel.reminderTime = nil } else if viewModel.reminderTime == nil { viewModel.reminderTime = ReminderTime(hour: 19, minute: 0) } }
-                        )) {
-                            Text("None").tag(true)
-                            // Would show actual time picker options
-                        }
+                        ))
+                        .accessibilityLabel("Enable tournament reminder")
                         
                         if viewModel.reminderTime != nil {
-                            HStack {
-                                Text("Hour")
+                            HStack(spacing: 12) {
+                                Text("At")
+                                    .foregroundStyle(.secondary)
+                                
                                 Picker("Hour", selection: Binding(get: { viewModel.reminderTime?.hour ?? 19 }, set: { viewModel.reminderTime = ReminderTime(hour: $0, minute: viewModel.reminderTime?.minute ?? 0) })) {
                                     ForEach(0..<24, id: \.self) { hour in
-                                        Text("\(hour)").tag(hour)
+                                        Text(hour < 10 ? "0\(hour)" : "\(hour)").tag(hour)
                                     }
                                 }
+                                .accessibilityLabel("Select reminder hour")
                                 
-                                Text("Minute")
+                                Text(":")
+                                    .foregroundStyle(.secondary)
+                                
                                 Picker("Minute", selection: Binding(get: { viewModel.reminderTime?.minute ?? 0 }, set: { viewModel.reminderTime = ReminderTime(hour: viewModel.reminderTime?.hour ?? 19, minute: $0) })) {
-                                    ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { (minute: Int) in
+                                    ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { minute in
                                         Text(minute < 10 ? "0\(minute)" : "\(minute)").tag(minute)
                                     }
                                 }
+                                .accessibilityLabel("Select reminder minute")
                             }
                         }
                     }
@@ -130,14 +160,14 @@ struct CreateTournamentView: View {
                 Section("Summary") {
                     HStack {
                         Text("Total games:")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         Text("\(viewModel.selectedGames.count)")
                             .fontWeight(.semibold)
                     }
                     
                     HStack {
                         Text("Participants:")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                         Text("\(viewModel.selectedParticipants.count)")
                             .fontWeight(.semibold)
                     }
@@ -156,14 +186,24 @@ struct CreateTournamentView: View {
                         saveTournament()
                     }
                     .disabled(!viewModel.isValid)
+                    .accessibilityDisabled(!viewModel.isValid)
                 }
             }
+        }
+        .sheet(isPresented: $showFriendPicker) {
+            FriendPickerView(selectedFriends: $viewModel.selectedParticipants)
+        }
+        .sheet(isPresented: $showGamePicker) {
+            GamePickerView(selectedGames: $viewModel.selectedGames)
         }
     }
     
     private func saveTournament() {
         // Use actual current user ID from auth provider
-        let currentUid = "current_user_placeholder"  // TODO: Inject AppEnvironment and use environment.authProvider.currentUserUid
+        guard let currentUid = environment.authProvider.currentUserUid else {
+            print("Error: No user signed in")
+            return
+        }
         
         var participantIds = viewModel.selectedParticipants
         // Ensure creator is included in participants
@@ -188,12 +228,270 @@ struct CreateTournamentView: View {
         )
         
         onSave?(tournament)
+        
+        // Trigger haptic feedback on successful creation
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.impactOccurred()
+        
         dismiss()
     }
 }
 
-#Preview("Create Tournament") {
-    CreateTournamentView(viewModel: TournamentCreateViewModel()) { tournament in
-        print("Created tournament: \(tournament.title)")
+/// Friend picker view for selecting tournament participants
+struct FriendPickerView: View {
+    @EnvironmentObject var environment: AppEnvironment
+    @Environment(\.dismiss) private var dismiss
+    
+    @Binding var selectedFriends: [String]
+    
+    @State private var friends: [User] = []
+    @State private var isLoading = true
+    
+    var body: some View {
+        NavigationStack {
+            List {
+                if isLoading {
+                    ProgressView("Loading friends...")
+                        .frame(maxWidth: .infinity)
+                } else if friends.isEmpty {
+                    EmptyStateView(
+                        title: "No friends yet",
+                        message: "Add friends to invite them to tournaments"
+                    )
+                } else {
+                    ForEach(friends) { friend in
+                        FriendRow(friend: friend, isSelected: selectedFriends.contains(friend.id)) {
+                            toggleSelection(for: friend.id)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Select Participants")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                }
+                
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .disabled(selectedFriends.count < 2)
+                }
+            }
+            .task {
+                await loadFriends()
+            }
+        }
     }
+    
+    private func loadFriends() async {
+        guard let uid = environment.authProvider.currentUserUid else { return }
+        
+        isLoading = true
+        defer { isLoading = false }
+        
+        do {
+            let friendRequests = try await environment.friendRepository.getFriends(for: uid)
+            friends = friendRequests.map { User(id: $0.id, displayName: $0.displayName, avatar: $0.avatar) }
+        } catch {
+            print("Failed to load friends: \(error)")
+        }
+    }
+    
+    private func toggleSelection(for friendId: String) {
+        if selectedFriends.contains(friendId) {
+            selectedFriends.removeAll { $0 == friendId }
+        } else {
+            selectedFriends.append(friendId)
+        }
+        
+        // Trigger haptic feedback
+        let generator = UISelectionFeedbackGenerator()
+        generator.selectionChanged()
+    }
+}
+
+/// Simple friend row component
+struct FriendRow: View {
+    let friend: User
+    let isSelected: Bool
+    let onTap: () -> Void
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            DinoAvatarView(config: friend.avatar, size: 40)
+            
+            Text(friend.displayName ?? "Unknown")
+                .foregroundStyle(.primary)
+            
+            Spacer()
+            
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onTap()
+        }
+        .accessibilityLabel("\(friend.displayName ?? "Unknown friend")\(isSelected ? ", selected" : "")")
+    }
+}
+
+/// Game picker view for selecting tournament games
+struct GamePickerView: View {
+    @EnvironmentObject var environment: AppEnvironment
+    
+    @Binding var selectedGames: [Game]
+    
+    @State private var games: [Game] = []
+    @State private var isLoading = true
+    
+    var body: some View {
+        NavigationStack {
+            List {
+                if isLoading {
+                    ProgressView("Loading games...")
+                        .frame(maxWidth: .infinity)
+                } else if games.isEmpty {
+                    EmptyStateView(
+                        title: "No games available",
+                        message: "Add games to the catalog first"
+                    )
+                } else {
+                    ForEach(games) { game in
+                        GameRow(game: game, isSelected: selectedGames.contains(where: { $0.id == game.id })) {
+                            toggleSelection(for: game)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Select Games")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        // Dismiss handled by parent
+                    }
+                }
+                
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Done") {
+                        // Dismiss handled by parent
+                    }
+                }
+            }
+            .task {
+                await loadGames()
+            }
+        }
+    }
+    
+    private func loadGames() async {
+        isLoading = true
+        defer { isLoading = false }
+        
+        do {
+            // Fetch all games from catalog
+            games = try await environment.gameRepository.getAllGames()
+        } catch {
+            print("Failed to load games: \(error)")
+        }
+    }
+    
+    private func toggleSelection(for game: Game) {
+        if let index = selectedGames.firstIndex(where: { $0.id == game.id }) {
+            selectedGames.remove(at: index)
+        } else {
+            selectedGames.append(game)
+        }
+        
+        // Trigger haptic feedback
+        let generator = UISelectionFeedbackGenerator()
+        generator.selectionChanged()
+    }
+}
+
+/// Game row component
+struct GameRow: View {
+    let game: Game
+    let isSelected: Bool
+    let onTap: () -> Void
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            if let cover = game.coverPhotoUrl {
+                // Would show actual game cover image
+                Text(game.title)
+                    .foregroundStyle(.primary)
+            } else {
+                Image(systemName: "gamecontroller")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+            }
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(game.title)
+                    .fontWeight(.medium)
+                
+                HStack(spacing: 4) {
+                    BadgeView(text: game.kind.rawValue, color: .blue)
+                    
+                    if let mode = game.mode {
+                        BadgeView(text: mode.rawValue, color: .green)
+                    }
+                }
+            }
+            
+            Spacer()
+            
+            if isSelected {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onTap()
+        }
+        .accessibilityLabel("\(game.title), \(isSelected ? "selected" : "")")
+    }
+}
+
+/// Simple badge component
+struct BadgeView: View {
+    let text: String
+    let color: Color
+    
+    var body: some View {
+        Text(text)
+            .font(.caption2)
+            .fontWeight(.medium)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.15))
+            .clipShape(Capsule())
+            .foregroundStyle(color)
+    }
+}
+
+#Preview("Create Tournament - With Data") {
+    let viewModel = TournamentCreateViewModel()
+    // Pre-populate with sample data for preview
+    viewModel.selectedParticipants = ["user_raptor_001", "user_ptera_002"]
+    viewModel.selectedGames = [
+        Game(id: "game_001", title: "Chess", kind: .board, mode: .versus, createdBy: "user_raptor_001", createdAt: Date()),
+        Game(id: "game_002", title: "Mario Kart", kind: .video, mode: .versus, createdBy: "user_raptor_001", createdAt: Date())
+    ]
+    
+    return CreateTournamentView(viewModel: viewModel)
+        .environmentObject(AppEnvironment(useInMemory: true))
+}
+
+#Preview("Create Tournament - Empty") {
+    CreateTournamentView(viewModel: TournamentCreateViewModel())
+        .environmentObject(AppEnvironment(useInMemory: true))
 }

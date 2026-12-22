@@ -29,7 +29,7 @@ struct EmptyStateView: View {
         VStack(spacing: 16) {
             Image(systemName: "dumbbell")
                 .font(.system(size: 48))
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             
             Text(title)
                 .font(.title2)
@@ -40,7 +40,7 @@ struct EmptyStateView: View {
             if let message = message {
                 Text(message)
                     .font(.body)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
             
@@ -48,11 +48,11 @@ struct EmptyStateView: View {
                 Button(action: onAction) {
                     Text(actionLabel)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 12)
                         .background(Color.accentColor)
-                        .cornerRadius(10)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .accessibilityHint("Taps to create new content")
             }
