@@ -285,3 +285,7 @@ REMAINING (in order; commit after each; build before every commit; never claim "
 5. Stats correctness tests (streak direction/ordering, loss streaks) + premium pass (haptics, animation, empty/error states, Dynamic Type, Reduce Motion, VoiceOver, previews with seeded in-memory data). Do not edit Core/Design/*; use local constants.
 6. Launch with -useInMemory in the simulator and actually walk Tournaments; screenshot to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_t4/ and LOOK.
 Own ports in firebase.local.json (8381/9291/9391). Serial tests. Wrap up at ~65%.
+
+---
+## UPDATE from orchestrator (T4 lost its connection mid-edit) — you are Agent T5 (Sonnet builder). Read this first.
+State at 98e2774 (a WIP snapshot of T4's unfinished edits): the build is BROKEN, all in `Features/Tournaments/CreateTournamentView.swift`: line 189 `.accessibilityDisabled` doesn't exist; 297 `for:` should be `uid:`; 298 missing `userTag`; 399 `GameRepository` has no `getAllGames` (look at the protocol for the real method); 426 `Game` has no `coverPhotoUrl` (use the real cover field/path). Fix those FIRST (green build before anything else), review T4's diff (`git log -p 75da652..HEAD`), then continue the T4 task list above in order. Last verified (T3, 75da652): build ok, engine tests 22/22, emulator 83 pass/3 skipped. Walk Tournaments in the simulator with `-useInMemory`; screenshots to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_t5/ and LOOK. Don't edit Core/Design/*. Emulator ports 8381/9291/9391; serial tests; never loosen rules.
