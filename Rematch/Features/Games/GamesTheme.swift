@@ -11,18 +11,18 @@ import SwiftUI
 enum GamesTheme {
     // MARK: - Spacing
     
-    static let spacingXS: CGFloat = 4
-    static let spacingSM: CGFloat = 8
-    static let spacingMD: CGFloat = 12
-    static let spacingLG: CGFloat = 16
-    static let spacingXL: CGFloat = 24
+    static let spacingXS: CGFloat = Spacing.xs.rawValue
+    static let spacingSM: CGFloat = Spacing.sm.rawValue
+    static let spacingMD: CGFloat = Spacing.md.rawValue
+    static let spacingLG: CGFloat = Spacing.lg.rawValue
+    static let spacingXL: CGFloat = Spacing.xl.rawValue
     
     // MARK: - Corner Radius
     
-    static let radiusSM: CGFloat = 8
-    static let radiusMD: CGFloat = 12
-    static let radiusLG: CGFloat = 16
-    static let radiusXL: CGFloat = 20
+    static let radiusSM: CGFloat = Radius.sm.rawValue
+    static let radiusMD: CGFloat = Radius.md.rawValue
+    static let radiusLG: CGFloat = Radius.lg.rawValue
+    static let radiusXL: CGFloat = Radius.xl.rawValue
     
     // MARK: - Card Shape
     
@@ -31,7 +31,7 @@ enum GamesTheme {
     
     // MARK: - Colors (Semantic)
     
-    static let cardBackground = Color(.secondarySystemBackground)
+    static let cardBackground = Color(.secondarySystemGroupedBackground)  // same as Theme.cardStyle()
     static let cardBorder = Color(.systemGray5).opacity(0.3)
     
     // Success/Error colors with good contrast

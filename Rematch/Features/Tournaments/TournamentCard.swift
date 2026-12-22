@@ -59,7 +59,7 @@ struct TournamentCard: View {
                     .accessibilityHidden(true)
             }
         }
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Radius.lg.rawValue, style: .continuous))
         .accessibilityElement(children: .combine)
     }
     
