@@ -45,7 +45,15 @@ struct RootView: View {
             if !environment.isSignedIn || environment.needsOnboarding {
                 OnboardingView(environment: environment)
             } else {
+                #if DEBUG
+                if DebugLaunch.value(for: "-openTab") == "tournaments" {
+                    TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
+                } else {
+                    TabNavigationView()
+                }
+                #else
                 TabNavigationView()
+                #endif
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -178,6 +186,8 @@ enum DebugLaunch {
         nil
         #endif
     }
+    /// Alias used by the tournaments debug hooks.
+    static func value(for flag: String) -> String? { value(after: flag) }
     static var colorScheme: ColorScheme? {
         switch value(after: "-appearance") {
         case "dark": .dark

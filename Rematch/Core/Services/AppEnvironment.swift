@@ -55,8 +55,12 @@ final class AppEnvironment: ObservableObject {
             self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()
             self.gameRepository = InMemoryGameRepository()
-            self.matchRepository = InMemoryMatchRepository()
-            self.tournamentRepository = InMemoryTournamentRepository()
+            let inMemoryMatches = InMemoryMatchRepository()
+            let inMemoryTournaments = InMemoryTournamentRepository()
+            inMemoryMatches.onMatchSaved = { try? await inMemoryTournaments.onMatchSaved($0) }
+            inMemoryMatches.onMatchDeleted = { try? await inMemoryTournaments.onMatchDeleted(matchId: $0.id, gameId: $0.gameId) }
+            self.matchRepository = inMemoryMatches
+            self.tournamentRepository = inMemoryTournaments
             self.storageService = InMemoryStorageService()
         } else {
             // Firestore implementations (M1+)

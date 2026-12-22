@@ -247,7 +247,7 @@ describe("Tournament Security Rules", () => {
       );
     });
 
-    it("should prevent coveredGameIds from shrinking", async () => {
+    it("should prevent coveredGameIds from shrinking (without status revert)", async () => {
       const tournamentId = "test-tournament-6";
       
       await aliceDb.collection("tournaments").doc(tournamentId).set({
@@ -262,9 +262,39 @@ describe("Tournament Security Rules", () => {
 
       await assertFails(
         aliceDb.collection("tournaments").doc(tournamentId).update({
-          coveredGameIds: ["chess"]  // Shrinking - should fail
+          coveredGameIds: ["chess"]  // Shrinking without status revert - should fail
         }),
         "permission-denied"
+      );
+    });
+
+    it("should allow coveredGameIds to shrink when reverting completed→ongoing", async () => {
+      const tournamentId = "test-tournament-6-revert";
+      
+      // Set up a completed tournament with history
+      await aliceDb.collection("tournaments").doc(tournamentId).set({
+        participantIds: ["alice", "bob"],
+        title: "Game Night - Revert Test",
+        gameIds: ["chess", "mario-kart"],
+        coveredGameIds: ["chess", "mario-kart"],  // Both covered
+        status: "completed",
+        completedAt: new Date(),
+        round: 1,
+        history: [
+          { round: 1, completedAt: new Date(), winnerUids: ["alice"] }
+        ],
+        createdBy: "alice",
+        createdAt: new Date(),
+      });
+
+      // Shrinking coveredGameIds IS allowed when status reverts to ongoing (match deletion case)
+      await assertSucceeds(
+        aliceDb.collection("tournaments").doc(tournamentId).update({
+          coveredGameIds: ["chess"],  // Shrinking - allowed because status reverts
+          status: "ongoing",  // Status transition: completed → ongoing
+          completedAt: null,
+          history: []  // Also shrinking history (allowed with status revert)
+        })
       );
     });
 
@@ -315,7 +345,7 @@ describe("Tournament Security Rules", () => {
       );
     });
 
-    it("should prevent history from shrinking", async () => {
+    it("should prevent history from shrinking (without status revert)", async () => {
       const tournamentId = "test-tournament-9";
       
       await aliceDb.collection("tournaments").doc(tournamentId).set({
@@ -337,9 +367,173 @@ describe("Tournament Security Rules", () => {
         aliceDb.collection("tournaments").doc(tournamentId).update({
           history: [
             { round: 1, completedAt: new Date(), winnerUids: ["alice"] }
-          ]  // Shrinking - should fail
+          ]  // Shrinking without status revert - should fail
         }),
         "permission-denied"
+      );
+    });
+
+    it("should allow history to shrink when reverting completed→ongoing", async () => {
+      const tournamentId = "test-tournament-9-revert";
+      
+      // Set up a completed tournament with history
+      await aliceDb.collection("tournaments").doc(tournamentId).set({
+        participantIds: ["alice", "bob"],
+        title: "Game Night - History Revert Test",
+        gameIds: ["chess"],
+        coveredGameIds: ["chess"],
+        status: "completed",
+        completedAt: new Date(),
+        round: 1,
+        history: [
+          { round: 1, completedAt: new Date(), winnerUids: ["alice"] }
+        ],
+        createdBy: "alice",
+        createdAt: new Date(),
+      });
+
+      // Shrinking history IS allowed when status reverts to ongoing (match deletion case)
+      await assertSucceeds(
+        aliceDb.collection("tournaments").doc(tournamentId).update({
+          history: [],  // Shrinking - allowed because status reverts
+          status: "ongoing",  // Status transition: completed → ongoing
+          coveredGameIds: [],
+          completedAt: null
+        })
+      );
+    });
+  });
+
+  describe("Tournament Security - Additional Tests", () => {
+    it("should prevent changing participantIds after creation", async () => {
+      const tournamentId = "test-tournament-participants-immutable";
+      
+      await aliceDb.collection("tournaments").doc(tournamentId).set({
+        participantIds: ["alice", "bob"],
+        title: "Game Night",
+        gameIds: ["chess"],
+        coveredGameIds: [],
+        status: "upcoming",
+        createdBy: "alice",
+        createdAt: new Date(),
+      });
+
+      // Changing participantIds should be denied (even for participants)
+      await assertFails(
+        aliceDb.collection("tournaments").doc(tournamentId).update({
+          participantIds: ["alice", "bob", "charlie"]  // Adding a new participant - should fail
+        }),
+        "permission-denied"
+      );
+    });
+
+    it("should prevent stranger from updating tournament", async () => {
+      const tournamentId = "test-tournament-stranger-update";
+      
+      await aliceDb.collection("tournaments").doc(tournamentId).set({
+        participantIds: ["alice", "bob"],
+        title: "Private Tournament",
+        gameIds: ["chess"],
+        coveredGameIds: [],
+        status: "upcoming",
+        createdBy: "alice",
+        createdAt: new Date(),
+      });
+
+      // Charlie is not a participant and should be denied
+      await assertFails(
+        charlieDb.collection("tournaments").doc(tournamentId).update({
+          title: "Hacked!"  // Stranger trying to update - should fail
+        }),
+        "permission-denied"
+      );
+    });
+
+    it("should prevent friend (non-participant) from updating tournament", async () => {
+      const tournamentId = "test-tournament-friend-update";
+      
+      // Setup: alice and bob are participants, dave is alice's friend but not a participant
+      await testEnv.withSecurityRulesDisabled(async (env) => {
+        const adminDb = env.firestore();
+        
+        // Create dave user with alice in friendIds
+        await adminDb.collection("users").doc("dave").set({
+          displayName: "Dave",
+          userTag: "dave_ptero",
+          userTagLower: "dave_ptero",
+          friendIds: ["alice"],  // Dave is friends with Alice
+          onboardingComplete: true,
+          createdAt: new Date(),
+        });
+
+        // Update alice to add dave as friend
+        await adminDb.collection("users").doc("alice").update({
+          friendIds: ["bob", "dave"]
+        });
+
+        // Create the tournament with only alice and bob as participants
+        await adminDb.collection("tournaments").doc(tournamentId).set({
+          participantIds: ["alice", "bob"],
+          title: "Private Tournament",
+          gameIds: ["chess"],
+          coveredGameIds: [],
+          status: "upcoming",
+          createdBy: "alice",
+          createdAt: new Date(),
+        });
+      });
+
+      const daveDb = testEnv.authenticatedContext("dave").firestore();
+      
+      // Dave is a friend of alice (a participant) but NOT a participant himself
+      // He can READ but should NOT be able to UPDATE
+      await assertFails(
+        daveDb.collection("tournaments").doc(tournamentId).update({
+          title: "Hacked by friend!"  // Friend (non-participant) trying to update - should fail
+        }),
+        "permission-denied"
+      );
+    });
+
+    it("should allow friend (non-participant) to read tournament", async () => {
+      const tournamentId = "test-tournament-friend-read";
+      
+      // Setup: alice and bob are participants, dave is alice's friend but not a participant
+      await testEnv.withSecurityRulesDisabled(async (env) => {
+        const adminDb = env.firestore();
+        
+        // Create dave user with alice in friendIds
+        await adminDb.collection("users").doc("dave").set({
+          displayName: "Dave",
+          userTag: "dave_ptero",
+          userTagLower: "dave_ptero",
+          friendIds: ["alice"],  // Dave is friends with Alice
+          onboardingComplete: true,
+          createdAt: new Date(),
+        });
+
+        // Update alice to add dave as friend
+        await adminDb.collection("users").doc("alice").update({
+          friendIds: ["bob", "dave"]
+        });
+
+        // Create the tournament with only alice and bob as participants
+        await adminDb.collection("tournaments").doc(tournamentId).set({
+          participantIds: ["alice", "bob"],
+          title: "Private Tournament",
+          gameIds: ["chess"],
+          coveredGameIds: [],
+          status: "upcoming",
+          createdBy: "alice",
+          createdAt: new Date(),
+        });
+      });
+
+      const daveDb = testEnv.authenticatedContext("dave").firestore();
+      
+      // Dave is a friend of alice (a participant), so he CAN read the tournament
+      await assertSucceeds(
+        daveDb.collection("tournaments").doc(tournamentId).get()
       );
     });
   });

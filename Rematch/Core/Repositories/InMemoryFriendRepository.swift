@@ -171,6 +171,7 @@ final class InMemoryFriendRepository: FriendRepository {
     
     func getFriends(uid: String) async throws -> [User] {
         // Find all friendship keys containing this uid
+        // Keys are "uidA_uidB" and uids themselves contain underscores, so strip by prefix/suffix.
         let friendUids = friendships.compactMap { key -> String? in
             let parts = key.components(separatedBy: "|")
             if parts.first == uid { return parts.last }

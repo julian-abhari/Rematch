@@ -15,18 +15,22 @@ final class FirestoreTournamentRepository: TournamentRepository {
     
     func createTournament(_ tournament: Tournament) async throws {
         let data = try encode(tournament)
-        try await db.collection("tournaments").document(tournament.id).setData(data)
+        var dataWithId = data
+        dataWithId["id"] = tournament.id.isEmpty ? UUID().uuidString : tournament.id
+        try await db.collection("tournaments").document(dataWithId["id"] as! String).setData(dataWithId)
     }
     
     func getTournament(id: String) async throws -> Tournament? {
         let doc = try await db.collection("tournaments").document(id).getDocument()
         guard doc.exists else { return nil }
-        return try decode(doc.data()!)
+        return try decode(doc.data()!, id: doc.documentID)
     }
     
     func updateTournament(_ tournament: Tournament) async throws {
         let data = try encode(tournament)
-        try await db.collection("tournaments").document(tournament.id).setData(data, merge: true)
+        var dataWithId = data
+        dataWithId["id"] = tournament.id
+        try await db.collection("tournaments").document(tournament.id).setData(dataWithId)
     }
     
     func getTournaments(for uid: String) async throws -> [Tournament] {
@@ -35,8 +39,8 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .order(by: "createdAt", descending: true)
             .getDocuments()
         
-        return try snapshot.documents.compactMap { document -> Tournament? in
-            try self.decode(document.data())
+        return snapshot.documents.compactMap { document -> Tournament? in
+            try? self.decode(document.data(), id: document.documentID)
         }
     }
     
@@ -47,8 +51,8 @@ final class FirestoreTournamentRepository: TournamentRepository {
             .order(by: "createdAt", descending: true)
             .getDocuments()
         
-        return try snapshot.documents.compactMap { document -> Tournament? in
-            try self.decode(document.data())
+        return snapshot.documents.compactMap { document -> Tournament? in
+            try? self.decode(document.data(), id: document.documentID)
         }
     }
     
@@ -74,29 +78,11 @@ final class FirestoreTournamentRepository: TournamentRepository {
         try await updateTournament(tournament)
     }
     
-    func onMatchSaved(_ match: Match) async throws {
-        guard let tournamentId = match.tournamentId,
-              TournamentEngine.isCountedResult(match.result),
-              let gameId = match.gameId else { return }
-        
-        guard var tournament = try await getTournament(id: tournamentId) else { return }
-        
-        let result = TournamentEngine.applyCountedMatch(
-            to: tournament,
-            matchResult: match.result,
-            gameId: gameId
-        )
-        
-        if result.tournament.coveredGameIds != tournament.coveredGameIds ||
-           result.tournament.status != tournament.status {
-            try await updateTournament(result.tournament)
-            
-            if result.wasCompleted && tournament.recurrence != .none {
-                let nextRound = TournamentEngine.rearmRecurringTournament(result.tournament)
-                try await createTournament(nextRound)
-            }
-        }
-    }
+    /// Tournament recompute on match save/edit/delete is performed by `TournamentMatchCoordinator`,
+    /// which `FirestoreMatchRepository` calls on createMatch/updateMatch/deleteMatch. It reads the
+    /// round's matches with a query OUTSIDE the transaction (client transactions cannot run queries)
+    /// and writes only inside a transaction. This protocol hook is intentionally a no-op.
+    func onMatchSaved(_ match: Match) async throws {}
     
     func onMatchDeleted(matchId: String, gameId: String?) async throws {
         // Simplified - in practice would need full tournament ID and round info
@@ -109,7 +95,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .order(by: "createdAt", descending: true)
                 .addSnapshotListener { snapshot, error in
                     let tournaments = snapshot?.documents.compactMap { document -> Tournament? in
-                        try? self.decode(document.data())
+                        try? self.decode(document.data(), id: document.documentID)
                     } ?? []
                     continuation.yield(tournaments)
                 }
@@ -123,7 +109,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
                 .document(id)
                 .addSnapshotListener { document, error in
                     if let data = document?.data(),
-                       let tournament = try? self.decode(data) {
+                       let tournament = try? self.decode(data, id: document!.documentID) {
                         continuation.yield(tournament)
                     }
                 }
@@ -176,7 +162,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
         return data
     }
     
-    private func decode(_ data: [String: Any]) throws -> Tournament {
+    private func decode(_ data: [String: Any], id documentId: String) throws -> Tournament {
         let participantIds = data["participantIds"] as? [String] ?? []
         let title = data["title"] as? String ?? ""
         let gameIds = data["gameIds"] as? [String] ?? []
@@ -221,7 +207,7 @@ final class FirestoreTournamentRepository: TournamentRepository {
         }
         
         return Tournament(
-            id: data["id"] as? String ?? "",
+            id: documentId,  // FIX: Use the actual document ID passed in
             participantIds: participantIds,
             title: title,
             gameIds: gameIds,

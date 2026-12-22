@@ -8,4 +8,5 @@
 import Foundation
 
 // Run all tests
+runReminderAndStatsTests()
 runTournamentEngineTests()

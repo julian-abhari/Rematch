@@ -11,6 +11,10 @@ import Foundation
 final class InMemoryMatchRepository: MatchRepository {
     private var matches: [String: Match] = [:]
     
+    /// Demo-mode hooks so tournaments update when matches change (wired in AppEnvironment).
+    var onMatchSaved: ((Match) async -> Void)?
+    var onMatchDeleted: ((Match) async -> Void)?
+    
     init() {
         seedData()
     }
@@ -38,6 +42,8 @@ final class InMemoryMatchRepository: MatchRepository {
             ),
             description: "total extinction",
             media: [],
+            tournamentId: "tournament_gamenight_001",
+            tournamentRound: 1,
             playedAt: Date().addingTimeInterval(-86400 * 2),
             createdBy: user1Id,
             createdAt: Date().addingTimeInterval(-86400 * 2),
@@ -63,6 +69,8 @@ final class InMemoryMatchRepository: MatchRepository {
             ),
             description: "blue shell justice",
             media: [],
+            tournamentId: "tournament_gamenight_001",
+            tournamentRound: 1,
             playedAt: Date().addingTimeInterval(-86400 * 5),
             createdBy: user2Id,
             createdAt: Date().addingTimeInterval(-86400 * 5),
@@ -121,8 +129,10 @@ final class InMemoryMatchRepository: MatchRepository {
     
     func createMatch(_ match: Match) async throws {
         // Generate auto ID if empty (matching Firestore behavior)
-        let id = match.id.isEmpty ? UUID().uuidString : match.id
-        matches[id] = match
+        var stored = match
+        if stored.id.isEmpty { stored.id = "match_\(UUID().uuidString)" }
+        matches[stored.id] = stored
+        await onMatchSaved?(stored)
     }
     
     func getMatch(id: String) async throws -> Match? {
@@ -131,10 +141,13 @@ final class InMemoryMatchRepository: MatchRepository {
     
     func updateMatch(_ match: Match) async throws {
         matches[match.id] = match
+        await onMatchSaved?(match)
     }
     
     func deleteMatch(id: String) async throws {
-        matches.removeValue(forKey: id)
+        if let removed = matches.removeValue(forKey: id) {
+            await onMatchDeleted?(removed)
+        }
     }
     
     func getMatches(for uid: String) async throws -> [Match] {
