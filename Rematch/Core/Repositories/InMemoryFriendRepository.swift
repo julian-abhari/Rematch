@@ -32,6 +32,9 @@ final class InMemoryFriendRepository: FriendRepository {
     private var friendRequests: [String: FriendRequest] = [:]
     private var friendships: Set<String> = [] // Set of "uid1|uid2" sorted pairs
     private var users: [String: User] = [:] // User tag -> User mapping
+    private var respondedAt: [String: Date] = [:] // requestId -> when it was accepted/declined
+    /// A declined request can be re-sent by the sender once this long has passed (matches firestore.rules)
+    private let resendCooldown: TimeInterval = 24 * 60 * 60
     
     init() {
         seedData()
@@ -120,9 +123,14 @@ final class InMemoryFriendRepository: FriendRepository {
         
         let requestId = "\(fromUid)_\(toUid)"
         
-        // Check if request already exists
-        guard friendRequests[requestId] == nil else {
-            throw FriendRequestError.requestAlreadyExists
+        // Check if request already exists (pending/accepted always block; a declined one only within
+        // the cooldown, like the Firestore rules)
+        if let prior = friendRequests[requestId] {
+            let cooledDown = prior.status == .declined
+                && Date().timeIntervalSince(respondedAt[requestId] ?? .distantPast) > resendCooldown
+            guard cooledDown else {
+                throw FriendRequestError.requestAlreadyExists
+            }
         }
         
         // Check if already friends
@@ -140,6 +148,7 @@ final class InMemoryFriendRepository: FriendRepository {
         )
         
         friendRequests[requestId] = request
+        respondedAt.removeValue(forKey: requestId)
     }
     
     func getPendingRequests(uid: String) async throws -> [FriendRequest] {
@@ -158,6 +167,7 @@ final class InMemoryFriendRepository: FriendRepository {
         // Update status
         request.status = .accepted
         friendRequests[requestId] = request
+        respondedAt[requestId] = Date()
         
         // Create friendship pair (both directions)
         friendships.insert(sortFriendship([request.fromUid, request.toUid]))
@@ -167,6 +177,7 @@ final class InMemoryFriendRepository: FriendRepository {
         guard var request = friendRequests[requestId] else { return }
         request.status = .declined
         friendRequests[requestId] = request
+        respondedAt[requestId] = Date()
     }
     
     func getFriends(uid: String) async throws -> [User] {
@@ -219,5 +230,17 @@ final class InMemoryFriendRepository: FriendRepository {
     
     func mirrorFriendRequests(uid: String) async throws {
         // In-memory repo doesn't need mirroring - state is already consistent
+    }
+    
+    func unfriend(uid: String, friendUid: String) async throws {
+        friendships.remove(sortFriendship([uid, friendUid]))
+        // Clear the request docs between the two, like the Firestore batch (so they can re-add later).
+        // A request the other side declined stays: a sender cannot delete it.
+        for id in ["\(uid)_\(friendUid)", "\(friendUid)_\(uid)"] {
+            guard let request = friendRequests[id] else { continue }
+            if request.fromUid == uid && request.status == .declined { continue }
+            friendRequests.removeValue(forKey: id)
+            respondedAt.removeValue(forKey: id)
+        }
     }
 }

@@ -33,6 +33,12 @@ protocol FriendRepository {
     /// Listen to friends list changes (live updates)
     func observeFriends(uid: String) -> AsyncStream<[User]>
     
-    /// Mirror friend requests on app launch (sync accepted requests where user was the requester)
+    /// Mirror accepted friend requests into `friendIds`, in both directions: requests the user sent that
+    /// were accepted, and requests the user accepted whose own `friendIds` write never landed.
+    /// Call on launch / when Home loads, not only when the Friends screen opens.
     func mirrorFriendRequests(uid: String) async throws
+    
+    /// Remove a friend on BOTH sides (each loses the other from `friendIds`) and clear the request
+    /// docs between them so they can add each other again later.
+    func unfriend(uid: String, friendUid: String) async throws
 }
