@@ -102,6 +102,13 @@ final class ImagePipeline: @unchecked Sendable {
         return try await task.value
     }
 
+    /// Downloads a Storage path (e.g. a video) to a temp file and returns its URL.
+    func file(path: String) async throws -> URL {
+        lock.lock(); let service = storage; lock.unlock()
+        guard let service else { throw ImagePipelineError.notConfigured }
+        return try await service.downloadFile(path: path)
+    }
+
     /// Compatibility shim for callers that think in points.
     func loadImage(from path: String, size: CGSize? = nil) async throws -> UIImage {
         let side = size.map { max($0.width, $0.height) } ?? 2048
