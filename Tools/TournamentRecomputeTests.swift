@@ -232,4 +232,28 @@ func runTournamentRecomputeTests() {
         t.recurrence = .none
         try _assertEqual(ReminderPlanner.plans(for: t, now: now, calendar: cal).count, 1)
     }
+    
+    _test("HeadToHead: a win where both players are on the winning side counts for neither") {
+        let m = Match(participantIds: ["a", "b"], mode: .versus,
+                      result: MatchResult(type: .win, winnerUids: ["a", "b"], progressPercent: nil, progressLabel: nil), createdBy: "a")
+        let h = HeadToHeadStats.calculateSummary(from: [m], player1Uid: "a", player2Uid: "b")
+        try _assertEqual(h.player1Wins, 0)
+        try _assertEqual(h.player2Wins, 0)
+    }
+    
+    _test("CoopStats.getLatestProgress picks the newest regardless of input order") {
+        func p(_ pct: Int, _ ago: TimeInterval) -> Match {
+            Match(participantIds: ["a", "b"], mode: .coop,
+                  result: MatchResult(type: .progress, winnerUids: nil, progressPercent: pct, progressLabel: nil),
+                  playedAt: Date().addingTimeInterval(-ago), createdBy: "a")
+        }
+        let latest = CoopStats.getLatestProgress(from: [p(10, 300), p(60, 10), p(30, 100)])
+        try _assertEqual(latest?.result.progressPercent ?? -1, 60)
+    }
+    
+    _test("TournamentCountsOption: only tournaments containing every match player are eligible") {
+        let a = Tournament(id: "x", participantIds: ["a", "b"], title: "X", gameIds: ["g1"], status: .ongoing, createdBy: "a")
+        let b = Tournament(id: "y", participantIds: ["a", "c"], title: "Y", gameIds: ["g1"], status: .ongoing, createdBy: "a")
+        try _assertEqual(TournamentCountsOption.eligible([a, b], matchParticipantIds: ["a", "b"]).map(\.id), ["x"])
+    }
 }

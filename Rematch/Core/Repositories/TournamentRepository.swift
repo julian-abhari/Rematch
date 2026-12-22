@@ -57,3 +57,19 @@ extension TournamentRepository {
             .filter { $0.gameIds.contains(gameId) && $0.participantIds.contains(uid) }
     }
 }
+
+/// Helpers for NewMatchSheet's "Counts toward <tournament>" row (see TournamentCountsToggle).
+enum TournamentCountsOption {
+    /// Ongoing tournaments that can take this match: `uid` plays in them, the game is in the list,
+    /// and every player of the match is a participant (a friend outside the tournament cannot count).
+    static func candidates(repository: TournamentRepository, gameId: String, uid: String,
+                           matchParticipantIds: [String]) async -> [Tournament] {
+        let ongoing = (try? await repository.activeTournaments(containing: gameId, for: uid)) ?? []
+        return eligible(ongoing, matchParticipantIds: matchParticipantIds)
+    }
+    
+    static func eligible(_ tournaments: [Tournament], matchParticipantIds: [String]) -> [Tournament] {
+        tournaments.filter { Set(matchParticipantIds).isSubset(of: Set($0.participantIds)) }
+    }
+}
+

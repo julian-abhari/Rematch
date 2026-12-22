@@ -9,10 +9,13 @@ import SwiftUI
 import Combine
 
 /// View model for friends feed section
+@MainActor
 final class FriendsFeedSectionViewModel: ObservableObject {
     @Published var entries: [FriendFeedEntry] = []
     @Published var isLoading: Bool = false
     @Published var errorMessage: String?
+    /// True once a load finished and the user has no friends (so the UI says "add a friend", not "no activity").
+    @Published private(set) var hasNoFriends = false
     
     private let fetchFriendsFeed: @Sendable ([String], String) async throws -> [Match]
     private let fetchUserName: @Sendable (String) async throws -> String
@@ -36,7 +39,7 @@ final class FriendsFeedSectionViewModel: ObservableObject {
         let users = environment.userRepository
         let matches = environment.matchRepository
         self.init(
-            fetchFriendsFeed: { _, uid in try await matches.getFriendsFeed(for: uid, limit: 30) },
+            fetchFriendsFeed: { _, uid in try await matches.getFriendsFeed(for: uid, limit: FriendsFeedSectionViewModel.fetchLimit) },
             fetchUserName: { try await users.getUser(uid: $0).displayName },
             fetchUserAvatar: { try await users.getUser(uid: $0).avatar },
             currentUserId: environment.authProvider.currentUserUid ?? ""
@@ -47,6 +50,11 @@ final class FriendsFeedSectionViewModel: ObservableObject {
             return me.friendIds
         }
     }
+    
+    /// The repository applies its limit BEFORE the client drops the user's own matches, so ask for
+    /// more than we show (a couple's friends' newest matches are mostly with the user) and cut after filtering.
+    nonisolated static let fetchLimit = 150
+    nonisolated static let displayLimit = 30
     
     private var friendIdsProvider: (() async -> [String])?
     private var lastFriendIds: [String] = []
@@ -59,6 +67,7 @@ final class FriendsFeedSectionViewModel: ObservableObject {
     
     func loadFeed(friendIds: [String]) async {
         lastFriendIds = friendIds
+        hasNoFriends = friendIds.isEmpty
         isLoading = true
         errorMessage = nil
         
@@ -69,7 +78,7 @@ final class FriendsFeedSectionViewModel: ObservableObject {
                 .filter { !friendSet.isDisjoint(with: $0.participantIds) }
             
             entries = try await FriendsFeedService.enrichFeedEntries(
-                matches: matches,
+                matches: Array(matches.prefix(Self.displayLimit)),
                 currentUserId: currentUserId,
                 userNames: fetchUserName,
                 userAvatars: fetchUserAvatar
@@ -107,8 +116,8 @@ struct FriendsFeedSection: View {
                 }
             } else if viewModel.entries.isEmpty {
                 EmptyStateView(
-                    title: "No friend activity",
-                    message: "Your friends haven't logged any matches yet"
+                    title: viewModel.hasNoFriends ? "No friends yet" : "No friend activity",
+                    message: viewModel.hasNoFriends ? "Add a friend to see their matches here" : "Your friends haven't logged any matches yet"
                 )
             } else {
                 // Show top 3-5 entries (no navigation for now - MatchDetail not implemented)
@@ -162,10 +171,13 @@ struct FriendsFeedSection: View {
 struct FriendsFeedCard: View {
     @StateObject private var viewModel: FriendsFeedSectionViewModel
     let reloadTrigger: Int
+    /// Called by the "Add a friend" button shown when the user has no friends yet.
+    var onAddFriend: (() -> Void)?
     
-    init(environment: AppEnvironment, reloadTrigger: Int = 0) {
+    init(environment: AppEnvironment, reloadTrigger: Int = 0, onAddFriend: (() -> Void)? = nil) {
         _viewModel = StateObject(wrappedValue: FriendsFeedSectionViewModel(environment: environment))
         self.reloadTrigger = reloadTrigger
+        self.onAddFriend = onAddFriend
     }
     
     var body: some View {
@@ -188,6 +200,15 @@ struct FriendsFeedCard: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
+            } else if viewModel.entries.isEmpty && viewModel.hasNoFriends {
+                Text("Add a friend to see their matches here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                if let onAddFriend {
+                    Button("Add a friend", action: onAddFriend)
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                }
             } else if viewModel.entries.isEmpty {
                 Text("No friend activity yet. When your friends log matches, they show up here.")
                     .font(.subheadline)
