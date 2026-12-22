@@ -2,330 +2,221 @@
 //  MatchDetailView.swift
 //  Rematch
 //
-//  Match detail view with result-based avatar expressions (M2)
+//  Match detail: hero result, participants, note, edit/delete (participants only)
 //
 
 import SwiftUI
 
 struct MatchDetailView: View {
     @Environment(\.dismiss) private var dismiss
-    let match: Match
-    
+    let environment: AppEnvironment
+    let friends: [User]  // used to resolve names/avatars; "me" is fetched separately
+
+    @State private var match: Match
+    @State private var me: User?
+    @State private var extraUsers: [User] = []
     @State private var showingEditSheet = false
     @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
     @State private var errorMessage: String?
-    
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Result-based avatar expressions
-                resultAvatarSection
-                
-                // Match info
-                matchInfoSection
-                
-                // Description
-                if let description = match.description {
-                    SectionView(title: "Note") {
-                        Text(description)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Game info
-                if let gameTitle = match.gameTitle {
-                    SectionView(title: "Game") {
-                        HStack {
-                            Text(gameTitle)
-                                .fontWeight(.medium)
-                            if match.mode == .coop {
-                                Text("Co-op")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.green.opacity(0.2))
-                                    .foregroundColor(.green)
-                                    .cornerRadius(6)
-                            } else {
-                                Text("Versus")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.blue.opacity(0.2))
-                                    .foregroundColor(.blue)
-                                    .cornerRadius(6)
-                            }
-                        }
-                    }
-                }
-                
-                // Scores (for versus mode)
-                if match.mode == .versus {
-                    scoresSection
-                }
-                
-                // Progress info (for co-op progress mode)
-                if match.mode == .coop && match.result.type == .progress {
-                    progressSection
-                }
-                
-                // Timestamp
-                SectionView(title: "When") {
-                    Text(formatDate(match.playedAt))
-                        .foregroundColor(.secondary)
-                }
-                
-                // Action buttons
-                HStack(spacing: 16) {
-                    Button("Edit") {
-                        showingEditSheet = true
-                    }
-                    .font(.headline)
-                    .foregroundColor(.accentColor)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Color.accentColor.opacity(0.1))
-                    .cornerRadius(12)
-                    
-                    Button("Delete", role: .destructive) {
-                        showingDeleteConfirm = true
-                    }
-                    .font(.headline)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 12)
-                    .background(Color.red)
-                    .cornerRadius(12)
-                }
-                
-                if let errorMessage = errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding()
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("Match Detail")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Done") {
-                    dismiss()
-                }
-            }
-        }
-        .sheet(isPresented: $showingEditSheet) {
-            // TODO: Edit match sheet (reuse NewMatchSheet with pre-filled data)
-            Text("Edit Match Sheet - TODO")
-        }
-        .confirmationDialog("Delete Match?", isPresented: $showingDeleteConfirm) {
-            Button("Delete", role: .destructive) {
-                Task { await deleteMatch() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This match will be permanently deleted.")
-        }
+
+    init(match: Match, environment: AppEnvironment, friends: [User]) {
+        _match = State(initialValue: match)
+        self.environment = environment
+        self.friends = friends
     }
-    
-    // MARK: - Result Avatar Section
-    
-    private var resultAvatarSection: some View {
-        VStack(spacing: 16) {
-            // Main result avatar (winner or both for co-op)
-            if match.mode == .versus {
-                HStack(spacing: 20) {
-                    if let winnerUids = match.result.winnerUids,
-                       winnerUids.contains(match.participantIds.first ?? "") {
-                        DinoAvatarView(config: AvatarConfig(), expression: .happy, size: 80)
-                    } else {
-                        DinoAvatarView(config: AvatarConfig(), expression: .sad, size: 80)
-                    }
-                    
-                    Text(resultDisplayName)
-                        .font(.title2)
-                        .fontWeight(.bold)
-                    
-                    if let loserUid = getLoserUid() {
-                        DinoAvatarView(config: AvatarConfig(), expression: .sad, size: 60)
-                    }
-                }
-            } else {
-                // Co-op mode
-                VStack(spacing: 12) {
-                    HStack(spacing: 20) {
-                        DinoAvatarView(config: AvatarConfig(), expression: coopAvatarExpression, size: 60)
-                        DinoAvatarView(config: AvatarConfig(), expression: coopAvatarExpression, size: 60)
-                    }
-                    
-                    Text(resultDisplayName)
-                        .font(.title2)
-                        .fontWeight(.bold)
-                }
-            }
-        }
-        .padding()
-        .background(resultBackgroundColor.opacity(0.2))
-        .cornerRadius(16)
+
+    private var myUid: String { environment.authProvider.currentUserUid ?? "" }
+    private var canEdit: Bool { match.participantIds.contains(myUid) }
+
+    private func user(_ uid: String) -> User? {
+        if uid == myUid, let me { return me }
+        return friends.first { $0.id == uid } ?? extraUsers.first { $0.id == uid }
     }
-    
-    // MARK: - Match Info Section
-    
-    private var matchInfoSection: some View {
-        SectionView(title: "Participants") {
-            ForEach(match.participants, id: \.uid) { participant in
-                HStack {
-                    DinoAvatarView(config: AvatarConfig(), size: 40)
-                    Text(participant.uid.prefix(8))
-                        .font(.subheadline)
-                    Spacer()
-                }
-            }
-        }
+    private func name(_ uid: String) -> String {
+        uid == myUid ? "You" : (user(uid)?.displayName ?? "Someone")
     }
-    
-    // MARK: - Scores Section
-    
-    private var scoresSection: some View {
-        SectionView(title: "Scores") {
-            ForEach(match.participants, id: \.uid) { participant in
-                HStack {
-                    DinoAvatarView(config: AvatarConfig(), size: 30)
-                    Text(participant.uid.prefix(8))
-                        .font(.subheadline)
-                    Spacer()
-                    if let score = participant.score {
-                        Text("\(Int(score))")
-                            .fontWeight(.bold)
-                    }
-                }
-            }
-        }
+    private func avatar(_ uid: String) -> AvatarConfig { user(uid)?.avatar ?? AvatarConfig() }
+    private func score(_ uid: String) -> Double? { match.participants.first { $0.uid == uid }?.score }
+
+    private var winnerUid: String? {
+        match.result.type == .win ? match.result.winnerUids?.first : nil
     }
-    
-    // MARK: - Progress Section
-    
-    private var progressSection: some View {
-        SectionView(title: "Progress") {
-            VStack(alignment: .leading, spacing: 8) {
-                if let percent = match.result.progressPercent {
-                    HStack {
-                        Text("Completion")
-                        Spacer()
-                        Text("\(percent)%")
-                            .fontWeight(.bold)
-                    }
-                    
-                    ProgressView(value: Double(percent), total: 100)
-                        .progressViewStyle(LinearProgressViewStyle(tint: .accentColor))
-                }
-                
-                if let label = match.result.progressLabel {
-                    Text(label)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-            }
-        }
-    }
-    
-    // MARK: - Helper Methods
-    
-    private var resultDisplayName: String {
+
+    private var headline: String {
         switch match.result.type {
         case .win:
-            if let winnerUids = match.result.winnerUids,
-               winnerUids.contains(match.participantIds.first ?? "") {
-                return "You Won!"
-            } else {
-                return "They Won"
-            }
-        case .draw:
-            return "It's a Draw!"
-        case .coopWin:
-            return "We Won!"
-        case .coopLoss:
-            return "We Lost"
-        case .progress:
-            return "Progress Made"
+            guard let w = winnerUid else { return "Win" }
+            return w == myUid ? "You won!" : "\(name(w)) won"
+        case .draw: return "Draw"
+        case .coopWin: return "We won!"
+        case .coopLoss: return "We lost"
+        case .progress: return match.result.progressLabel ?? "\(match.result.progressPercent ?? 0)% complete"
+        @unknown default: return "Match"
         }
     }
-    
-    private var resultBackgroundColor: Color {
-        switch match.result.type {
-        case .win, .coopWin:
-            return .green
-        case .draw:
-            return .orange
-        case .coopLoss:
-            return .red
-        case .progress:
-            return .blue
-        }
-    }
-    
-    private var coopAvatarExpression: DinoExpression {
-        switch match.result.type {
-        case .coopWin:
-            return .happy
-        case .coopLoss:
-            return .sad
-        case .progress:
-            return .determined
-        default:
-            return .happy
-        }
-    }
-    
-    private func getWinnerAvatar() -> String {
-        // Placeholder - in real app would get from participant
-        match.participantIds.first ?? ""
-    }
-    
-    private func getLoserUid() -> String? {
-        guard let winnerUids = match.result.winnerUids else { return nil }
-        return match.participantIds.first { !winnerUids.contains($0) }
-    }
-    
-    private func getLoserAvatar() -> String {
-        getLoserUid() ?? ""
-    }
-    
-    private func getParticipantAvatar(_ participant: Participant) -> String {
-        participant.uid
-    }
-    
-    private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: date)
-    }
-    
-    // MARK: - Delete
-    
-    private func deleteMatch() async {
-        // TODO: Implement delete via repository when environment is available
-        // For now, just dismiss as placeholder
-        dismiss()
-    }
-}
 
-// MARK: - Section View Helper
-
-struct SectionView<T: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> T
-    
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.headline)
-            
-            content()
+        ScrollView {
+            VStack(spacing: Spacing.xl.rawValue) {
+                hero
+                if let desc = match.description, !desc.isEmpty {
+                    infoCard(title: "Note", systemImage: "quote.bubble") { Text(desc) }
+                }
+                infoCard(title: "Game", systemImage: "gamecontroller") {
+                    HStack {
+                        Text(match.gameTitle ?? "Casual match")
+                        Text(match.mode == .coop ? "Co-op" : "Versus")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, Spacing.sm.rawValue).padding(.vertical, Spacing.xs.rawValue)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                    }
+                }
+                infoCard(title: "When", systemImage: "calendar") {
+                    Text(match.playedAt.formatted(date: .long, time: .shortened))
+                }
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                }
+            }
+            .padding(Spacing.lg.rawValue)
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Match")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if canEdit {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button { showingEditSheet = true } label: { Label("Edit", systemImage: "pencil") }
+                        Button(role: .destructive) { showingDeleteConfirm = true } label: { Label("Delete", systemImage: "trash") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Match actions")
+                }
+            }
+        }
+        .sheet(isPresented: $showingEditSheet, onDismiss: { Task { await reload() } }) {
+            NewMatchSheet(environment: environment, editing: match)
+        }
+        .confirmationDialog("Delete this match?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
+            Button("Delete Match", role: .destructive) { Task { await deleteMatch() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes it for everyone who played.")
+        }
+        .disabled(isDeleting)
+        .sensoryFeedback(.warning, trigger: isDeleting)
+        .task {
+            await resolveUsers()
+            #if DEBUG
+            if DebugLaunch.has("-autoDelete") {
+                try? await Task.sleep(for: .seconds(2))
+                await deleteMatch()
+            }
+            #endif
+        }
+    }
+
+    // MARK: Hero
+
+    private var hero: some View {
+        let ids = match.participantIds
+        let left = ids.first { $0 == myUid } ?? ids.first ?? ""
+        let right = ids.first { $0 != left } ?? ""
+        return VStack(spacing: Spacing.lg.rawValue) {
+            HStack(alignment: .center, spacing: Spacing.lg.rawValue) {
+                heroSide(left)
+                if match.mode == .versus, let a = score(left), let b = score(right) {
+                    Text("\(Int(a)) – \(Int(b))")
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .minimumScaleFactor(0.6)
+                        .accessibilityLabel("\(Int(a)) to \(Int(b))")
+                } else {
+                    Text("vs").font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                heroSide(right)
+            }
+            Text(headline)
+                .font(.title2.weight(.bold))
+            if match.result.type == .progress, let pct = match.result.progressPercent {
+                ProgressView(value: Double(pct), total: 100).padding(.horizontal, Spacing.xl.rawValue)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(Spacing.xl.rawValue)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.xl.rawValue, style: .continuous)
+                .fill(heroTint.opacity(0.18))
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    private var heroTint: Color {
+        switch match.result.type {
+        case .win: winnerUid == myUid ? .green : .red
+        case .coopWin: .green
+        case .coopLoss: .red
+        default: .accentColor
+        }
+    }
+
+    private func heroSide(_ uid: String) -> some View {
+        let expression: DinoExpression = {
+            switch match.result.type {
+            case .win: return uid == winnerUid ? .smug : .shocked
+            case .coopWin: return .happy
+            case .coopLoss: return .sad
+            default: return .neutral
+            }
+        }()
+        return VStack(spacing: Spacing.sm.rawValue) {
+            DinoAvatarView(config: avatar(uid), expression: expression, size: 72)
+            Text(name(uid)).font(.subheadline.weight(.medium)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func infoCard<C: View>(title: String, systemImage: String, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.sm.rawValue) {
+            Label(title, systemImage: systemImage)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+            content().font(.body)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.lg.rawValue)
+        .cardStyle()
+    }
+
+    // MARK: Data
+
+    private func resolveUsers() async {
+        me = try? await environment.userRepository.getUser(uid: myUid)
+        for uid in match.participantIds where uid != myUid && !friends.contains(where: { $0.id == uid }) {
+            if let u = try? await environment.userRepository.getUser(uid: uid) { extraUsers.append(u) }
+        }
+    }
+
+    private func reload() async {
+        if let fresh = try? await environment.matchRepository.getMatch(id: match.id) {
+            withAnimation(.snappy) { match = fresh }
+            NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+        }
+    }
+
+    private func deleteMatch() async {
+        guard canEdit, !isDeleting else { return }
+        isDeleting = true
+        do {
+            try await environment.matchRepository.deleteMatch(id: match.id)
+            NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+            dismiss()
+        } catch {
+            isDeleting = false
+            errorMessage = "Couldn't delete: \(error.localizedDescription)"
         }
     }
 }
@@ -333,30 +224,37 @@ struct SectionView<T: View>: View {
 // MARK: - Preview
 
 #Preview("Win") {
+    let friends: [User] = [
+        User(id: "user_raptor_001", displayName: "Raptor Player", userTag: "raptor#0001", avatar: AvatarConfig(), friendIds: []),
+        User(id: "user_tricera_002", displayName: "Tricera Friend", userTag: "tricera#0002", avatar: AvatarConfig(), friendIds: [])
+    ]
+    
     MatchDetailView(
         match: Match(
             id: "match1",
-            participantIds: ["user1", "user2"],
+            participantIds: ["user_raptor_001", "user_tricera_002"],
             participants: [
-                Participant(uid: "user1", score: 10),
-                Participant(uid: "user2", score: 5)
+                Participant(uid: "user_raptor_001", score: 10),
+                Participant(uid: "user_tricera_002", score: 5)
             ],
             gameId: "chess",
             gameTitle: "Chess",
             mode: .versus,
             result: MatchResult(
                 type: .win,
-                winnerUids: ["user1"],
+                winnerUids: ["user_raptor_001"],
                 progressPercent: nil,
                 progressLabel: nil
             ),
             description: "Total extinction!",
             media: [],
             playedAt: Date(),
-            createdBy: "user1",
+            createdBy: "user_raptor_001",
             createdAt: Date(),
             updatedAt: Date()
-        )
+        ),
+        environment: AppEnvironment(useInMemory: true),
+        friends: friends
     )
 }
 
@@ -364,10 +262,10 @@ struct SectionView<T: View>: View {
     MatchDetailView(
         match: Match(
             id: "match2",
-            participantIds: ["user1", "user2"],
+            participantIds: ["user_raptor_001", "user_tricera_002"],
             participants: [
-                Participant(uid: "user1", score: nil),
-                Participant(uid: "user2", score: nil)
+                Participant(uid: "user_raptor_001", score: nil),
+                Participant(uid: "user_tricera_002", score: nil)
             ],
             gameId: "portal2",
             gameTitle: "Portal 2",
@@ -381,9 +279,11 @@ struct SectionView<T: View>: View {
             description: nil,
             media: [],
             playedAt: Date(),
-            createdBy: "user1",
+            createdBy: "user_raptor_001",
             createdAt: Date(),
             updatedAt: Date()
-        )
+        ),
+        environment: AppEnvironment(useInMemory: true),
+        friends: []
     )
 }

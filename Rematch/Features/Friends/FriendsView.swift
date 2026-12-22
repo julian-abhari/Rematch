@@ -9,7 +9,10 @@ import SwiftUI
 
 struct FriendsView: View {
     let environment: AppEnvironment
-    @State private var selectedTab = FriendsTab.search
+    var embedded = false
+    @State private var selectedTab = FriendsTab.friends
+    @State private var errorMessage: String?
+    @State private var senders: [String: User] = [:]
     @State private var searchQuery = ""
     @State private var searchedUser: User?
     @State private var isSearching = false
@@ -20,9 +23,24 @@ struct FriendsView: View {
     @State private var isLoadingFriends = true
     
     var body: some View {
-        NavigationStack {
-            VStack {
-                TabView(selection: $selectedTab) {
+        OptionalNavigationStack(embedded: embedded) {
+            VStack(spacing: Spacing.md.rawValue) {
+                Picker("Section", selection: $selectedTab.animation(.snappy)) {
+                    Text("Friends").tag(FriendsTab.friends)
+                    Text(pendingRequests.isEmpty ? "Requests" : "Requests (\(pendingRequests.count))").tag(FriendsTab.requests)
+                    Text("Add").tag(FriendsTab.search)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Spacing.lg.rawValue)
+
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                        .padding(.horizontal, Spacing.lg.rawValue)
+                }
+
+                switch selectedTab {
+                case .search:
                     SearchTab(
                         searchQuery: $searchQuery,
                         searchedUser: $searchedUser,
@@ -31,32 +49,18 @@ struct FriendsView: View {
                         environment: environment,
                         onSearch: { await searchUser() }
                     )
-                    .tabItem {
-                        Label("Search", systemImage: "magnifyingglass")
-                    }
-                    
+                case .requests:
                     RequestsTab(
                         pendingRequests: pendingRequests,
-                        onAccept: { requestId in
-                            Task { await acceptRequest(requestId) }
-                        },
-                        onDecline: { requestId in
-                            Task { await declineRequest(requestId) }
-                        }
+                        senders: senders,
+                        onAccept: { id in Task { await acceptRequest(id) } },
+                        onDecline: { id in Task { await declineRequest(id) } }
                     )
-                    .tabItem {
-                        Label("Requests", systemImage: "person.badge.clock")
-                    }
-                    
-                    FriendsListTab(
-                        friendsList: friendsList,
-                        isLoading: isLoadingFriends
-                    )
-                    .tabItem {
-                        Label("Friends", systemImage: "person.2")
-                    }
+                case .friends:
+                    FriendsListTab(friendsList: friendsList, isLoading: isLoadingFriends)
                 }
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("Friends")
             .onAppear {
                 loadFriendsData()
@@ -87,11 +91,11 @@ struct FriendsView: View {
         do {
             try await environment.friendRepository.acceptFriendRequest(requestId: requestId)
             // Refresh pending requests
-            if let uid = environment.authProvider.currentUserUid {
-                pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
-            }
+            Haptics.success()
+            await refreshAll()
         } catch {
-            print("Error accepting friend request: \(error)")
+            Haptics.error()
+            errorMessage = "Couldn't accept request: \(error.localizedDescription)"
         }
     }
     
@@ -99,42 +103,43 @@ struct FriendsView: View {
         do {
             try await environment.friendRepository.declineFriendRequest(requestId: requestId)
             // Refresh pending requests
-            if let uid = environment.authProvider.currentUserUid {
-                pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
-            }
+            await refreshAll()
         } catch {
-            print("Error declining friend request: \(error)")
+            errorMessage = "Couldn't decline request: \(error.localizedDescription)"
         }
     }
     
     private func loadFriendsData() {
-        guard let uid = environment.authProvider.currentUserUid else { return }
-        
-        isLoadingFriends = true
-        
         Task {
-            // Mirror friend requests first (sync accepted requests where we were the requester)
-            do {
-                try await environment.friendRepository.mirrorFriendRequests(uid: uid)
-            } catch {
-                print("Error mirroring friend requests: \(error)")
+            await refreshAll()
+            #if DEBUG
+            if let tab = DebugLaunch.value(after: "-friendsTab") {
+                selectedTab = tab == "requests" ? .requests : (tab == "add" ? .search : .friends)
             }
-            
-            // Load pending requests
-            do {
-                pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
-            } catch {
-                print("Error loading pending requests: \(error)")
+            if DebugLaunch.has("-autoAccept"), let req = pendingRequests.first {
+                try? await Task.sleep(for: .seconds(2))
+                await acceptRequest(req.id)
+                selectedTab = .friends
             }
-            
-            // Load friends list
-            do {
-                friendsList = try await environment.friendRepository.getFriends(uid: uid)
-            } catch {
-                print("Error loading friends: \(error)")
-            }
-            
-            isLoadingFriends = false
+            #endif
+        }
+    }
+
+    private func refreshAll() async {
+        guard let uid = environment.authProvider.currentUserUid else { return }
+        errorMessage = nil
+        isLoadingFriends = true
+        defer { isLoadingFriends = false }
+        // Sync accepted requests where we were the requester (best effort)
+        try? await environment.friendRepository.mirrorFriendRequests(uid: uid)
+        do {
+            pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
+            friendsList = try await environment.friendRepository.getFriends(uid: uid)
+        } catch {
+            errorMessage = "Couldn't load friends: \(error.localizedDescription)"
+        }
+        for req in pendingRequests where senders[req.fromUid] == nil {
+            senders[req.fromUid] = try? await environment.userRepository.getUser(uid: req.fromUid)
         }
     }
 }
@@ -285,6 +290,7 @@ struct SearchResultCard: View {
 
 struct RequestsTab: View {
     let pendingRequests: [FriendRequest]
+    let senders: [String: User]
     let onAccept: (String) -> Void
     let onDecline: (String) -> Void
     
@@ -298,13 +304,14 @@ struct RequestsTab: View {
                     onAction: nil
                 )
             } else {
-                ForEach(pendingRequests, id: \.id) { request in
-                    FriendRequestCard(request: request, onAccept: {
+                LazyVStack(spacing: Spacing.md.rawValue) { ForEach(pendingRequests, id: \.id) { request in
+                    FriendRequestCard(request: request, senderName: senders[request.fromUid]?.displayName ?? "Someone", onAccept: {
                         onAccept(request.id)
                     }, onDecline: {
                         onDecline(request.id)
                     })
-                }
+                } }
+                .padding(.horizontal, Spacing.lg.rawValue)
             }
         }
     }
@@ -314,6 +321,7 @@ struct RequestsTab: View {
 
 struct FriendRequestCard: View {
     let request: FriendRequest
+    let senderName: String
     let onAccept: () -> Void
     let onDecline: () -> Void
     
@@ -322,7 +330,7 @@ struct FriendRequestCard: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Friend request from \(request.fromUid)")
+                Text("\(senderName) wants to be friends")
                     .font(.subheadline)
                 
                 Text("Requested \(formatDate(request.createdAt))")
@@ -384,9 +392,12 @@ struct FriendsListTab: View {
                     onAction: nil
                 )
             } else {
-                ForEach(friendsList, id: \.id) { friend in
-                    FriendCard(friend: friend)
+                LazyVStack(spacing: Spacing.md.rawValue) {
+                    ForEach(friendsList, id: \.id) { friend in
+                        FriendCard(friend: friend)
+                    }
                 }
+                .padding(.horizontal, Spacing.lg.rawValue)
             }
         }
     }

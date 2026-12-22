@@ -40,6 +40,7 @@ enum DinoExpression: String, Codable, CaseIterable {
     case sad
     case determined
     case sleepy
+    case neutral
     
     var displayName: String {
         switch self {
@@ -49,6 +50,7 @@ enum DinoExpression: String, Codable, CaseIterable {
         case .sad: "Sad"
         case .determined: "Determined"
         case .sleepy: "Sleepy"
+        case .neutral: "Neutral"
         }
     }
 }

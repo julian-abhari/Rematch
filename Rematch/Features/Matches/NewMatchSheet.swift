@@ -2,7 +2,8 @@
 //  NewMatchSheet.swift
 //  Rematch
 //
-//  New Match sheet for creating matches (M2)
+//  New Match sheet: create (or edit) a match. Optional prefill params are used by
+//  Games (selectedGameId/Title) and Tournaments (tournamentId/Round) entry points.
 //
 
 import SwiftUI
@@ -11,337 +12,451 @@ import Foundation
 struct NewMatchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let environment: AppEnvironment
-    
-    @State private var selectedFriend: User?
+    let editingMatch: Match?
+    private let prefillTournamentId: String?
+    private let prefillTournamentRound: Int?
+    private let prefillOpponentId: String?
+
+    private var myUid: String { environment.authProvider.currentUserUid ?? "" }
+
+    @State private var me: User?
+    @State private var friends: [User] = []
+    @State private var games: [Game] = []
+    @State private var isLoading = true
+    @State private var selectedFriendId: String?
     @State private var mode: GameMode = .versus
     @State private var resultType: MatchResult.Kind = .win
-    @State private var winnerUids: [String] = []
-    @State private var progressPercent: Int = 50
-    @State private var progressLabel: String = ""
-    @State private var scoreMe: Double = 0
-    @State private var scoreFriend: Double = 0
-    @State private var descriptionText: String = ""
-    @State private var playedAt: Date = Date()
-    
-    // Placeholders for Agent 2/3 features
-    @State private var showGamePicker = false
-    @State private var selectedGameId: String? = nil
-    @State private var selectedGameTitle: String? = nil
-    @State private var showMediaPicker = false
-    @State private var mediaPaths: [String] = []
-    @State private var showTournamentToggle = false
-    @State private var selectedTournamentId: String? = nil
-    
-    @State private var friends: [User] = []
-    @State private var isLoadingFriends = true
+    @State private var winnerUid: String?
+    @State private var progressPercent: Double = 50
+    @State private var progressLabel = ""
+    @State private var useScores = false
+    @State private var scoreMe = 0
+    @State private var scoreFriend = 0
+    @State private var descriptionText = ""
+    @State private var playedAt = Date()
+    @State private var selectedGameId: String?
+    @State private var selectedGameTitle: String?
     @State private var errorMessage: String?
-    
+    @State private var showNewGameAlert = false
+    @State private var newGameTitle = ""
+    @State private var isSaving = false
+    @State private var savedCount = 0
+
+    init(
+        environment: AppEnvironment,
+        editing match: Match? = nil,
+        selectedGameId: String? = nil,
+        selectedGameTitle: String? = nil,
+        tournamentId: String? = nil,
+        tournamentRound: Int? = nil,
+        opponentId: String? = nil
+    ) {
+        self.environment = environment
+        self.editingMatch = match
+        self.prefillTournamentId = tournamentId
+        self.prefillTournamentRound = tournamentRound
+        self.prefillOpponentId = opponentId
+        _selectedGameId = State(initialValue: match?.gameId ?? selectedGameId)
+        _selectedGameTitle = State(initialValue: match?.gameTitle ?? selectedGameTitle)
+    }
+
+    private var selectedFriend: User? { friends.first { $0.id == selectedFriendId } }
+    private var hasGame: Bool { editingMatch != nil || selectedGameTitle != nil }
+    private var canSave: Bool { selectedFriend != nil && hasGame && !isSaving }
+
     var body: some View {
         NavigationStack {
             Form {
-                // Participants Section
-                Section("Participants") {
-                    Text("Me").fontWeight(.medium)
-                    
-                    if let friend = selectedFriend {
-                        HStack {
-                            DinoAvatarView(config: friend.avatar, size: 30)
-                            Text(friend.displayName)
-                        }
-                    } else {
-                        Button("Select Friend") {
-                            // TODO: Navigate to friend picker sheet
-                        }
-                        .foregroundColor(.accentColor)
-                    }
-                }
-                
-                // Game Section (Agent 2 placeholder)
-                Section("Game") {
-                    if let title = selectedGameTitle {
-                        HStack {
-                            Text(title)
-                                .fontWeight(.medium)
-                            Spacer()
-                            Button("Change") {
-                                showGamePicker = true
-                            }
-                            .foregroundColor(.accentColor)
-                        }
-                    } else {
-                        Button("Select Game") {
-                            showGamePicker = true
-                        }
-                        .foregroundColor(.accentColor)
-                    }
-                    
-                    // TODO(integration): GamePicker from Agent 2
-                    if showGamePicker {
-                        Text("// TODO(integration): GamePicker sheet")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Mode Section
-                Section("Mode") {
-                    Picker("Game Mode", selection: $mode) {
-                        Text("Versus").tag(GameMode.versus)
-                        Text("Co-op").tag(GameMode.coop)
-                    }
-                }
-                
-                // Result Section
-                Section("Result") {
-                    if mode == .versus {
-                        Picker("Outcome", selection: $resultType) {
-                            Text("Win").tag(MatchResult.Kind.win)
-                            Text("Draw").tag(MatchResult.Kind.draw)
-                        }
-                        
-                        if resultType == .win {
-                            Picker("Winner", selection: Binding(
-                                get: { winnerUids.first ?? "me" },
-                                set: { winnerUids = [$0] }
-                            )) {
-                                Text("You").tag("me")
-                                if let friend = selectedFriend {
-                                    Text(friend.displayName).tag("friend")
-                                }
-                            }
-                        }
-                    } else {
-                        // Co-op mode
-                        Picker("Outcome", selection: $resultType) {
-                            Text("We Won").tag(MatchResult.Kind.coopWin)
-                            Text("We Lost").tag(MatchResult.Kind.coopLoss)
-                            Text("Progress").tag(MatchResult.Kind.progress)
-                        }
-                        
-                        if resultType == .progress {
-                            VStack(alignment: .leading) {
-                                HStack {
-                                    Text("Progress: \(progressPercent)%")
-                                    Spacer()
-                                }
-                                Slider(value: Binding(
-                                    get: { Double(progressPercent) },
-                                    set: { progressPercent = Int($0) }
-                                ), in: 0...100)
-                                
-                                TextField("Progress label (e.g., Chapter 5 of 14)", text: $progressLabel)
-                                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                            }
-                        }
-                    }
-                }
-                
-                // Scores Section (for versus mode)
-                if mode == .versus {
-                    Section("Scores") {
-                        HStack {
-                            Text("Your score")
-                            Spacer()
-                            TextField("0", value: $scoreMe, format: .number)
-                                .frame(width: 80)
-                        }
-                        
-                        if let friend = selectedFriend {
-                            HStack {
-                                Text("\(friend.displayName)'s score")
-                                Spacer()
-                                TextField("0", value: $scoreFriend, format: .number)
-                                    .frame(width: 80)
-                            }
-                        }
-                    }
-                }
-                
-                // Description Section
-                Section("Description") {
-                    TextField("Add a note (e.g., 'total extinction')", text: $descriptionText)
-                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                }
-                
-                // Date Section
-                Section("Date Played") {
-                    DatePicker("Played at", selection: $playedAt, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
-                }
-                
-                // Media Section (Agent 2 placeholder)
-                Section("Media") {
-                    Button("Add Photo/Video") {
-                        showMediaPicker = true
-                    }
-                    .foregroundColor(.accentColor)
-                    
-                    if !mediaPaths.isEmpty {
-                        Text("Attached: \(mediaPaths.count) item(s)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    
-                    // TODO(integration): MediaPicker from Agent 2
-                    if showMediaPicker {
-                        Text("// TODO(integration): MediaPicker sheet")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Tournament Section (Agent 3 placeholder)
-                Section("Tournament") {
-                    Toggle("Record as part of tournament", isOn: $showTournamentToggle)
-                    
-                    if showTournamentToggle {
-                        Button("Select Tournament") {
-                            // TODO: Navigate to tournament picker
-                        }
-                        .foregroundColor(.accentColor)
-                        
-                        // TODO(integration): Tournament toggle from Agent 3
-                        Text("// TODO(integration): Tournament selection")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Save Button
-                Section {
-                    Button("Save Match") {
-                        Task { await saveMatch() }
-                    }
-                    .disabled(selectedFriend == nil)
-                }
-                
-                if let errorMessage = errorMessage {
+                opponentSection
+                gameSection
+                modeSection
+                resultSection
+                if mode == .versus && selectedFriend != nil { scoreSection }
+                detailsSection
+                if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundColor(.red)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
                     }
                 }
             }
-            .navigationTitle("New Match")
+            .navigationTitle(editingMatch == nil ? "New Match" : "Edit Match")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
             }
-            .onAppear {
-                loadFriends()
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    Task { await saveMatch() }
+                } label: {
+                    if isSaving { ProgressView() } else { Text(editingMatch == nil ? "Save Match" : "Update Match") }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.horizontal, Spacing.lg.rawValue)
+                .padding(.vertical, Spacing.sm.rawValue)
+                .disabled(!canSave)
+                .background(.bar)
+                .accessibilityHint(selectedFriend == nil ? "Pick an opponent first" : "")
+            }
+            .sensoryFeedback(.success, trigger: savedCount)
+            .alert("New game", isPresented: $showNewGameAlert) {
+                TextField("Game title", text: $newGameTitle)
+                Button("Add") { Task { await addNewGame() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("It will be added to your games.")
+            }
+            .task {
+                await load()
+                #if DEBUG
+                if DebugLaunch.has("-autoSave") {
+                    try? await Task.sleep(for: .seconds(2))
+                    await saveMatch()
+                }
+                #endif
+            }
+            .onChange(of: mode) { _, newMode in
+                withAnimation(.snappy) {
+                    resultType = newMode == .versus ? .win : .coopWin
+                    if newMode == .versus && winnerUid == nil { winnerUid = myUid }
+                }
             }
         }
     }
-    
-    // MARK: - Data Loading
-    
-    private func loadFriends() {
-        isLoadingFriends = true
-        errorMessage = nil
-        
-        Task {
-            guard let myUid = environment.authProvider.currentUserUid else {
-                errorMessage = "Not signed in"
-                isLoadingFriends = false
-                return
-            }
-            
-            do {
-                let user = try await environment.userRepository.getUser(uid: myUid)
-                let friendUids = user.friendIds.filter { $0 != myUid }
-                
-                var friendList: [User] = []
-                for uid in friendUids {
-                    if let friend = try? await environment.userRepository.getUser(uid: uid) {
-                        friendList.append(friend)
+
+    // MARK: Sections
+
+    private var opponentSection: some View {
+        Section("Who did you play?") {
+            if isLoading {
+                HStack { ProgressView(); Text("Loading friends…").foregroundStyle(.secondary) }
+            } else if friends.isEmpty {
+                ContentUnavailableView("No friends yet", systemImage: "person.2", description: Text("Add a friend from Me > Friends to log a match."))
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Spacing.md.rawValue) {
+                        ForEach(friends) { friend in
+                            FriendChip(friend: friend, isSelected: selectedFriendId == friend.id) {
+                                withAnimation(.snappy) { selectedFriendId = friend.id }
+                                Haptics.selection()
+                            }
+                        }
                     }
+                    .padding(.vertical, Spacing.xs.rawValue)
                 }
-                
-                friends = friendList
-            } catch {
-                errorMessage = "Failed to load friends"
             }
-            
-            isLoadingFriends = false
         }
     }
-    
-    // MARK: - Save
-    
+
+    private var gameSection: some View {
+        Section("Game") {
+            Menu {
+                ForEach(games) { game in
+                    Button(game.title) { selectedGameId = game.id; selectedGameTitle = game.title; Haptics.selection() }
+                }
+                Divider()
+                Button { newGameTitle = ""; showNewGameAlert = true } label: {
+                    Label("Add new game…", systemImage: "plus")
+                }
+            } label: {
+                HStack {
+                    Label(selectedGameTitle ?? "Choose a game", systemImage: "gamecontroller")
+                        .foregroundStyle(selectedGameTitle == nil ? Color.secondary : Color.accentColor)
+                    Spacer()
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+            }
+        }
+    }
+
+    private var modeSection: some View {
+        Section {
+            Picker("Mode", selection: $mode) {
+                Text("Versus").tag(GameMode.versus)
+                Text("Co-op").tag(GameMode.coop)
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    @ViewBuilder
+    private var resultSection: some View {
+        Section("Result") {
+            if mode == .versus {
+                Picker("Outcome", selection: $resultType) {
+                    Text("Win").tag(MatchResult.Kind.win)
+                    Text("Draw").tag(MatchResult.Kind.draw)
+                }
+                .pickerStyle(.segmented)
+
+                if resultType == .win {
+                    if let friend = selectedFriend {
+                        Text("Who won?").font(.subheadline).foregroundStyle(.secondary)
+                        HStack(spacing: Spacing.xl.rawValue) {
+                            winnerButton(uid: myUid, name: "You", avatar: me?.avatar ?? AvatarConfig())
+                            winnerButton(uid: friend.id, name: friend.displayName, avatar: friend.avatar)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        Text("Pick an opponent to choose the winner.").foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Picker("Outcome", selection: $resultType) {
+                    Text("We won").tag(MatchResult.Kind.coopWin)
+                    Text("We lost").tag(MatchResult.Kind.coopLoss)
+                    Text("Progress").tag(MatchResult.Kind.progress)
+                }
+                .pickerStyle(.segmented)
+
+                if resultType == .progress {
+                    VStack(alignment: .leading, spacing: Spacing.sm.rawValue) {
+                        Text("Progress: \(Int(progressPercent))%")
+                            .contentTransition(.numericText())
+                        Slider(value: $progressPercent, in: 0...100, step: 1)
+                            .accessibilityLabel("Progress percent")
+                        TextField("Label (e.g. Chapter 5 of 14)", text: $progressLabel)
+                    }
+                }
+            }
+        }
+    }
+
+    private func winnerButton(uid: String, name: String, avatar: AvatarConfig) -> some View {
+        let isWinner = winnerUid == uid
+        return Button {
+            withAnimation(.snappy) { winnerUid = uid }
+            Haptics.impact()
+        } label: {
+            VStack(spacing: Spacing.sm.rawValue) {
+                DinoAvatarView(config: avatar, expression: isWinner ? .smug : .shocked, size: 64)
+                Text(name).font(.subheadline.weight(.medium)).lineLimit(1)
+                Image(systemName: isWinner ? "crown.fill" : "crown")
+                    .foregroundStyle(isWinner ? Color.yellow : Color.secondary)
+                    .symbolEffect(.bounce, value: isWinner)
+            }
+            .padding(Spacing.md.rawValue)
+            .frame(minWidth: 96, minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: Radius.lg.rawValue, style: .continuous)
+                    .fill(isWinner ? Color.accentColor.opacity(0.18) : Color(.tertiarySystemFill))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.lg.rawValue, style: .continuous)
+                    .strokeBorder(isWinner ? Color.accentColor : .clear, lineWidth: 2)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name) won")
+        .accessibilityAddTraits(isWinner ? [.isSelected] : [])
+    }
+
+    private var scoreSection: some View {
+        Section {
+            Toggle("Add score", isOn: $useScores.animation(.snappy))
+            if useScores {
+                Stepper("You: \(scoreMe)", value: $scoreMe, in: 0...999)
+                Stepper("\(selectedFriend?.displayName ?? "Friend"): \(scoreFriend)", value: $scoreFriend, in: 0...999)
+            }
+        }
+    }
+
+    private var detailsSection: some View {
+        Section("Details") {
+            TextField("Add a note (e.g. total extinction)", text: $descriptionText)
+            DatePicker("Played", selection: $playedAt, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
+        }
+    }
+
+    // MARK: Data
+
+    private func load() async {
+        isLoading = true
+        guard !myUid.isEmpty else { errorMessage = "Not signed in"; isLoading = false; return }
+        me = try? await environment.userRepository.getUser(uid: myUid)
+        do {
+            friends = try await environment.friendRepository.getFriends(uid: myUid)
+        } catch {
+            errorMessage = "Couldn't load friends: \(error.localizedDescription)"
+        }
+        // My Games = library + games from my matches
+        games = (try? await environment.gameRepository.getMyGames(uid: myUid, matchRepository: environment.matchRepository)) ?? []
+        if games.isEmpty {
+            games = (try? await environment.gameRepository.getLibraryGames(uid: myUid)) ?? []
+        }
+
+        if let m = editingMatch {
+            selectedFriendId = m.participantIds.first { $0 != myUid }
+            mode = m.mode
+            resultType = m.result.type
+            winnerUid = m.result.winnerUids?.first
+            progressPercent = Double(m.result.progressPercent ?? 50)
+            progressLabel = m.result.progressLabel ?? ""
+            descriptionText = m.description ?? ""
+            playedAt = m.playedAt
+            if m.participants.contains(where: { $0.score != nil }) {
+                useScores = true
+                scoreMe = Int(m.participants.first { $0.uid == myUid }?.score ?? 0)
+                scoreFriend = Int(m.participants.first { $0.uid != myUid }?.score ?? 0)
+            }
+            // Make sure an opponent who isn't (any longer) a friend still shows
+            if let fid = selectedFriendId, !friends.contains(where: { $0.id == fid }),
+               let u = try? await environment.userRepository.getUser(uid: fid) {
+                friends.append(u)
+            }
+        } else {
+            // Default to the most recent rival, else the first friend
+            let recent = (try? await environment.matchRepository.getMatches(for: myUid)) ?? []
+            // Always have a game: prefill > last played > first in library
+            if selectedGameTitle == nil {
+                if let last = recent.sorted(by: { $0.playedAt > $1.playedAt }).first(where: { $0.gameTitle != nil }) {
+                    selectedGameId = last.gameId
+                    selectedGameTitle = last.gameTitle
+                } else if let first = games.first {
+                    selectedGameId = first.id
+                    selectedGameTitle = first.title
+                }
+            }
+            let rivalId = recent
+                .filter { $0.participantIds.count == 2 }
+                .sorted { $0.playedAt > $1.playedAt }
+                .compactMap { m in m.participantIds.first { $0 != myUid } }
+                .first { id in friends.contains { $0.id == id } }
+            selectedFriendId = prefillOpponentId.flatMap { id in friends.contains { $0.id == id } ? id : nil } ?? rivalId ?? friends.first?.id
+            winnerUid = myUid
+        }
+        isLoading = false
+    }
+
+    private func addNewGame() async {
+        let title = newGameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        do {
+            let game = try await environment.gameRepository.getOrCreateGame(
+                title: title, kind: .video, mode: mode, createdBy: myUid)
+            try? await environment.gameRepository.addToLibrary(uid: myUid, gameId: game.id)
+            if !games.contains(where: { $0.id == game.id }) { games.append(game) }
+            withAnimation(.snappy) { selectedGameId = game.id; selectedGameTitle = game.title }
+            Haptics.selection()
+        } catch {
+            errorMessage = "Couldn't add game: \(error.localizedDescription)"
+        }
+    }
+
     private func saveMatch() async {
-        guard let myUid = environment.authProvider.currentUserUid,
-              let friend = selectedFriend else {
-            errorMessage = "Please select a friend"
+        guard !isSaving else { return }
+        guard let friend = selectedFriend, !myUid.isEmpty else {
+            errorMessage = "Please select who you played."
             return
         }
-        
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
         let participantIds = [myUid, friend.id]
-        
-        // Build participants with scores
-        var participants: [Participant] = []
-        if mode == .versus {
-            participants.append(Participant(uid: myUid, score: scoreMe))
-            participants.append(Participant(uid: friend.id, score: scoreFriend))
-        } else {
-            // Co-op - scores optional
-            participants.append(Participant(uid: myUid, score: nil))
-            participants.append(Participant(uid: friend.id, score: nil))
+        let participants: [Participant] = (mode == .versus && useScores)
+            ? [Participant(uid: myUid, score: Double(scoreMe)), Participant(uid: friend.id, score: Double(scoreFriend))]
+            : [Participant(uid: myUid, score: nil), Participant(uid: friend.id, score: nil)]
+
+        var winners: [String]?
+        switch resultType {
+        case .win: winners = [winnerUid == friend.id ? friend.id : myUid]
+        case .coopWin, .coopLoss: winners = participantIds
+        default: winners = nil
         }
-        
-        // Build winnerUids based on result
-        var winnerUids: [String]? = nil
-        if mode == .versus {
-            if resultType == .win && !self.winnerUids.isEmpty {
-                winnerUids = self.winnerUids
-            } else if resultType == .win {
-                winnerUids = ["me"] // Default to me if not specified
-            }
-        } else {
-            if resultType == .coopWin || resultType == .coopLoss {
-                winnerUids = participantIds // Both players for co-op results
-            }
-        }
-        
-        let matchResult = MatchResult(
+        let isProgress = mode == .coop && resultType == .progress
+        let result = MatchResult(
             type: resultType,
-            winnerUids: winnerUids,
-            progressPercent: mode == .coop && resultType == .progress ? progressPercent : nil,
-            progressLabel: mode == .coop && resultType == .progress ? progressLabel : nil
+            winnerUids: winners,
+            progressPercent: isProgress ? Int(progressPercent) : nil,
+            progressLabel: isProgress && !progressLabel.isEmpty ? progressLabel : nil
         )
-        
-        let newMatch = Match(
-            id: "", // Will be set by Firestore
-            participantIds: participantIds,
-            participants: participants,
-            gameId: selectedGameId,
-            gameTitle: selectedGameTitle,
-            mode: mode,
-            result: matchResult,
-            description: descriptionText.isEmpty ? nil : descriptionText,
-            media: [], // TODO: Add media paths when Agent 2 delivers MediaPicker
-            tournamentId: selectedTournamentId, // TODO(integration): Tournament from Agent 3
-            tournamentRound: nil,
-            playedAt: playedAt,
-            createdBy: myUid,
-            createdAt: Date(),
-            updatedAt: Date()
-        )
-        
+        let note = descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = Date()
+
         do {
-            // TODO(integration): tournament transaction - when Agent 3 delivers, wrap match creation
-            // in a Firestore transaction that updates tournament standings and participant stats
-            try await environment.matchRepository.createMatch(newMatch)
+            if var existing = editingMatch {
+                existing.participantIds = participantIds
+                existing.participants = participants
+                existing.gameId = selectedGameId
+                existing.gameTitle = selectedGameTitle
+                existing.mode = mode
+                existing.result = result
+                existing.description = note.isEmpty ? nil : note
+                existing.playedAt = playedAt
+                existing.updatedAt = now
+                try await environment.matchRepository.updateMatch(existing)
+            } else {
+                let match = Match(
+                    id: "", // repository assigns an auto id
+                    participantIds: participantIds,
+                    participants: participants,
+                    gameId: selectedGameId,
+                    gameTitle: selectedGameTitle,
+                    mode: mode,
+                    result: result,
+                    description: note.isEmpty ? nil : note,
+                    media: [],
+                    tournamentId: prefillTournamentId,
+                    tournamentRound: prefillTournamentRound,
+                    playedAt: playedAt,
+                    createdBy: myUid,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                try await environment.matchRepository.createMatch(match)
+            }
+            savedCount += 1
+            NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+            try? await Task.sleep(for: .milliseconds(250))
             dismiss()
         } catch {
-            errorMessage = "Failed to save match: \(error.localizedDescription)"
+            Haptics.error()
+            errorMessage = "Couldn't save: \(error.localizedDescription)"
         }
     }
 }
 
-// MARK: - Preview
+extension Notification.Name {
+    /// Posted after a match is created, edited or deleted so lists can reload.
+    static let matchesDidChange = Notification.Name("matchesDidChange")
+}
+
+// MARK: - Friend Chip Component
+
+/// Horizontal avatar chip for friend selection
+struct FriendChip: View {
+    let friend: User
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: Spacing.xs.rawValue) {
+                DinoAvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 52)
+                Text(friend.displayName)
+                    .font(.caption.weight(isSelected ? .bold : .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, Spacing.md.rawValue)
+            .padding(.vertical, Spacing.sm.rawValue)
+            .frame(minWidth: 64, minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill))
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(friend.displayName)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
 
 #Preview {
     NewMatchSheet(environment: AppEnvironment(useInMemory: true))

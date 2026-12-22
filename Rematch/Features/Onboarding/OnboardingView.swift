@@ -11,10 +11,16 @@ import AuthenticationServices
 import Observation
 
 struct OnboardingView: View {
-    @State private var step = OnboardingStep.welcome
+    @State private var step: OnboardingStep
     @ObservedObject var environment: AppEnvironment
     @State private var avatarConfig: AvatarConfig = AvatarConfig()
     @State private var showHome = false
+
+    init(environment: AppEnvironment) {
+        self.environment = environment
+        // Signed in but profile incomplete -> resume at the avatar step
+        _step = State(initialValue: environment.isSignedIn ? .avatar : .welcome)
+    }
     
     var body: some View {
         NavigationStack {
@@ -35,8 +41,8 @@ struct OnboardingView: View {
         }
         .onChange(of: showHome) { _, newValue in
             if newValue {
-                // This will trigger RootView to show TabNavigationView
-                step = .welcome
+                // Flips RootView to TabNavigationView
+                environment.needsOnboarding = false
             }
         }
     }
@@ -197,6 +203,7 @@ struct AuthView: View {
             }
             
             // Proceed to avatar step
+            environment.refreshAuth()
             step = .avatar
             
         } catch let authError as AuthError {
@@ -284,6 +291,7 @@ struct AuthView: View {
                 }
                 
                 // Proceed to avatar step (Apple only sends fullName on first sign-in)
+                environment.refreshAuth()
                 step = .avatar
                 
             } catch let authError as AuthError {

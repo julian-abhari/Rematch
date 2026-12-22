@@ -143,6 +143,7 @@ enum AuthError: LocalizedError {
     case userNotFound
     case operationNotAllowed
     case networkError
+    case requiresRecentLogin
     case notImplemented(String)
     case unknown(Error)
     
@@ -155,6 +156,7 @@ enum AuthError: LocalizedError {
         case .userNotFound: "No account found for this email. Create an account first."
         case .operationNotAllowed: "Sign-in is currently disabled. Please try again later."
         case .networkError: "Network error. Please check your connection and try again."
+        case .requiresRecentLogin: "For security, please sign out and sign back in, then try again."
         case .notImplemented(let message): message
         case .unknown(let error): "An unknown error occurred: \(error.localizedDescription)"
         }

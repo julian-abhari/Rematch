@@ -30,7 +30,7 @@ enum FriendRequestError: LocalizedError {
 /// In-memory friend repository with realistic seed data
 final class InMemoryFriendRepository: FriendRepository {
     private var friendRequests: [String: FriendRequest] = [:]
-    private var friendships: Set<String> = [] // Set of "uid1_uid2" sorted pairs
+    private var friendships: Set<String> = [] // Set of "uid1|uid2" sorted pairs
     private var users: [String: User] = [:] // User tag -> User mapping
     
     init() {
@@ -69,16 +69,36 @@ final class InMemoryFriendRepository: FriendRepository {
             createdAt: Date()
         )
         
+        let dana = User(
+            id: "user_ptero_004",
+            displayName: "Dana",
+            userTag: "dana",
+            avatar: AvatarConfig(species: .pterodactyl, outfit: "party hat", expression: .happy, colorway: "purple"),
+            friendIds: [],
+            onboardingComplete: true,
+            createdAt: Date()
+        )
+        users["dana"] = dana
+        // Seed one pending request (Dana -> Alice) so the accept flow is demoable
+        friendRequests["user_ptero_004_user_raptor_001"] = FriendRequest(
+            id: "user_ptero_004_user_raptor_001",
+            fromUid: "user_ptero_004",
+            toUid: "user_raptor_001",
+            status: .pending,
+            createdAt: Date().addingTimeInterval(-3600)
+        )
+
         users["alice"] = alice
         users["bob"] = bob
         users["charlie"] = charlie
         
         // Pre-seed friendship between alice and bob
         friendships.insert(sortFriendship(["user_raptor_001", "user_tricera_002"]))
+        friendships.insert(sortFriendship(["user_raptor_001", "user_trex_003"]))
     }
     
     private func sortFriendship(_ uids: [String]) -> String {
-        uids.sorted().joined(separator: "_")
+        uids.sorted().joined(separator: "|")
     }
     
     func sendFriendRequest(fromUid: String, toUserTag: String) async throws {
@@ -131,8 +151,7 @@ final class InMemoryFriendRepository: FriendRepository {
             throw FriendRequestError.requestNotFound
         }
         
-        // Validate: only recipient can accept
-        guard request.toUid == requestId.components(separatedBy: "_").last else {
+        guard request.status == .pending else {
             throw FriendRequestError.invalidRequestState
         }
         
@@ -153,14 +172,15 @@ final class InMemoryFriendRepository: FriendRepository {
     func getFriends(uid: String) async throws -> [User] {
         // Find all friendship keys containing this uid
         let friendUids = friendships.compactMap { key -> String? in
-            let parts = key.components(separatedBy: "_")
+            let parts = key.components(separatedBy: "|")
             if parts.first == uid { return parts.last }
             if parts.last == uid { return parts.first }
             return nil
         }
         
         // Return user objects for friend uids
-        return friendUids.compactMap { users[$0] }
+        return friendUids.compactMap { fid in users.values.first { $0.id == fid } }
+            .sorted { $0.displayName < $1.displayName }
     }
     
     func areFriends(uid1: String, uid2: String) async throws -> Bool {
