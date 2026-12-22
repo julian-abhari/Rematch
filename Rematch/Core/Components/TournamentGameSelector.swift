@@ -129,6 +129,10 @@ final class TournamentCreateViewModel: ObservableObject {
         selectedGames.append(game)
     }
     
+    func removeParticipant(_ uid: String) {
+        selectedParticipants.removeAll { $0 == uid }
+    }
+    
     func removeGame(_ game: Game) {
         selectedGames.removeAll { $0.id == game.id }
     }

@@ -186,7 +186,6 @@ struct CreateTournamentView: View {
                         saveTournament()
                     }
                     .disabled(!viewModel.isValid)
-                    .accessibilityDisabled(!viewModel.isValid)
                 }
             }
         }
@@ -294,8 +293,7 @@ struct FriendPickerView: View {
         defer { isLoading = false }
         
         do {
-            let friendRequests = try await environment.friendRepository.getFriends(for: uid)
-            friends = friendRequests.map { User(id: $0.id, displayName: $0.displayName, avatar: $0.avatar) }
+            friends = try await environment.friendRepository.getFriends(uid: uid)
         } catch {
             print("Failed to load friends: \(error)")
         }
@@ -396,7 +394,9 @@ struct GamePickerView: View {
         
         do {
             // Fetch all games from catalog
-            games = try await environment.gameRepository.getAllGames()
+            if let uid = environment.authProvider.currentUserUid {
+                games = try await environment.gameRepository.getLibraryGames(uid: uid)
+            }
         } catch {
             print("Failed to load games: \(error)")
         }
@@ -423,15 +423,9 @@ struct GameRow: View {
     
     var body: some View {
         HStack(spacing: 12) {
-            if let cover = game.coverPhotoUrl {
-                // Would show actual game cover image
-                Text(game.title)
-                    .foregroundStyle(.primary)
-            } else {
-                Image(systemName: "gamecontroller")
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-            }
+            Image(systemName: "gamecontroller")
+                .foregroundStyle(.secondary)
+                .frame(width: 40, height: 40)
             
             VStack(alignment: .leading, spacing: 4) {
                 Text(game.title)
@@ -440,9 +434,7 @@ struct GameRow: View {
                 HStack(spacing: 4) {
                     BadgeView(text: game.kind.rawValue, color: .blue)
                     
-                    if let mode = game.mode {
-                        BadgeView(text: mode.rawValue, color: .green)
-                    }
+                    BadgeView(text: game.mode.displayName, color: .green)
                 }
             }
             
