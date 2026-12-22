@@ -54,8 +54,7 @@ final class InMemoryStorageService: StorageService, @unchecked Sendable {
             ?? UIImage.imageWithColor(.gray).jpegData(compressionQuality: 0.7) ?? Data()
     }
 
-    func uploadGameCover(image: UIImage, gameId: String) async throws -> String {
-        guard let data = image.jpegData(compressionQuality: 0.9) else { throw StorageError.invalidImageData }
+    func uploadGameCover(data: Data, gameId: String) async throws -> String {
         return try await uploadPhoto(data: data, destination: .gameCover(gameId: gameId), progress: nil)
     }
 
@@ -69,8 +68,14 @@ final class InMemoryStorageService: StorageService, @unchecked Sendable {
             return (path, destination.thumbPath)
         }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let path = try await uploadPhoto(data: data, destination: .matchMedia(matchId: matchId, mediaType: .photo), progress: progress)
-        return (path, nil)
+        let destination = StorageDestination.matchMedia(matchId: matchId, mediaType: .photo)
+        let path = try await uploadPhoto(data: data, destination: destination, progress: progress)
+        var thumbPath: String?
+        if let thumb = ImageDownsampler.jpegData(from: data, maxPixel: StorageDestination.thumbMaxPixel, quality: 0.7) {
+            store(thumb, at: destination.thumbPath)
+            thumbPath = destination.thumbPath
+        }
+        return (path, thumbPath)
     }
 
     func downloadData(path: String) async throws -> Data {
@@ -79,6 +84,17 @@ final class InMemoryStorageService: StorageService, @unchecked Sendable {
             throw StorageError.downloadFailed(NSError(domain: "InMemoryStorage", code: 404))
         }
         return data
+    }
+
+    /// Test/diagnostic: does an object exist at this path?
+    func contains(path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return files[path] != nil
+    }
+
+    var storedPaths: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return Array(files.keys)
     }
 
     func deleteMedia(path: String) async throws {

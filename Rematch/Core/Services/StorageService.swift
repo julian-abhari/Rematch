@@ -24,8 +24,10 @@ protocol StorageService {
     /// Generate a JPEG thumbnail for a video
     func generateVideoThumbnail(url: URL) async throws -> Data
 
-    /// Upload game cover photo
-    func uploadGameCover(image: UIImage, gameId: String) async throws -> String
+    /// Upload game cover photo from the ORIGINAL picked bytes (downsampled + re-encoded exactly once).
+    /// Returns `games/{gameId}/cover.jpg`. Idempotent: if the cover object already exists (earlier partial failure and
+    /// create-only storage rules) the existing path is returned so the caller can still write `coverPhotoPath`.
+    func uploadGameCover(data: Data, gameId: String) async throws -> String
 
     /// Upload match media (photo or video). Cancelling the calling Task cancels the upload.
     func uploadMatchMedia(url: URL, matchId: String, progress: UploadProgressHandler?) async throws -> (path: String, thumbPath: String?)
@@ -35,6 +37,10 @@ protocol StorageService {
 
     /// Download a Storage path to a temp file (videos, sharing). The caller deletes it.
     func downloadFile(path: String) async throws -> URL
+
+    /// URL suitable for AVPlayer. Firebase returns a streaming download URL (no full download first);
+    /// the default (in-memory) falls back to a temp file.
+    func playbackURL(path: String) async throws -> URL
 
     /// Delete media from storage
     func deleteMedia(path: String) async throws
@@ -61,8 +67,17 @@ extension StorageService {
         return url
     }
 
+    func playbackURL(path: String) async throws -> URL { try await downloadFile(path: path) }
+
     /// True for paths of video files.
     static func isVideoPath(_ path: String) -> Bool { path.lowercased().hasSuffix(".mp4") }
+}
+
+enum StorageLimits {
+    /// Export size cap for videos (storage.rules reject >= 60 MB); stay under it so footage is trimmed, not rejected.
+    static let maxVideoBytes = 55 * 1024 * 1024
+    /// Videos longer than this are truncated on export.
+    static let maxVideoSeconds = 60
 }
 
 /// Storage destination types. `fileId` is fixed at creation so `path` is stable.
@@ -79,8 +94,17 @@ enum StorageDestination {
         }
     }
 
-    /// Thumbnail path for a video destination
-    var thumbPath: String { path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg") }
+    /// Thumbnail path for a photo or video destination (`x.mp4`/`x.jpg` -> `x_thumb.jpg`)
+    var thumbPath: String { StorageDestination.thumbPath(forMediaPath: path) }
+
+    static func thumbPath(forMediaPath path: String) -> String {
+        if path.hasSuffix(".mp4") { return String(path.dropLast(4)) + "_thumb.jpg" }
+        if path.hasSuffix(".jpg") && !path.hasSuffix("_thumb.jpg") { return String(path.dropLast(4)) + "_thumb.jpg" }
+        return path
+    }
+
+    /// Longest side of the small thumbnail uploaded next to every photo/video.
+    static let thumbMaxPixel = 400
 }
 
 /// Media type for storage
@@ -184,9 +208,19 @@ final class FirebaseStorageService: StorageService {
 
     // MARK: - Game Cover Upload
 
-    func uploadGameCover(image: UIImage, gameId: String) async throws -> String {
-        guard let data = image.jpegData(compressionQuality: 0.9) else { throw StorageError.invalidImageData }
-        return try await uploadPhoto(data: data, destination: .gameCover(gameId: gameId), progress: nil)
+    func uploadGameCover(data: Data, gameId: String) async throws -> String {
+        let destination = StorageDestination.gameCover(gameId: gameId)
+        do {
+            return try await uploadPhoto(data: data, destination: destination, progress: nil)
+        } catch let error as StorageError {
+            // Cover objects are create-only: a retry after a partial failure is "unauthorized" even though the
+            // object is there. Adopt the existing object instead of failing forever.
+            if case .uploadFailed(let underlying) = error, (underlying as NSError?)?.code == StorageErrorCode.unauthorized.rawValue,
+               (try? await storage.reference().child(destination.path).getMetadata()) != nil {
+                return destination.path
+            }
+            throw error
+        }
     }
 
     // MARK: - Match Media Upload
@@ -213,8 +247,20 @@ final class FirebaseStorageService: StorageService {
         } else {
             // Read file bytes off the main thread (we are in a nonisolated async context)
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let path = try await uploadPhoto(data: data, destination: .matchMedia(matchId: matchId, mediaType: .photo), progress: progress)
-            return (path, nil)
+            let destination = StorageDestination.matchMedia(matchId: matchId, mediaType: .photo)
+            let path = try await uploadPhoto(data: data, destination: destination, progress: progress.map { p in { p($0 * 0.95) } })
+            // Small thumbnail so grids/tiles don't download the full 2048 px JPEG. Best effort.
+            var thumbPath: String?
+            if let thumb = ImageDownsampler.jpegData(from: data, maxPixel: StorageDestination.thumbMaxPixel, quality: 0.7) {
+                let meta = StorageMetadata()
+                meta.contentType = "image/jpeg"
+                let ref = storage.reference().child(destination.thumbPath)
+                if (try? await perform(progress: nil) { ref.putData(thumb, metadata: meta, completion: $0) }) != nil {
+                    thumbPath = destination.thumbPath
+                }
+            }
+            progress?(1)
+            return (path, thumbPath)
         }
     }
 
@@ -241,6 +287,11 @@ final class FirebaseStorageService: StorageService {
         }
     }
 
+    func playbackURL(path: String) async throws -> URL {
+        do { return try await storage.reference().child(path).downloadURL() }
+        catch { throw StorageError.downloadFailed(error) }
+    }
+
     func deleteMedia(path: String) async throws {
         try await storage.reference().child(path).delete()
     }
@@ -250,7 +301,7 @@ final class FirebaseStorageService: StorageService {
     private func exportVideo(url: URL) async throws -> URL {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
-        let capped = CMTime(seconds: min(duration.seconds, 60), preferredTimescale: 600)
+        let capped = CMTime(seconds: min(duration.seconds, Double(StorageLimits.maxVideoSeconds)), preferredTimescale: 600)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else {
             throw StorageError.videoExportFailed(nil)
         }
@@ -260,6 +311,8 @@ final class FirebaseStorageService: StorageService {
         session.shouldOptimizeForNetworkUse = true
         session.timeRange = CMTimeRange(start: .zero, duration: capped)
         session.metadataItemFilter = .forSharing()
+        // storage.rules cap uploads at 60 MB; stay safely under so busy footage is trimmed instead of rejected.
+        session.fileLengthLimit = Int64(StorageLimits.maxVideoBytes)
 
         nonisolated(unsafe) let unsafeSession = session
         await withTaskCancellationHandler {
@@ -317,21 +370,40 @@ enum StorageError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidImageData:
-            return "Invalid image data"
+            return "That image couldn't be read."
         case .uploadFailed(let error):
-            return "Upload failed: \(error?.localizedDescription ?? "Unknown error")"
+            return "Upload failed. " + StorageError.reason(for: error) + " Try again."
         case .downloadFailed(let error):
-            return "Download failed: \(error.localizedDescription)"
-        case .thumbnailGenerationFailed(let error):
-            return "Thumbnail generation failed: \(error?.localizedDescription ?? "Unknown error")"
+            return StorageError.reason(for: error)
+        case .thumbnailGenerationFailed:
+            return "Couldn't make a preview for that video."
         case .imageProcessingFailed:
-            return "Image processing failed"
-        case .videoExportFailed(let error):
-            return "Video export failed: \(error?.localizedDescription ?? "Unknown error")"
+            return "Image processing failed."
+        case .videoExportFailed:
+            return "That video couldn't be prepared. Try a shorter clip."
         case .videoExportCancelled:
-            return "Video export cancelled"
+            return "Video export cancelled."
         case .unknown:
-            return "Unknown storage error"
+            return "Something went wrong with that file."
+        }
+    }
+
+    /// Friendly one-sentence reason for a Firebase Storage / URL error.
+    static func reason(for error: Error?) -> String {
+        guard let ns = error as NSError? else { return "Something went wrong." }
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorDataNotAllowed:
+                return "No connection."
+            default: break
+            }
+        }
+        switch ns.code {
+        case StorageErrorCode.objectNotFound.rawValue: return "This media isn't available anymore."
+        case StorageErrorCode.unauthorized.rawValue, StorageErrorCode.unauthenticated.rawValue: return "You don't have access to this media."
+        case StorageErrorCode.retryLimitExceeded.rawValue: return "No connection."
+        case StorageErrorCode.quotaExceeded.rawValue: return "Storage is full right now."
+        default: return "Something went wrong."
         }
     }
 }

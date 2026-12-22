@@ -17,10 +17,16 @@ struct MediaThumb: View {
     var size: CGSize = .init(width: 200, height: 150)
     var onTap: (() -> Void)? = nil
 
+    /// e.g. "Photo 2 of 5" (set by the caller; defaults to "Photo"/"Video").
+    var accessibilityName: String? = nil
+
     @State private var image: UIImage?
     @State private var failed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-    init(path: String, type: MediaType, thumbPath: String? = nil, size: CGSize = .init(width: 200, height: 150), onTap: (() -> Void)? = nil) {
+    init(path: String, type: MediaType, thumbPath: String? = nil, size: CGSize = .init(width: 200, height: 150), accessibilityName: String? = nil, onTap: (() -> Void)? = nil) {
+        self.accessibilityName = accessibilityName
         self.path = path
         self.type = type
         self.thumbPath = thumbPath
@@ -28,7 +34,11 @@ struct MediaThumb: View {
         self.onTap = onTap
     }
 
-    private var sourcePath: String { type == .video ? (thumbPath ?? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")) : path }
+    /// Small thumbnail when we have one (photos uploaded before thumbnails existed fall back to the full image).
+    private var sourcePath: String {
+        if let thumbPath { return thumbPath }
+        return type == .video ? StorageDestination.thumbPath(forMediaPath: path) : path
+    }
 
     var body: some View {
         Button {
@@ -53,12 +63,12 @@ struct MediaThumb: View {
                         .shadow(radius: 3)
                 }
             }
-            .frame(width: size.width, height: size.height)
+            .frame(width: size.width * min(scale, 1.6), height: size.height * min(scale, 1.6))
             .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
-            .animation(.easeOut(duration: 0.2), value: image != nil)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: image != nil)
         }
         .buttonStyle(PressableCardStyle())
-        .accessibilityLabel(failed ? "Failed to load, double-tap to retry" : (type == .video ? "Video" : "Photo"))
+        .accessibilityLabel(failed ? "Failed to load, double-tap to retry" : (accessibilityName ?? (type == .video ? "Video" : "Photo")))
         .accessibilityHint(failed ? "" : "Double-tap to view")
         .task(id: sourcePath) { await load() }
     }

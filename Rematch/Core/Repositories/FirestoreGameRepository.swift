@@ -2,7 +2,8 @@
 //  FirestoreGameRepository.swift
 //  Rematch
 //
-//  Firebase Firestore implementation of GameRepository
+//  Firebase Firestore implementation of GameRepository.
+//  Semantics are identical to InMemoryGameRepository (see GameRepository.swift and GameRepositoryParity).
 //
 
 import Foundation
@@ -10,97 +11,12 @@ import FirebaseFirestore
 
 final class FirestoreGameRepository: GameRepository {
     private let db = Firestore.firestore()
-    
-    // MARK: - Public API
-    
-    /// Get or create a game by title (transactional - returns existing if slug matches)
-    /// Handles kind-suffix collision: same title with different kind gets suffix like -board or -video
-    func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
-        let baseSlug = Game.slugId(from: title)
-        let gameId = slugWithKindSuffix(baseSlug: baseSlug, kind: kind)
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            db.runTransaction({ (transaction, errorPointer) -> Any? in
-                let gameDocRef = self.db.collection("games").document(gameId)
-                
-                do {
-                    let docSnapshot = try transaction.getDocument(gameDocRef)
-                    
-                    if docSnapshot.exists {
-                        // Return existing game WITHOUT writing (B4 fix: plain read only)
-                        let data = docSnapshot.data()
-                        let game = Game(
-                            id: data?["id"] as? String ?? gameId,
-                            title: data?["title"] as? String ?? "",
-                            kind: GameKind(rawValue: data?["kind"] as? String ?? "video") ?? .video,
-                            mode: GameMode(rawValue: data?["mode"] as? String ?? "versus") ?? .versus,
-                            coverPhotoPath: data?["coverPhotoPath"] as? String,
-                            createdBy: data?["createdBy"] as? String ?? "",
-                            createdAt: (data?["createdAt"] as? Timestamp)?.dateValue() ?? Date()
-                        )
-                        
-                        // NO WRITE HERE - just return the existing game (rules only allow coverPhotoPath updates by creator)
-                        return game
-                    } else {
-                        // Create new game in transaction
-                        let game = Game(
-                            title: title,
-                            kind: kind,
-                            mode: mode,
-                            coverPhotoPath: nil,
-                            createdBy: createdBy,
-                            createdAt: Date()
-                        )
-                        
-                        var gameData: [String: Any] = [
-                            "id": gameId,
-                            "title": title,
-                            "titleLower": title.lowercased(),
-                            "kind": kind.rawValue,
-                            "mode": mode.rawValue,
-                            "createdBy": createdBy,
-                            "createdAt": FieldValue.serverTimestamp()
-                        ]
-                        
-                        if let coverPath = game.coverPhotoPath {
-                            gameData["coverPhotoPath"] = coverPath
-                        }
-                        
-                        transaction.setData(gameData, forDocument: gameDocRef)
-                        return game
-                    }
-                } catch {
-                    errorPointer?.pointee = error as NSError
-                    return nil
-                }
-            }) { game, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if let game = game as? Game {
-                    continuation.resume(returning: game)
-                } else {
-                    continuation.resume(throwing: NSError(domain: "Rematch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown error in getOrCreateGame"]))
-                }
-            }
-        }
-    }
-    
-    /// Generate slug ID with kind suffix to handle collisions (e.g., catan-board, catan-video)
-    private func slugWithKindSuffix(baseSlug: String, kind: GameKind) -> String {
-        let suffix = "-\(kind.rawValue)"
-        return baseSlug + suffix
-    }
-    
-    /// Get a game by ID
-    func getGame(id: String) async throws -> Game? {
-        let docRef = db.collection("games").document(id)
-        let snapshot = try await docRef.getDocument()
-        
-        guard snapshot.exists else { return nil }
-        
-        let data = snapshot.data()!
-        return Game(
-            id: data["id"] as? String ?? id,
+
+    // MARK: - Decoding
+
+    private static func game(from data: [String: Any], fallbackId: String) -> Game {
+        Game(
+            id: data["id"] as? String ?? fallbackId,
             title: data["title"] as? String ?? "",
             kind: GameKind(rawValue: data["kind"] as? String ?? "video") ?? .video,
             mode: GameMode(rawValue: data["mode"] as? String ?? "versus") ?? .versus,
@@ -109,165 +25,168 @@ final class FirestoreGameRepository: GameRepository {
             createdAt: (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
         )
     }
-    
-    /// Search games by title prefix (typeahead) - B11 fix: correct prefix search
+
+    private func libraryRef(_ uid: String, _ gameId: String) throws -> DocumentReference {
+        guard !uid.isEmpty, !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }
+        return db.collection("users").document(uid).collection("games").document(gameId)
+    }
+
+    // MARK: - Catalog
+
+    /// Get or create a game. The doc id is the bare slug of the title; kind and mode are attributes.
+    /// An existing game is returned untouched (rules only let the creator change `coverPhotoPath`).
+    func getOrCreateGame(title: String, kind: GameKind, mode: GameMode, createdBy: String) async throws -> Game {
+        let (cleanTitle, gameId) = try GameTitle.normalize(title)
+        let gameRef = db.collection("games").document(gameId)
+
+        return try await withCheckedThrowingContinuation { continuation in
+            db.runTransaction({ (transaction, errorPointer) -> Any? in
+                do {
+                    let snapshot = try transaction.getDocument(gameRef)
+                    if snapshot.exists, let data = snapshot.data() {
+                        return Self.game(from: data, fallbackId: gameId)
+                    }
+                    // Create. The returned game carries its REAL id (the old code returned id == "").
+                    let game = Game(id: gameId, title: cleanTitle, kind: kind, mode: mode, createdBy: createdBy, createdAt: Date())
+                    transaction.setData([
+                        "id": gameId,
+                        "title": cleanTitle,
+                        "titleLower": game.titleLower,
+                        "kind": kind.rawValue,
+                        "mode": mode.rawValue,
+                        "createdBy": createdBy,
+                        "createdAt": FieldValue.serverTimestamp()
+                    ], forDocument: gameRef)
+                    return game
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                    return nil
+                }
+            }) { result, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let game = result as? Game {
+                    continuation.resume(returning: game)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "Rematch", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown error in getOrCreateGame"]))
+                }
+            }
+        }
+    }
+
+    func getGame(id: String) async throws -> Game? {
+        guard !id.isEmpty else { return nil }
+        let snapshot = try await db.collection("games").document(id).getDocument()
+        guard snapshot.exists, let data = snapshot.data() else { return nil }
+        return Self.game(from: data, fallbackId: id)
+    }
+
+    /// Batched fetch: `whereField(documentID, in:)` in chunks of 30, chunks in parallel.
+    func getGames(ids: [String]) async throws -> [Game] {
+        let unique = Array(Set(ids.filter { !$0.isEmpty }))
+        guard !unique.isEmpty else { return [] }
+        let chunks = stride(from: 0, to: unique.count, by: 30).map { Array(unique[$0..<min($0 + 30, unique.count)]) }
+        let games = try await withThrowingTaskGroup(of: [Game].self) { group in
+            for chunk in chunks {
+                group.addTask {
+                    let snapshot = try await self.db.collection("games").whereField(FieldPath.documentID(), in: chunk).getDocuments()
+                    return snapshot.documents.map { Self.game(from: $0.data(), fallbackId: $0.documentID) }
+                }
+            }
+            var all: [Game] = []
+            for try await part in group { all += part }
+            return all
+        }
+        return GameTitle.sort(games)
+    }
+
+    /// Prefix search on the lowercased title.
     func searchGames(query: String, limit: Int) async throws -> [Game] {
-        guard !query.isEmpty else { return [] }
-        
-        let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        // B11 fix: Use exact prefix (lowerQuery + "\u{F8FF}") instead of first char only
-        let prefixEnd = lowerQuery + "\u{F8FF}"
-        
+        let lower = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lower.isEmpty else { return [] }
         let snapshot = try await db.collection("games")
-            .whereField("titleLower", isGreaterThanOrEqualTo: lowerQuery)
-            .whereField("titleLower", isLessThan: prefixEnd)
+            .whereField("titleLower", isGreaterThanOrEqualTo: lower)
+            .whereField("titleLower", isLessThan: lower + "\u{F8FF}")
             .order(by: "titleLower")
             .limit(to: limit)
             .getDocuments()
-        
-        return snapshot.documents.compactMap { document in
-            let data = document.data()
-            return Game(
-                id: data["id"] as? String ?? document.documentID,
-                title: data["title"] as? String ?? "",
-                kind: GameKind(rawValue: data["kind"] as? String ?? "video") ?? .video,
-                mode: GameMode(rawValue: data["mode"] as? String ?? "versus") ?? .versus,
-                coverPhotoPath: data["coverPhotoPath"] as? String,
-                createdBy: data["createdBy"] as? String ?? "",
-                createdAt: (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
-            )
-        }
+        return snapshot.documents.map { Self.game(from: $0.data(), fallbackId: $0.documentID) }
     }
-    
-    /// Get user's library games (games they've added or customized)
+
+    // MARK: - Library
+
     func getLibraryGames(uid: String) async throws -> [Game] {
-        let snapshot = try await db.collection("users")
-            .document(uid)
-            .collection("games")
-            .getDocuments()
-        
-        let gameIds = snapshot.documents.compactMap { $0.documentID }
-        
-        // Fetch global game details for each library entry
-        var games: [Game] = []
-        for gameId in gameIds {
-            if let game = try? await getGame(id: gameId) {
-                games.append(game)
-            }
-        }
-        
-        return games.sorted { $0.title < $1.title }
+        let snapshot = try await db.collection("users").document(uid).collection("games").getDocuments()
+        return try await getGames(ids: snapshot.documents.map(\.documentID))
     }
-    
-    /// Add a game to user's library (creates personal entry)
+
+    /// Creates the library entry only if it does not exist. An existing entry (house rules, favorite) is never touched.
     func addToLibrary(uid: String, gameId: String) async throws {
-        let libraryRef = db.collection("users").document(uid).collection("games").document(gameId)
-        
-        try await libraryRef.setData([
-            "addedAt": FieldValue.serverTimestamp(),
-            "favorite": false,
-            "hidden": false
-        ])
+        let ref = try libraryRef(uid, gameId)
+        let existing = try await ref.getDocument()
+        guard !existing.exists else { return }
+        try await ref.setData(["addedAt": FieldValue.serverTimestamp(), "favorite": false, "hidden": false], merge: true)
     }
-    
-    /// Get user's private house rules for a game
+
     func getHouseRules(uid: String, gameId: String) async throws -> String? {
-        let docRef = db.collection("users").document(uid).collection("games").document(gameId)
-        let snapshot = try await docRef.getDocument()
-        
+        let snapshot = try await libraryRef(uid, gameId).getDocument()
         guard snapshot.exists else { return nil }
-        
         return snapshot.data()?["houseRules"] as? String
     }
-    
-    /// Update user's house rules for a game (creates library doc if needed)
+
+    /// Writes ONLY `houseRules`. The entry is created (with defaults) when missing; clearing rules on a missing entry is a no-op.
     func updateHouseRules(uid: String, gameId: String, houseRules: String?) async throws {
-        let libraryRef = db.collection("users").document(uid).collection("games").document(gameId)
-        
-        if let rules = houseRules {
-            try await libraryRef.setData([
-                "houseRules": rules,
-                "addedAt": FieldValue.serverTimestamp(),
-                "favorite": false,
-                "hidden": false
-            ], merge: true)
-        } else {
-            // Delete house rules field if nil
-            try await libraryRef.updateData([
-                "houseRules": FieldValue.delete()
-            ])
+        let ref = try libraryRef(uid, gameId)
+        let existing = try await ref.getDocument()
+        if existing.exists {
+            try await ref.updateData(["houseRules": houseRules.map { $0 as Any } ?? FieldValue.delete()])
+        } else if let houseRules {
+            try await ref.setData(["houseRules": houseRules, "addedAt": FieldValue.serverTimestamp(), "favorite": false, "hidden": false])
         }
     }
-    
-    /// Check if a game is in user's library
+
     func isInLibrary(uid: String, gameId: String) async throws -> Bool {
-        let docRef = db.collection("users").document(uid).collection("games").document(gameId)
-        let snapshot = try await docRef.getDocument()
-        return snapshot.exists
+        guard !gameId.isEmpty else { return false }
+        return try await libraryRef(uid, gameId).getDocument().exists
     }
-    
-    /// Listen to library games changes (live updates)
+
+    /// Live library. Snapshots are processed strictly in order by one consumer task (the old code spawned a Task per
+    /// snapshot, so results could arrive out of order); a failed fetch keeps the previous list instead of dropping games.
     func observeLibraryGames(uid: String) -> AsyncStream<[Game]> {
         AsyncStream { continuation in
-            let listener = db.collection("users")
-                .document(uid)
-                .collection("games")
+            let (idStream, idContinuation) = AsyncStream<[String]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let listener = db.collection("users").document(uid).collection("games")
                 .addSnapshotListener { snapshot, error in
                     guard let documents = snapshot?.documents else {
-                        continuation.finish()
+                        if error != nil { idContinuation.finish() }
                         return
                     }
-                    
-                    Task {
-                        let gameIds = documents.compactMap { $0.documentID }
-                        var games: [Game] = []
-                        
-                        for gameId in gameIds {
-                            if let game = try? await self.getGame(id: gameId) {
-                                games.append(game)
-                            }
-                        }
-                        
-                        continuation.yield(games.sorted { $0.title < $1.title })
-                    }
+                    idContinuation.yield(documents.map(\.documentID))
                 }
-            
+            let consumer = Task {
+                for await ids in idStream {
+                    if let games = try? await self.getGames(ids: ids) { continuation.yield(games) }
+                }
+                continuation.finish()
+            }
             continuation.onTermination = { _ in
                 listener.remove()
+                idContinuation.finish()
+                consumer.cancel()
             }
         }
     }
-    
-    /// Get user's "My Games" - union of library games and games from their matches
-    func getMyGames(uid: String, matchRepository: MatchRepository) async throws -> [Game] {
-        // Get library games
-        let libraryGames = try await getLibraryGames(uid: uid)
-        
-        // Get user's matches and extract game IDs
-        let matches = try await matchRepository.getMatches(for: uid)
-        let matchGameIds = Set(matches.compactMap { $0.gameId })
-        
-        // Fetch global games for match game IDs (excluding those already in library)
-        let libraryGameIds = Set(libraryGames.map { $0.id })
-        var games: [Game] = libraryGames
-        
-        for gameId in matchGameIds {
-            if !libraryGameIds.contains(gameId) {
-                if let game = try? await getGame(id: gameId) {
-                    games.append(game)
-                }
-            }
-        }
-        
-        return games.sorted { $0.title < $1.title }
+
+    /// Library ∪ games referenced by the given matches, fetched in one batched pass.
+    func getMyGames(uid: String, matches: [Match]) async throws -> [Game] {
+        let snapshot = try await db.collection("users").document(uid).collection("games").getDocuments()
+        let ids = Set(snapshot.documents.map(\.documentID)).union(matches.compactMap(\.gameId))
+        return try await getGames(ids: Array(ids))
     }
-    
-    /// Update game cover photo path (creator only, allowed by storage rules)
+
+    /// Cover path is always `games/{id}/cover.jpg` (see StorageDestination.gameCover).
     func setCoverPath(gameId: String, path: String) async throws {
-        let docRef = db.collection("games").document(gameId)
-        
-        try await docRef.updateData([
-            "coverPhotoPath": path
-        ])
+        guard !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }
+        try await db.collection("games").document(gameId).updateData(["coverPhotoPath": path])
     }
 }
