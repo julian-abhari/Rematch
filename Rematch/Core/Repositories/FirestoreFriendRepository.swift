@@ -221,7 +221,7 @@ final class FirestoreFriendRepository: FriendRepository {
                 }
             
             continuation.onTermination = { _ in
-                // Listener auto-removes on termination
+                listener.remove()
             }
         }
     }

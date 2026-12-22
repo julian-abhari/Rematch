@@ -9,6 +9,25 @@ import Foundation
 import FirebaseCore
 import FirebaseFirestore
 
+/// Holds a snapshot listener registered asynchronously so stream termination can remove it.
+private final class ListenerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var registration: ListenerRegistration?
+    private var cancelled = false
+    var task: Task<Void, Never>?
+
+    func set(_ r: ListenerRegistration) {
+        lock.lock(); defer { lock.unlock() }
+        if cancelled { r.remove() } else { registration = r }
+    }
+    func cancel() {
+        lock.lock(); defer { lock.unlock() }
+        cancelled = true
+        registration?.remove(); registration = nil
+        task?.cancel()
+    }
+}
+
 /// Firestore implementation of MatchRepository
 final class FirestoreMatchRepository: MatchRepository {
     private let db = Firestore.firestore()
@@ -18,11 +37,11 @@ final class FirestoreMatchRepository: MatchRepository {
     // MARK: - Create
     
     func createMatch(_ match: Match) async throws {
-        let data = encodeMatch(match)
-        // Use auto-generated document ID instead of empty string
+        var data = encodeMatch(match)
+        data["createdAt"] = FieldValue.serverTimestamp()
+        data["updatedAt"] = FieldValue.serverTimestamp()
+        // Auto-generated document id (never document(""))
         let docRef = db.collection("matches").document()
-        
-        // For create, use setData without merge to set all fields explicitly
         try await docRef.setData(data)
     }
     
@@ -132,7 +151,13 @@ final class FirestoreMatchRepository: MatchRepository {
             updates[key] = value
         }
         
-        // Use server timestamp for updatedAt
+        // Optional fields the user cleared must be deleted, not left stale
+        for key in ["gameId", "gameTitle", "description", "tournamentId", "tournamentRound"] where data[key] == nil {
+            updates[key] = FieldValue.delete()
+        }
+        if data["media"] == nil { updates["media"] = FieldValue.delete() }
+        // participantIds are immutable per rules: never send them on update
+        updates.removeValue(forKey: "participantIds")
         updates["updatedAt"] = FieldValue.serverTimestamp()
         
         try await docRef.updateData(updates)
@@ -166,15 +191,18 @@ final class FirestoreMatchRepository: MatchRepository {
                 }
             
             continuation.onTermination = { _ in
-                // Note: In production, we'd track and remove this listener
+                listener.remove()
             }
         }
     }
     
     func observeFriendsFeed(for uid: String) -> AsyncStream<[Match]> {
         AsyncStream { continuation in
-            // First get friendIds
-            Task {
+            // First get friendIds. The listener is attached asynchronously, so keep it in a box
+            // that onTermination can reach (and remove it even if termination came first).
+            let box = ListenerBox()
+            continuation.onTermination = { _ in box.cancel() }
+            let setup = Task {
                 do {
                     let userDoc = try await db.collection("users").document(uid).getDocument()
                     guard let friendIds = userDoc.data()?["friendIds"] as? [String] else {
@@ -184,6 +212,7 @@ final class FirestoreMatchRepository: MatchRepository {
                     
                     let friendIdsLimited = Array(friendIds.prefix(30))
                     
+                    if Task.isCancelled { return }
                     let listener = db.collection("matches")
                         .whereField("participantIds", arrayContainsAny: friendIdsLimited)
                         .order(by: "playedAt", descending: true)
@@ -205,15 +234,13 @@ final class FirestoreMatchRepository: MatchRepository {
                             
                             continuation.yield(matches)
                         }
-                    
-                    continuation.onTermination = { _ in
-                        // Note: In production, we'd track and remove this listener
-                    }
+                    box.set(listener)
                 } catch {
                     print("Error getting friendIds for feed observation: \(error)")
                     continuation.finish()
                 }
             }
+            box.task = setup
         }
     }
     
