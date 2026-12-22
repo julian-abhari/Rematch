@@ -9,6 +9,7 @@
 import Foundation
 import FirebaseCore
 import FirebaseFirestore
+import FirebaseAuth
 
 /// Derives tournament state from ALL matches of a round, never from the match that triggered it.
 /// - The matches query runs OUTSIDE the transaction (client transactions cannot query).
@@ -64,7 +65,13 @@ final class TournamentMatchCoordinator {
         guard targetRound == currentRound else { return nil }
         
         // OUTSIDE the transaction: every match of the round (progress ones are ignored by the engine)
+        // The rules authorize a match query only when its filters prove the reader may read every result, so the
+        // query must be scoped to the signed-in participant (a bare tournamentId/round query, and an
+        // array-contains-any over other participants, are always permission-denied). Known limitation: a match
+        // between OTHER participants (not including me) is invisible here; see HANDOFF_FIX_e2e.md Rules findings.
+        guard let uid = Auth.auth().currentUser?.uid else { return nil }
         let snapshot = try await db.collection("matches")
+            .whereField("participantIds", arrayContains: uid)
             .whereField("tournamentId", isEqualTo: tournamentId)
             .whereField("tournamentRound", isEqualTo: targetRound)
             .getDocuments()

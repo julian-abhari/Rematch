@@ -39,7 +39,9 @@ struct RootView: View {
         Group {
             #if DEBUG
             // Debug-only: `-debugGames` shows the Games tab alone (simulator walkthroughs without a UI-test target).
-            if CommandLine.arguments.contains("-runCrossFlowCheck") {
+            if CommandLine.arguments.contains("-runBackendSelfCheck") {
+                Text("Running backend self-check…").task { await BackendSelfCheck.run() }
+            } else if CommandLine.arguments.contains("-runCrossFlowCheck") {
                 Text("Running cross-flow check…").task { await CrossFlowCheck.run(environment: environment) }
             } else if CommandLine.arguments.contains("-runGamesSelfCheck") {
                 Text("Running self-checks…").task { await GamesSelfCheck.run() }
