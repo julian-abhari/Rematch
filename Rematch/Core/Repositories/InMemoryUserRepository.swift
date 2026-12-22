@@ -17,40 +17,25 @@ final class InMemoryUserRepository: UserRepository {
     }
     
     private func seedData() {
-        // Demo user 1: V. Locity (raptor)
-        let user1 = User(
-            id: "user_raptor_001",
-            displayName: "V. Locity",
-            userTag: "vlocity",
-            avatar: AvatarConfig(
-                species: .raptor,
-                outfit: "sunglasses",
-                expression: .smug,
-                colorway: "green"
-            ),
-            onboardingComplete: true,
-            createdAt: Date().addingTimeInterval(-86400 * 30)
-        )
-        
-        // Demo user 2: Michael Ceratops (triceratops)
-        let user2 = User(
-            id: "user_tricera_001",
-            displayName: "Michael Ceratops",
-            userTag: "michael_ceratops",
-            avatar: AvatarConfig(
-                species: .triceratops,
-                outfit: "party hat",
-                expression: .shocked,
-                colorway: "blue"
-            ),
-            onboardingComplete: true,
-            createdAt: Date().addingTimeInterval(-86400 * 25)
-        )
-        
-        users[user1.id] = user1
-        users[user2.id] = user2
-        userTags["vlocity"] = user1.id
-        userTags["michael_ceratops"] = user2.id
+        // Same cast as InMemoryFriendRepository / InMemoryAuthProvider: Alice (me), Bob, Charlie
+        let cast: [(String, String, String, DinoSpecies, String, DinoExpression, String)] = [
+            ("user_raptor_001", "Alice", "alice", .raptor, "sunglasses", .smug, "green"),
+            ("user_tricera_002", "Bob", "bob", .triceratops, "party hat", .happy, "blue"),
+            ("user_trex_003", "Charlie", "charlie", .trex, "crown", .determined, "orange"),
+        ]
+        for (id, name, tag, species, outfit, expr, color) in cast {
+            let user = User(
+                id: id,
+                displayName: name,
+                userTag: tag,
+                avatar: AvatarConfig(species: species, outfit: outfit, expression: expr, colorway: color),
+                friendIds: id == "user_raptor_001" ? ["user_tricera_002", "user_trex_003"] : ["user_raptor_001"],
+                onboardingComplete: true,
+                createdAt: Date().addingTimeInterval(-86400 * 30)
+            )
+            users[id] = user
+            userTags[tag] = id
+        }
     }
     
     func getUser(uid: String) async throws -> User {

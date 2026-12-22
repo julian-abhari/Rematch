@@ -15,110 +15,78 @@ struct ProfileView: View {
     @State private var showSignOutConfirm = false
     @State private var showDeleteConfirm = false
     @State private var errorMessage: String?
+    @State private var copied = false
     
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Avatar and user tag
-                    if isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 40)
-                    } else if let user = user {
-                        VStack(spacing: 12) {
+            List {
+                if isLoading {
+                    ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                } else if let user {
+                    Section {
+                        VStack(spacing: Spacing.md.rawValue) {
                             DinoAvatarView(config: user.avatar, size: 100)
-                            
-                            Text(user.displayName)
-                                .font(.title2)
-                                .fontWeight(.semibold)
-                            
-                            HStack {
-                                Text("@\(user.userTag)")
+                            Text(user.displayName).font(.title2.weight(.semibold))
+                            Button {
+                                copyUserTag(user.userTag)
+                            } label: {
+                                Label("@\(user.userTag)", systemImage: copied ? "checkmark" : "doc.on.doc")
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
-                                
-                                Button {
-                    copyUserTag(user.userTag)
-                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.caption)
-                                        .foregroundColor(.accentColor)
-                                        .accessibilityLabel("Copy user tag to clipboard")
-                                }
+                                    .contentTransition(.symbolEffect(.replace))
+                                    .frame(minHeight: 44)
                             }
-                            
-                            if errorMessage != nil {
-                                Text(errorMessage!)
-                                    .font(.caption)
-                                    .foregroundColor(.red)
-                            }
+                            .accessibilityLabel("Copy user tag \(user.userTag)")
                         }
-                        
-                        // Menu items
-                        VStack(spacing: 12) {
-                            ProfileMenuItem(icon: "person.badge.plus", title: "Friends") {
-                                // Navigate to Friends tab
-                            }
-                            
-                            ProfileMenuItem(icon: "chart.bar", title: "Lifetime Stats") {
-                                // Navigate to stats
-                            }
-                            
-                            ProfileMenuItem(icon: "bell", title: "Notifications") {
-                                // Navigate to notifications settings
-                            }
-                            
-                            Divider()
-                            
-                            ProfileMenuItem(icon: "arrow.right.square", title: "Sign Out", color: .orange) {
-                                showSignOutConfirm = true
-                            }
-                            
-                            ProfileMenuItem(icon: "trash", title: "Delete Account", color: .red) {
-                                showDeleteConfirm = true
-                            }
-                        }
-                    } else {
-                        EmptyStateView(
-                            title: "Not signed in",
-                            message: "Please sign in to view your profile",
-                            actionLabel: nil,
-                            onAction: nil
-                        )
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
                     }
+
+                    if let errorMessage {
+                        Section {
+                            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+
+                    Section {
+                        NavigationLink {
+                            FriendsView(environment: environment, embedded: true)
+                        } label: {
+                            Label("Friends", systemImage: "person.2")
+                                .frame(minHeight: 44)
+                        }
+                    }
+
+                    Section {
+                        Button { showSignOutConfirm = true } label: {
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                                .frame(minHeight: 44)
+                        }
+                        Button(role: .destructive) { showDeleteConfirm = true } label: {
+                            Label("Delete Account", systemImage: "trash").frame(minHeight: 44)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView("Not signed in", systemImage: "person.crop.circle.badge.exclamationmark",
+                                           description: Text("Please sign in to view your profile."))
                 }
-                .padding()
             }
             .navigationTitle("Me")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        FriendsView(environment: environment, embedded: true)
-                    } label: {
-                        Label("Friends", systemImage: "person.2")
-                    }
-                }
-            }
-            .onAppear {
-                loadUser()
-            }
+            .refreshable { loadUser() }
+            .onAppear { loadUser() }
             .confirmationDialog("Sign Out", isPresented: $showSignOutConfirm) {
-                Button("Sign Out", role: .destructive) {
-                    Task { await handleSignOut() }
-                }
+                Button("Sign Out", role: .destructive) { Task { await handleSignOut() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Are you sure you want to sign out?")
             }
-            .confirmationDialog("Delete Account", isPresented: $showDeleteConfirm) {
-                Button("Delete", role: .destructive) {
-                    Task { await handleDeleteAccount() }
-                }
+            .confirmationDialog("Delete Account", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("Delete Account", role: .destructive) { Task { await handleDeleteAccount() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This will permanently delete your account. This action cannot be undone.")
             }
+            .sensoryFeedback(.success, trigger: copied) { _, new in new }
         }
     }
     
@@ -177,9 +145,12 @@ struct ProfileView: View {
     private func copyUserTag(_ tag: String) {
         #if os(iOS)
         UIPasteboard.general.string = "@\(tag)"
-        // Would show a toast notification here
-        print("Copied user tag: @\(tag)")
         #endif
+        withAnimation(.snappy) { copied = true }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation(.snappy) { copied = false }
+        }
     }
 }
 
