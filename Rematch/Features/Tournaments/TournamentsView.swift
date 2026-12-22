@@ -102,9 +102,12 @@ struct TournamentsView: View {
                 if let seg = DebugLaunch.value(for: "-segment"), let n = Int(seg) { selectedSegment = n }
                 #endif
                 #if DEBUG
-                if let key = DebugLaunch.value(for: "-openTournament"),
-                   let match = viewModel.tournaments.first(where: { $0.title == key || $0.id == key }) {
-                    path.append(match)
+                if let key = DebugLaunch.value(for: "-openTournament") {
+                    if let match = viewModel.tournaments.first(where: { $0.title == key || $0.id == key }) {
+                        path.append(match)
+                    } else if let byId = try? await viewModel.repository.getTournament(id: key) {
+                        path.append(byId)  // e.g. to preview as a non-participant
+                    }
                 }
                 #endif
             }

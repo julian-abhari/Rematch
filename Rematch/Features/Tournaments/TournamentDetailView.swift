@@ -12,11 +12,14 @@ struct TournamentDetailView: View {
     @ObservedObject var viewModel: TournamentDetailViewModel
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     
     @State private var logTarget: LogTarget?
     @State private var startTick = 0
     @State private var celebrate = false
     @State private var completionTick = 0
+    @State private var showAllMatches = false
+    private let matchCap = 10
     
     struct LogTarget: Identifiable {
         let gameId: String
@@ -34,7 +37,7 @@ struct TournamentDetailView: View {
         ZStack {
             List {
                 if tournament.status == .completed { resultSection }
-                if tournament.status == .upcoming { startSection }
+                if tournament.status == .upcoming && viewModel.isParticipant { startSection }
                 progressSection
                 gamesSection
                 if !viewModel.scores.isEmpty { scoreboardSection }
@@ -151,17 +154,30 @@ struct TournamentDetailView: View {
     private var progressSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)")
-                        .font(.title.bold())
-                        .contentTransition(.numericText())
-                    Text("games played")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if tournament.recurrence != .none {
-                        Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                let counts = Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)")
+                    .font(.title.bold())
+                    .contentTransition(.numericText())
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        counts
+                        Text("games played").foregroundStyle(.secondary)
+                        if tournament.recurrence != .none {
+                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        counts
+                        Text("games played").foregroundStyle(.secondary)
+                        Spacer()
+                        if tournament.recurrence != .none {
+                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                        }
                     }
                 }
                 TournamentProgressBar(
@@ -181,7 +197,7 @@ struct TournamentDetailView: View {
     }
     
     private var gamesSection: some View {
-        Section("Games") {
+        Section {
             ForEach(tournament.gameIds, id: \.self) { gameId in
                 let covered = tournament.coveredGameIds.contains(gameId)
                 let title = viewModel.title(for: gameId)
@@ -206,11 +222,19 @@ struct TournamentDetailView: View {
                         }
                         .buttonStyle(.bordered)
                         .frame(minHeight: 44)
+                        .disabled(!viewModel.isParticipant)
                         .accessibilityLabel("Log match for \(title)")
+                        .accessibilityHint(viewModel.isParticipant ? "" : "Only players in this tournament can log matches")
                     }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(covered ? "Played" : "Not played yet")
+            }
+        } header: {
+            Text("Games")
+        } footer: {
+            if !viewModel.isParticipant && tournament.status == .ongoing {
+                Label("Only players in this tournament can log matches.", systemImage: "lock.fill")
             }
         }
     }
@@ -249,22 +273,37 @@ struct TournamentDetailView: View {
     }
     
     private var matchesSection: some View {
-        Section("Matches") {
+        Section {
             if viewModel.matches.isEmpty {
                 Text("No matches logged yet")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(viewModel.matches) { match in
-                    HStack {
-                        Text(match.gameTitle ?? viewModel.title(for: match.gameId ?? ""))
-                        Spacer()
+                let visible = showAllMatches ? viewModel.matches : Array(viewModel.matches.prefix(matchCap))
+                ForEach(visible) { match in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(match.gameTitle ?? viewModel.title(for: match.gameId ?? ""))
+                            Text("\(viewModel.opponentText(for: match)) · \(match.playedAt.formatted(.dateTime.month(.abbreviated).day()))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
                         Text(viewModel.resultText(for: match))
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
                     }
                     .accessibilityElement(children: .combine)
                 }
+                if viewModel.matches.count > matchCap {
+                    Button(showAllMatches ? "Show fewer" : "Show all \(viewModel.matches.count) matches") {
+                        withAnimation(.snappy) { showAllMatches.toggle() }
+                    }
+                    .frame(minHeight: 44)
+                }
             }
+        } header: {
+            Text("Matches")
         }
     }
     
@@ -415,10 +454,27 @@ final class TournamentDetailViewModel: ObservableObject {
         }
     }
     
+    var isParticipant: Bool {
+        // Previews/tests without a signed-in uid keep the controls enabled.
+        guard let currentUid else { return true }
+        return tournament.participantIds.contains(currentUid)
+    }
+    
+    /// "vs Michael Ceratops" for a participant; "A vs B" for a spectator.
+    func opponentText(for match: Match) -> String {
+        let others = match.participantIds.filter { $0 != currentUid }
+        if match.participantIds.contains(currentUid ?? "") {
+            return "vs " + (others.map(name(for:)).joined(separator: ", "))
+        }
+        return match.participantIds.map(name(for:)).joined(separator: " vs ")
+    }
+    
     func resultText(for match: Match) -> String {
         switch match.result.type {
         case .win:
-            return (match.result.winnerUids ?? []).map(name(for:)).joined(separator: ", ") + " won"
+            let winners = match.result.winnerUids ?? []
+            if winners == [currentUid ?? ""] { return "You won" }
+            return winners.map(name(for:)).joined(separator: ", ") + " won"
         case .draw: return "Draw"
         case .coopWin: return "Team victory"
         case .coopLoss: return "Team defeat"

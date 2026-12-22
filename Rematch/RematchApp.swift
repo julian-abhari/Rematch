@@ -46,7 +46,9 @@ struct RootView: View {
                 OnboardingView(environment: environment)
             } else {
                 #if DEBUG
-                if DebugLaunch.value(for: "-openTab") == "tournaments" {
+                if DebugLaunch.has("-debugFeedCard") {
+                    ScrollView { FriendsFeedCard(environment: environment).padding() }
+                } else if DebugLaunch.value(for: "-openTab") == "tournaments" {
                     TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
                 } else {
                     TabNavigationView()

@@ -30,7 +30,8 @@ struct CreateTournamentView: View {
             Form {
                 // Title section
                 Section("Title") {
-                    TextField("Tournament name", text: $viewModel.title)
+                    TextField("Tournament name", text: $viewModel.title, axis: .vertical)
+                        .lineLimit(1...3)
                         .autocapitalization(.words)
                         .textInputAutocapitalization(.words)
                         .accessibilityLabel("Tournament name")
@@ -175,6 +176,7 @@ struct CreateTournamentView: View {
                 }
             }
             .navigationTitle("New Tournament")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {

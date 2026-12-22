@@ -322,3 +322,16 @@ FriendsFeedSection(viewModel: feedVM)
 (`FriendsFeedSection` renders a `Section`; inside a ScrollView/VStack wrap it in a `LazyVStack` or switch HomeView to a `List`, otherwise the header does not render.) Also `.refreshable { await feedVM.load() }`.
 **Tests**: `Tools/run-engine-tests.sh` now 39/39 (planner incl. DST spring/fall, re-arm, streaks, feed dedupe). Emulator suite not re-run (rules untouched).
 **NOT done / not verified**: tapping through pickers and Save in the Create sheet (only prefilled via debug args), `Start Tournament` button, notification permission prompt and actual notification delivery (planner is tested, `UNUserNotificationCenter` is not), Firestore observe path for the detail view (in-memory only), Reduce Motion (code checks `accessibilityReduceMotion`, not screenshotted), VoiceOver (labels added, not run), friends feed on Home (service + VM done and unit-tested for dedupe only, not mounted). Log Match does not prefill the opponent (needs participants in the sheet's API).
+
+---
+## T5 report 3 (final polish round)
+**Friends feed on Home — EXACT insertion (FriendsFeedCard is self-contained: only needs `AppEnvironment`; uses shared `FriendMatchRow`, no HomeView-private types).** In `HomeView`:
+1. Add `@State private var feedReload = 0`.
+2. In `body`'s `VStack`, replace `friendsFeedSection` with `FriendsFeedCard(environment: environment, reloadTrigger: feedReload)`.
+3. In the existing `.refreshable { await loadContent() }` add `feedReload += 1` as the first line (the card reloads via `.task(id:)`).
+4. Delete the now-unused `friendsFeedSection`, `friendsFeedMatches` and `HomeFriendMatchRow` if nothing else uses them.
+Verified rendering in the simulator with `-signedInAs user_trex_003 -debugFeedCard` (`shots_t5/70_feed_card.png`: "V. Locity beat Michael Ceratops" rows with avatars). Retry and empty states are in code only (not screenshotted).
+**Done this round**: list cards are full width with the chevron INSIDE the card (all three tabs; shots 30/31/32); dino empty state per tab with "Start a tournament" CTA; error state with Try Again (`-simulateTournamentError`, shot 33); create-failure alert; detail Matches rows show game, "vs opponent · date" and result (first 10, "Show all N matches"); Log Match disabled with a visible reason for non-participants (`-signedInAs user_trex_003 -openTournament tournament_gamenight_001`, shot 41); Start button hidden for non-participants; dark mode (50-52) and accessibility-XL (60-63) fixes: card header/rows stack at accessibility sizes, badge no longer collapses, detail progress card stacks, create title wraps.
+**Extra DEBUG args**: `-segment N`, `-simulateTournamentError`, `-signedInAs <uid>`, `-debugFeedCard`.
+**Emulator suite (own ports 8381/9291/9391, serial)**: `Test Suites: 4 passed, 4 total` / `Tests: 3 skipped, 83 passed, 86 total`. Rules untouched.
+**NOT verified**: tapping Save/pickers in the create sheet; VoiceOver; Reduce Motion (code only); notification delivery; Firestore-backed detail observe; feed Retry/empty states visually; dark/AX screenshots of the empty and error states (only light, default size).
