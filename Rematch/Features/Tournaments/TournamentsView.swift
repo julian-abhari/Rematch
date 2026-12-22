@@ -68,6 +68,8 @@ struct TournamentsView: View {
                                 }
                             }
                             .listStyle(.plain)
+                            .scrollContentBackground(.hidden)
+                            .background(Color(.systemGroupedBackground))
                         }
                     }
                 }

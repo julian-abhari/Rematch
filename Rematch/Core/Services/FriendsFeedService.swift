@@ -14,8 +14,13 @@ struct FriendFeedEntry: Identifiable {
     var primaryActorName: String  // Name of the main player (for display like "Shawn beat Alex")
     var primaryActorAvatar: AvatarConfig
     var secondaryActorName: String?  // Optional second player name
+    var primaryActorId: String = ""
+    var secondaryActorId: String?
     
-    init(match: Match, primaryActorName: String, primaryActorAvatar: AvatarConfig, secondaryActorName: String?) {
+    init(match: Match, primaryActorName: String, primaryActorAvatar: AvatarConfig, secondaryActorName: String?,
+         primaryActorId: String = "", secondaryActorId: String? = nil) {
+        self.primaryActorId = primaryActorId
+        self.secondaryActorId = secondaryActorId
         self.id = match.id
         self.match = match
         self.primaryActorName = primaryActorName
@@ -62,8 +67,10 @@ enum FriendsFeedService {
             return allMatches
         }
         
-        // Filter out matches where current user is a participant
-        let filtered = results.filter { !$0.participantIds.contains(currentUserId) }
+        // Dedupe by id (a match between friends in different chunks is returned by both queries),
+        // then drop matches the current user is in.
+        var seen = Set<String>()
+        let filtered = results.filter { !$0.participantIds.contains(currentUserId) && seen.insert($0.id).inserted }
         
         // Sort by playedAt descending
         return filtered.sorted { $0.playedAt > $1.playedAt }
@@ -93,60 +100,65 @@ enum FriendsFeedService {
     /// - Returns: Enriched feed entries ready for display
     static func enrichFeedEntries(
         matches: [Match],
+        currentUserId: String = "",
         userNames: @escaping @Sendable (String) async throws -> String,
         userAvatars: @escaping @Sendable (String) async throws -> AvatarConfig
     ) async throws -> [FriendFeedEntry] {
-        var entries: [FriendFeedEntry] = []
-        
-        for match in matches {
-            // Get participant UIDs (excluding current user)
-            let participantUids = match.participantIds.filter { $0 != "current_user_placeholder" }
-            
-            guard !participantUids.isEmpty else { continue }
-            
-            // Primary actor is the first participant (or winner if available)
-            let primaryUid: String
-            let secondaryName: String?
-            
-            if match.result.type == .win, let winners = match.result.winnerUids, !winners.isEmpty {
-                primaryUid = winners.first!
-                secondaryName = participantUids.first { $0 != primaryUid }
-            } else {
-                primaryUid = participantUids.first!
-                secondaryName = participantUids.count > 1 ? participantUids[1] : nil
+        // Batch profile lookups: each distinct uid is fetched exactly once (in parallel).
+        let uids = Set(matches.flatMap(\.participantIds)).subtracting([currentUserId])
+        var profiles: [String: (name: String, avatar: AvatarConfig)] = [:]
+        await withTaskGroup(of: (String, String, AvatarConfig)?.self) { group in
+            for uid in uids {
+                group.addTask {
+                    guard let name = try? await userNames(uid), let avatar = try? await userAvatars(uid) else { return nil }
+                    return (uid, name, avatar)
+                }
             }
+            for await result in group {
+                if let (uid, name, avatar) = result { profiles[uid] = (name, avatar) }
+            }
+        }
+        
+        var entries: [FriendFeedEntry] = []
+        for match in matches {
+            let participantUids = match.participantIds.filter { $0 != currentUserId }
+            guard let firstUid = participantUids.first else { continue }
             
-            // Fetch user data in parallel
-            let (primaryName, primaryAvatar) = try await (
-                userNames(primaryUid),
-                userAvatars(primaryUid)
-            )
-            
-            let secondaryNameResolved = secondaryName != nil ? try await userNames(secondaryName!) : nil
+            let primaryUid: String
+            if match.result.type == .win, let winner = match.result.winnerUids?.first, participantUids.contains(winner) {
+                primaryUid = winner
+            } else {
+                primaryUid = firstUid
+            }
+            let secondaryUid = participantUids.first { $0 != primaryUid }
+            guard let primary = profiles[primaryUid] else { continue }
             
             entries.append(FriendFeedEntry(
                 match: match,
-                primaryActorName: primaryName,
-                primaryActorAvatar: primaryAvatar,
-                secondaryActorName: secondaryNameResolved
+                primaryActorName: primary.name,
+                primaryActorAvatar: primary.avatar,
+                secondaryActorName: secondaryUid.flatMap { profiles[$0]?.name },
+                primaryActorId: primaryUid,
+                secondaryActorId: secondaryUid
             ))
         }
-        
         return entries
     }
     
     /// Format a friend feed entry for display (e.g., "Shawn beat Alex at Catan")
     static func formatFeedRowText(_ entry: FriendFeedEntry) -> String {
-        let action: String
         switch entry.match.result.type {
         case .win:
-            if let winners = entry.match.result.winnerUids,
-               let winnerName = entry.secondaryActorName,
-               winners.contains(entry.secondaryActorName!) {
-                // Secondary actor won
-                return "\(entry.secondaryActorName ?? "Someone") beat \(entry.primaryActorName) at \(entry.match.gameTitle ?? "a game")"
+            let game = entry.match.gameTitle ?? "a game"
+            if let secondary = entry.secondaryActorName,
+               let winners = entry.match.result.winnerUids,
+               let secondaryId = entry.secondaryActorId, winners.contains(secondaryId), !winners.contains(entry.primaryActorId) {
+                return "\(secondary) beat \(entry.primaryActorName) at \(game)"
             }
-            return "\(entry.primaryActorName) won at \(entry.match.gameTitle ?? "a game")"
+            if let secondary = entry.secondaryActorName {
+                return "\(entry.primaryActorName) beat \(secondary) at \(game)"
+            }
+            return "\(entry.primaryActorName) won at \(game)"
         case .draw:
             if let secondary = entry.secondaryActorName {
                 return "\(entry.primaryActorName) drew with \(secondary) at \(entry.match.gameTitle ?? "a game")"

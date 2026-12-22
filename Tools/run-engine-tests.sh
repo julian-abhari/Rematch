@@ -19,6 +19,8 @@ swiftc -o /tmp/engine-tests \
     "$REMATCH_DIR/Core/Models/Match.swift" \
     "$REMATCH_DIR/Core/Services/TournamentEngine.swift" \
     "$REMATCH_DIR/Core/Services/ReminderPlanner.swift" \
+    "$REMATCH_DIR/Core/Services/FriendsFeedService.swift" \
+    "$REMATCH_DIR/Core/Models/AvatarConfig.swift" \
     "$REMATCH_DIR/Core/Services/Stats/StreakStats.swift" \
     "$REMATCH_DIR/Core/Services/Stats/HeadToHeadStats.swift" \
     "$SCRIPT_DIR/ReminderStatsTests.swift" \

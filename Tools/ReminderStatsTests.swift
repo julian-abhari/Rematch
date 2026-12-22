@@ -143,4 +143,28 @@ func runReminderAndStatsTests() {
         try _assertEqual(StreakStats.calculateOverallStreaks(from: [w], playerUid: "me").currentWinStreak, 1)
         try _assertEqual(HeadToHeadStats.calculateCurrentStreak(from: [w], playerUid: "me"), 0)
     }
+    
+    // MARK: Friends feed
+    
+    _test("feed: matches returned by two chunks are deduped and own matches dropped") {
+        let a = versus("m1", daysAgo: 1, winner: "x")
+        var fm = a; fm.participantIds = ["f1", "f2"]
+        var mn = a; mn.id = "m2"; mn.participantIds = ["me", "f1"]
+        let friendsMatch = fm, mine = mn
+        let result = try? awaitSync { try await FriendsFeedService.fetchFriendsFeed(friendIds: ["f1", "f2"], currentUserId: "me") { _ in [friendsMatch, mine] } }
+        try _assertEqual(result?.count, 1)
+        try _assertEqual(result?.first?.id, "m1")
+    }
+}
+
+/// Blocks on an async call (test harness only).
+private func awaitSync<T>(_ body: @escaping () async throws -> T) throws -> T {
+    var out: Result<T, Error>?
+    let sem = DispatchSemaphore(value: 0)
+    Task {
+        do { out = .success(try await body()) } catch { out = .failure(error) }
+        sem.signal()
+    }
+    sem.wait()
+    return try out!.get()
 }

@@ -299,3 +299,26 @@ DONE (build verified with xcodebuild each commit):
 - Added `-signedIn` launch arg (with `-useInMemory`) -> `InMemoryAuthProvider(signedInAs:)`; without it the app stops at onboarding because in-memory auth starts signed out.
 NOT DONE: reminder cancel on delete / re-arm scheduling, live detail view + Log Match, friends feed on Home, stats tests, detail-view premium pass. Create error only shows when list is empty (no alert yet). Rules untouched; emulator suite not re-run.
 Verified visually (shots_t5): list with seeded "Game Night" 2/3 and create sheet top. Could not tap (no simulator UI automation), so friend/game pickers, detail view and saving were NOT exercised at runtime.
+
+---
+## T5 report 2 (follow-up task)
+**Verified by running** (own simulator `t5-sim`; the default "iPhone 17 Pro" is shared and other agents overwrite the app there; screenshots in `/private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_t5/`): list (light/dark/AX-XL), create sheet prefilled (friend Bob + 3 games), saved tournament in list, detail (ongoing, dark), Log Match sheet prefilled with Catan, and the LIVE completion path (repo createMatch -> in-memory hook -> recompute -> observe -> UI: 3/3, trophy banner, crown on the leader, confetti).
+**DEBUG launch args** (`Features/Tournaments/DebugLaunch.swift`, `#if DEBUG`): `-useInMemory -signedIn -openTab tournaments -openCreateTournament -prefillCreate -autoSaveTournament -openTournament "<title>" -openLogMatch -debugLogAndComplete`. Hook in `RootView` (RematchApp.swift) is a 6-line `#if DEBUG` branch.
+**Shared-file edits to tell the merger about**
+- `NewMatchSheet`: new `init(environment:tournamentId:tournamentRound:selectedGameId:selectedGameTitle:)` (all optional); saves `tournamentId/Round` only when the tournament toggle is on; "me"/"friend" winner tags are mapped to real uids on save (they were saved literally); friend `Menu` replaces the no-op "Select Friend" button. F4's rewrite should keep the init signature.
+- `AppEnvironment` (in-memory branch): wires `InMemoryMatchRepository.onMatchSaved/onMatchDeleted` -> `InMemoryTournamentRepository`. `AuthProviding`: `InMemoryAuthProvider(signedInAs:)` + `-signedIn` arg (G5 made it start signed in on another branch: take theirs and drop mine).
+- `InMemoryFriendRepository.getFriends` was returning nothing (key split on "_" and users keyed by tag): fixed.
+- `TournamentEngine.rearmRecurringTournament(_, now:)`: deterministic id `"<id>_r<round+1>"` and date stepped from the ORIGINAL date until in the future (no month-end drift, never in the past).
+**Reminders**: `ReminderPlanner` (pure, floating wall-clock components, no time zone, past recurring date rolls forward) + `TournamentReminderCoordinator.reconcile(visible:)` called after every list load: schedules active tournaments with a reminder time, cancels completed/no-reminder ones and any pending reminder whose tournament is no longer visible (covers delete and re-armed rounds created on another device). There is no `deleteTournament` in the repository protocol, so "cancel on delete" works through reconcile only.
+**Stats**: one implementation (`StreakCore`) used by overall + head-to-head; order independent; loss streaks accumulate (L3), draws reset, progress ignored.
+**Friends feed**: `FriendsFeedService` dedupes across chunks, batches profile lookups (each uid once), no force unwraps, correct "X beat Y" wording; `FriendsFeedSectionViewModel(environment:)` + `load()`; Retry now reloads with real friend ids.
+**EXACT HomeView insertion (F4 owns HomeView; not edited)** in `friendsFeedSection`, replace the current friends feed with:
+```swift
+@StateObject private var feedVM: FriendsFeedSectionViewModel   // init: FriendsFeedSectionViewModel(environment: environment)
+...
+FriendsFeedSection(viewModel: feedVM)
+    .task { await feedVM.load() }
+```
+(`FriendsFeedSection` renders a `Section`; inside a ScrollView/VStack wrap it in a `LazyVStack` or switch HomeView to a `List`, otherwise the header does not render.) Also `.refreshable { await feedVM.load() }`.
+**Tests**: `Tools/run-engine-tests.sh` now 39/39 (planner incl. DST spring/fall, re-arm, streaks, feed dedupe). Emulator suite not re-run (rules untouched).
+**NOT done / not verified**: tapping through pickers and Save in the Create sheet (only prefilled via debug args), `Start Tournament` button, notification permission prompt and actual notification delivery (planner is tested, `UNUserNotificationCenter` is not), Firestore observe path for the detail view (in-memory only), Reduce Motion (code checks `accessibilityReduceMotion`, not screenshotted), VoiceOver (labels added, not run), friends feed on Home (service + VM done and unit-tested for dedupe only, not mounted). Log Match does not prefill the opponent (needs participants in the sheet's API).

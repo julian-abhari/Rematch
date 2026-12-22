@@ -12,151 +12,105 @@ struct TournamentCard: View {
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Title and status badge
-            HStack {
-                Text(tournament.title)
-                    .font(.headline)
-                
-                Spacer()
-                
-                statusBadge
-            }
-            
-            // Game progress bar
-            HStack(spacing: 8) {
-                Text(progressText)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                
-                Spacer()
-                
-                Text("Games")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-            }
-            
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    // Background track
-                    Rectangle()
-                        .fill(Color.gray.opacity(0.3))
-                        .frame(height: 6)
-                        .cornerRadius(3)
-                    
-                    // Progress fill
-                    Rectangle()
-                        .fill(progressColor)
-                        .frame(width: geometry.size.width * tournamentProgress)
-                        .cornerRadius(3)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(tournament.title).font(.headline)
+                    Spacer(minLength: 8)
+                    statusBadge
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tournament.title).font(.headline)
+                    statusBadge
                 }
             }
-            .frame(height: 6)
-            .accessibilityLabel("Progress: \(tournament.coveredGameIds.count) of \(tournament.gameIds.count) games completed")
             
-            // Additional info (date, round, recurrence)
-            if let scheduledDate = tournament.scheduledDate {
-                HStack(spacing: 12) {
-                    Image(systemName: "calendar")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    
-                    Text(formatDate(scheduledDate))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    
-                    if tournament.recurrence != .none {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        
-                        Text(recurrenceDisplayName)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    
-                    if tournament.round > 1 {
-                        Text("Round \(tournament.round)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    gamesText
+                    Spacer()
+                    recurrenceLabel
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    gamesText
+                    recurrenceLabel
+                }
+            }
+            
+            TournamentProgressBar(
+                covered: tournament.coveredGameIds.count,
+                total: tournament.gameIds.count,
+                tint: tournament.status == .completed ? .green : .accentColor
+            )
+            
+            if let date = tournament.scheduledDate {
+                Label(date.formatted(.dateTime.month().day().year()), systemImage: "calendar")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
         }
-        .padding(12)
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(12)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+    
+    private var gamesText: some View {
+        Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count) games")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .contentTransition(.numericText())
+    }
+    
+    @ViewBuilder private var recurrenceLabel: some View {
+        if tournament.recurrence != .none {
+            Label(recurrenceName, systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
     }
     
     private var statusBadge: some View {
-        Text(statusDisplayName)
-            .font(.caption)
-            .fontWeight(.semibold)
-            .padding(.horizontal, 8)
+        Label(statusName, systemImage: statusSymbol)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(statusColor)
+            .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(statusBadgeColor.opacity(0.2))
-            .foregroundColor(statusBadgeColor)
-            .cornerRadius(6)
+            .background(statusColor.opacity(0.15), in: Capsule())
     }
     
-    private var statusDisplayName: String {
+    private var statusName: String {
         switch tournament.status {
-        case .upcoming:
-            return "Upcoming"
-        case .ongoing:
-            return "Ongoing"
-        case .completed:
-            return "Completed"
+        case .upcoming: "Upcoming"
+        case .ongoing: "Ongoing"
+        case .completed: "Completed"
         }
     }
     
-    private var statusBadgeColor: Color {
+    private var statusSymbol: String {
         switch tournament.status {
-        case .upcoming:
-            return .orange
-        case .ongoing:
-            return .blue
-        case .completed:
-            return .green
+        case .upcoming: "clock"
+        case .ongoing: "play.fill"
+        case .completed: "checkmark.seal.fill"
         }
     }
     
-    private var progressText: String {
-        "\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)"
-    }
-    
-    private var tournamentProgress: Double {
-        guard !tournament.gameIds.isEmpty else { return 0 }
-        return Double(tournament.coveredGameIds.count) / Double(tournament.gameIds.count)
-    }
-    
-    private var progressColor: Color {
-        switch tournamentProgress {
-        case 1.0:
-            return .green
-        case 0.6..<1.0:
-            return .blue
-        default:
-            return .orange
+    private var statusColor: Color {
+        switch tournament.status {
+        case .upcoming: .orange
+        case .ongoing: .blue
+        case .completed: .green
         }
     }
     
-    private var recurrenceDisplayName: String {
+    private var recurrenceName: String {
         switch tournament.recurrence {
-        case .daily:
-            return "Daily"
-        case .weekly:
-            return "Weekly"
-        case .monthly:
-            return "Monthly"
-        case .none:
-            return ""
+        case .daily: "Daily"
+        case .weekly: "Weekly"
+        case .monthly: "Monthly"
+        case .none: ""
         }
-    }
-    
-    private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        return formatter.string(from: date)
     }
 }
 

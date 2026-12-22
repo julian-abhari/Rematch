@@ -31,7 +31,34 @@ final class FriendsFeedSectionViewModel: ObservableObject {
         self.currentUserId = currentUserId
     }
     
+    /// Convenience: wire the feed to real repositories. Friend ids come from the signed-in user's profile.
+    convenience init(environment: AppEnvironment) {
+        let users = environment.userRepository
+        let matches = environment.matchRepository
+        self.init(
+            fetchFriendsFeed: { _, uid in try await matches.getFriendsFeed(for: uid, limit: 30) },
+            fetchUserName: { try await users.getUser(uid: $0).displayName },
+            fetchUserAvatar: { try await users.getUser(uid: $0).avatar },
+            currentUserId: environment.authProvider.currentUserUid ?? ""
+        )
+        self.friendIdsProvider = { [environment] in
+            guard let uid = environment.authProvider.currentUserUid,
+                  let me = try? await users.getUser(uid: uid) else { return [] }
+            return me.friendIds
+        }
+    }
+    
+    private var friendIdsProvider: (() async -> [String])?
+    private var lastFriendIds: [String] = []
+    
+    /// Loads friend ids (when wired via `init(environment:)`) and then the feed.
+    func load() async {
+        if let provider = friendIdsProvider { lastFriendIds = await provider() }
+        await loadFeed(friendIds: lastFriendIds)
+    }
+    
     func loadFeed(friendIds: [String]) async {
+        lastFriendIds = friendIds
         isLoading = true
         errorMessage = nil
         
@@ -40,6 +67,7 @@ final class FriendsFeedSectionViewModel: ObservableObject {
             
             entries = try await FriendsFeedService.enrichFeedEntries(
                 matches: matches,
+                currentUserId: currentUserId,
                 userNames: fetchUserName,
                 userAvatars: fetchUserAvatar
             )
@@ -68,7 +96,7 @@ struct FriendsFeedSection: View {
                         .foregroundColor(.secondary)
                     Button("Retry") {
                         Task {
-                            await viewModel.loadFeed(friendIds: [])  // Pass friendIds from parent
+                            await viewModel.load()
                         }
                     }
                     .buttonStyle(.bordered)
