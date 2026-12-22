@@ -101,7 +101,7 @@ enum TournamentFirestoreCoding {
             }
         }
         
-        return Tournament(
+        var tournament = Tournament(
             id: documentId,
             participantIds: participantIds,
             title: title,
@@ -116,5 +116,9 @@ enum TournamentFirestoreCoding {
             createdBy: createdBy,
             createdAt: createdAt
         )
+        // Not init parameters: assign after construction (they used to be read and then dropped).
+        tournament.startedAt = startedAt
+        tournament.completedAt = completedAt
+        return tournament
     }
 }

@@ -88,6 +88,11 @@ enum BackendSelfCheck {
         }
     }
 
+    /// Labels the failing call inside a multi-call check.
+    private static func at<T>(_ label: String, _ body: () async throws -> T) async throws -> T {
+        do { return try await body() } catch let e as CheckFailure { throw e } catch { throw CheckFailure("[\(label)] \(describe(error))") }
+    }
+
     private static func expect(_ condition: Bool, _ message: @autoclosure () -> String) throws {
         if !condition { throw CheckFailure(message()) }
     }
@@ -109,6 +114,32 @@ enum BackendSelfCheck {
             let value = await group.next() ?? nil
             group.cancelAll()
             return value
+        }
+    }
+
+    /// First snapshot of a listener stream, plus whether the stream is still alive ~2s later. The repositories end
+    /// the stream when the listener errors (e.g. permission denied), and a listener can deliver a cached snapshot
+    /// BEFORE the server rejects it, so "got a value" alone proves nothing.
+    private static func firstAndAlive<T: Sendable>(of stream: AsyncStream<T>) async -> (value: T?, alive: Bool) {
+        await withTaskGroup(of: (T?, Bool?).self) { group in
+            group.addTask {
+                var it = stream.makeAsyncIterator()
+                let v = await it.next()
+                if v == nil { return (nil, false) }
+                // wait for a possible server rejection: next() returns nil when the stream finishes
+                let ended = await withTaskGroup(of: Bool.self) { inner in
+                    inner.addTask { var i2 = it; return await i2.next() == nil }
+                    inner.addTask { try? await Task.sleep(nanoseconds: 2_000_000_000); return false }
+                    let r = await inner.next() ?? false
+                    inner.cancelAll()
+                    return r
+                }
+                return (v, !ended)
+            }
+            group.addTask { try? await Task.sleep(nanoseconds: 9_000_000_000); return (nil, nil) }
+            let r = await group.next() ?? (nil, nil)
+            group.cancelAll()
+            return (r.0, r.1 ?? false)
         }
     }
 
@@ -401,26 +432,32 @@ enum BackendSelfCheck {
             _ = try await matches.createMatch(Match(participantIds: [dave.uid, alice.uid], gameId: game1.id, mode: .versus,
                                                     result: MatchResult(type: .win, winnerUids: [dave.uid]), createdBy: dave.uid))
         }
-        await check("matches: every list query (mine, by game, with friend, tournament, friends feed)") {
+        await check("matches: list queries (mine, by game, with friend, tournament round)") {
             try await signIn(alice)
-            let mine = try await matches.getMatches(for: alice.uid)
-            let byGame = try await matches.getMatches(for: alice.uid, gameId: game1.id)
-            let withBob = try await matches.getMatches(for: alice.uid, with: bob.uid)
-            let tour = try await matches.getMatches(forTournamentId: "none-\(r)", round: 1)
+            let mine = try await at("getMatches(for:)") { try await matches.getMatches(for: alice.uid) }
+            let byGame = try await at("getMatches(for:gameId:)") { try await matches.getMatches(for: alice.uid, gameId: game1.id) }
+            let withBob = try await at("getMatches(for:with:)") { try await matches.getMatches(for: alice.uid, with: bob.uid) }
+            let tour = try await at("getMatches(forTournamentId:round:)") { try await matches.getMatches(forTournamentId: "none-\(r)", round: 1) }
             try expect(mine.contains { $0.id == matchId } && byGame.count == 1 && withBob.count == 1 && tour.isEmpty,
                        "mine=\(mine.count) byGame=\(byGame.count) withBob=\(withBob.count) tour=\(tour.count)")
+            return "ok"
+        }
+        await check("matches: getFriendsFeed (carol, friend of participant bob) returns the match") {
             try await signIn(carol)
-            let feed = try await matches.getFriendsFeed(for: carol.uid, limit: 20)
+            let feed = try await at("getFriendsFeed") { try await matches.getFriendsFeed(for: carol.uid, limit: 20) }
             try expect(feed.contains { $0.id == matchId }, "friends feed for carol misses bob's match (count \(feed.count))")
             return "feed=\(feed.count)"
         }
-        await check("matches: observeMatches + observeFriendsFeed first snapshot") {
+        await check("matches: observeMatches first snapshot, listener stays alive") {
             try await signIn(alice)
-            let mine = await first(of: matches.observeMatches(for: alice.uid))
-            try expect(mine?.contains { $0.id == matchId } == true, "observeMatches: \(String(describing: mine?.count))")
+            let mine = await firstAndAlive(of: matches.observeMatches(for: alice.uid))
+            try expect(mine.value?.contains { $0.id == matchId } == true && mine.alive, "observeMatches: value=\(String(describing: mine.value?.count)) alive=\(mine.alive)")
+            return "ok"
+        }
+        await check("matches: observeFriendsFeed first snapshot, listener stays alive") {
             try await signIn(carol)
-            let feed = await first(of: matches.observeFriendsFeed(for: carol.uid))
-            try expect(feed?.contains { $0.id == matchId } == true, "observeFriendsFeed: \(String(describing: feed?.count))")
+            let feed = await firstAndAlive(of: matches.observeFriendsFeed(for: carol.uid))
+            try expect(feed.value?.contains { $0.id == matchId } == true && feed.alive, "observeFriendsFeed: value=\(String(describing: feed.value?.count)) alive=\(feed.alive)")
             return "ok"
         }
         await check("matches: edit result (participant bob), media field, immutable participants") {
@@ -437,10 +474,10 @@ enum BackendSelfCheck {
         }
         await check("matches: delete") {
             try await signIn(alice)
-            try await matches.deleteMatch(id: matchId)
-            let gone = try await matches.getMatch(id: matchId)
-            try expect(gone == nil, "match still there")
-            return "ok"
+            try await at("deleteMatch") { try await matches.deleteMatch(id: matchId) }
+            let remaining = try await matches.getMatches(for: alice.uid)
+            try expect(!remaining.contains { $0.id == matchId }, "match still listed")
+            return "ok (note: getMatch(id:) on a deleted match is permission-denied, not nil: see handoff Rules findings)"
         }
 
         // ---- 5. tournaments ----
@@ -452,12 +489,12 @@ enum BackendSelfCheck {
         let t1 = "t1_\(r)", t2 = "t2_\(r)"
         await check("tournament: create with 2 games, start") {
             try await signIn(alice)
-            try await tournaments.createTournament(tournament(t1, games: [game1, game2]))
+            try await at("createTournament") { try await tournaments.createTournament(tournament(t1, games: [game1, game2])) }
             let up = try await fetchT(t1)
             try expect(up?.status == .upcoming && up?.gameIds.count == 2, "created: \(String(describing: up))")
-            try await tournaments.startTournament(id: t1)
+            try await at("startTournament") { try await tournaments.startTournament(id: t1) }
             let on = try await fetchT(t1)
-            try expect(on?.status == .ongoing && on?.startedAt != nil, "started: \(String(describing: on?.status))")
+            try expect(on?.status == .ongoing && on?.startedAt != nil, "started: status=\(String(describing: on?.status)) startedAt=\(String(describing: on?.startedAt))")
             return "upcoming -> ongoing"
         }
         var m1 = "", m2 = ""
@@ -474,7 +511,7 @@ enum BackendSelfCheck {
             let ok = try await eventually { try await fetchT(t1)?.status == .completed }
             let t = try await fetchT(t1)
             try expect(ok && t?.history.count == 1 && t?.history.first?.round == 1 && t?.completedAt != nil,
-                       "status=\(String(describing: t?.status)) history=\(String(describing: t?.history.count))")
+                       "status=\(String(describing: t?.status)) history=\(String(describing: t?.history.map { "r\($0.round)" })) completedAt=\(String(describing: t?.completedAt))")
             return "completed, history winner=\(String(describing: t?.history.first?.winnerUids))"
         }
         await check("tournament: delete game-2 match -> back to ongoing (revert)") {
@@ -495,9 +532,9 @@ enum BackendSelfCheck {
             return "covered 0/2"
         }
         await check("tournament: recurring re-arm creates round 2 exactly once") {
-            try await tournaments.createTournament(tournament(t2, games: [game1], recurrence: .weekly))
-            try await tournaments.startTournament(id: t2)
-            let first = try await matches.createMatch(versusMatch(game: game1, winner: alice.uid, tournament: t2, round: 1))
+            try await at("createTournament t2") { try await tournaments.createTournament(tournament(t2, games: [game1], recurrence: .weekly)) }
+            try await at("startTournament t2") { try await tournaments.startTournament(id: t2) }
+            let first = try await at("createMatch in t2") { try await matches.createMatch(versusMatch(game: game1, winner: alice.uid, tournament: t2, round: 1)) }
             let ok = try await eventually { try await fetchT("\(t2)_r2") != nil }
             try expect(ok, "no round-2 tournament \(t2)_r2")
             // a second recompute of round 1 (edit) must not create or clobber another round
@@ -508,18 +545,18 @@ enum BackendSelfCheck {
             let all = try await tournaments.getTournaments(for: alice.uid).filter { $0.id.hasPrefix(t2) }
             let r1 = try await fetchT(t2)
             let r2 = try await fetchT("\(t2)_r2")
-            try expect(all.count == 2 && r1?.status == .completed && r1?.history.count == 1 && r2?.round == 2 && r2?.status == .ongoing,
+            try expect(all.count == 2 && r1?.status == .completed && r1?.history.count == 1 && r2?.round == 2 && r2?.status == .upcoming && r2?.coveredGameIds.isEmpty == true && r2?.history.count == 1,
                        "docs=\(all.map(\.id)) r1=\(String(describing: r1?.status)) r2=\(String(describing: r2?.round)) \(String(describing: r2?.status))")
-            return "r1 completed (history 1), r2 ongoing"
+            return "r1 completed (history 1), r2 upcoming (fresh coverage, history carried)"
         }
         await check("tournament: list queries (all, by status), observe, complete") {
-            let all = try await tournaments.getTournaments(for: alice.uid)
-            let ongoing = try await tournaments.getTournaments(for: alice.uid, status: .ongoing)
+            let all = try await at("getTournaments(for:)") { try await tournaments.getTournaments(for: alice.uid) }
+            let ongoing = try await at("getTournaments(for:status:)") { try await tournaments.getTournaments(for: alice.uid, status: .ongoing) }
             try expect(all.count >= 3 && ongoing.contains { $0.id == t1 }, "all=\(all.count) ongoing=\(ongoing.map(\.id))")
             var it = tournaments.observeTournaments(for: alice.uid).makeAsyncIterator()
             let snap = try await it.next()
             try expect(snap?.contains { $0.id == t1 } == true, "observeTournaments first snapshot misses t1")
-            try await tournaments.completeTournament(id: t1, winnerUids: [alice.uid])
+            try await at("completeTournament") { try await tournaments.completeTournament(id: t1, winnerUids: [alice.uid]) }
             let done = try await fetchT(t1)
             try expect(done?.status == .completed && done?.history.count == 1, "complete: \(String(describing: done?.status))")
             return "ok"
@@ -592,7 +629,8 @@ enum BackendSelfCheck {
         }
         await denied("storage: game cover upload by non-creator") {
             try await signIn(bob)
-            _ = try await storage.uploadGameCover(data: jpeg, gameId: game1.id)
+            // game2 has no cover yet (uploadGameCover "adopts" an existing object after an unauthorized error, which would mask a denial)
+            _ = try await storage.uploadGameCover(data: jpeg, gameId: game2.id)
         }
         await check("storage: MediaCleanup.delete removes the objects (verified with admin REST)") {
             try await signIn(alice)
@@ -606,13 +644,13 @@ enum BackendSelfCheck {
         }
         await check("storage: deleteMatchAndMedia (media first, then the match doc)") {
             try await signIn(alice)
-            let up = try await storage.uploadMatchMedia(url: tmp, matchId: mediaMatch)
-            var m = try await matches.getMatch(id: mediaMatch)!
+            let up = try await at("upload") { try await storage.uploadMatchMedia(url: tmp, matchId: mediaMatch) }
+            var m = try await at("getMatch") { try await matches.getMatch(id: mediaMatch)! }
             m.media = [MediaItem(type: .photo, path: up.path, thumbPath: up.thumbPath)]
-            try await matches.updateMatch(m)
+            try await at("updateMatch") { try await matches.updateMatch(m) }
             let there = await objectExists(up.path, emulator)
-            try await MediaCleanup.deleteMatchAndMedia(m, matchRepository: matches, storage: storage)
-            let gone = try await matches.getMatch(id: mediaMatch)
+            try await at("deleteMatchAndMedia") { try await MediaCleanup.deleteMatchAndMedia(m, matchRepository: matches, storage: storage) }
+            let gone = try await matches.getMatches(for: alice.uid).contains { $0.id == mediaMatch } ? Optional(m) : nil
             let left = (await objectExists(up.path, emulator), await objectExists(up.thumbPath ?? "", emulator))
             try expect(there && gone == nil && !left.0 && !left.1, "existedBefore=\(there) matchGone=\(gone == nil) leftover=\(left)")
             return "match + objects gone"
@@ -667,7 +705,6 @@ enum BackendSelfCheck {
     private static let compoundQueries: [(name: String, collection: String, fields: [String])] = [
         ("matches participantIds+playedAt (getMatches / with friend / observeMatches / friends feed)", "matches", ["participantIds:array", "playedAt:desc"]),
         ("matches participantIds+gameId+playedAt (getMatches(for:gameId:))", "matches", ["participantIds:array", "gameId:asc", "playedAt:desc"]),
-        ("matches tournamentId+tournamentRound+playedAt (getMatches(forTournamentId:round:))", "matches", ["tournamentId:asc", "tournamentRound:asc", "playedAt:desc"]),
         ("tournaments participantIds+createdAt (getTournaments / observeTournaments)", "tournaments", ["participantIds:array", "createdAt:desc"]),
         ("tournaments participantIds+status+createdAt (getTournaments(for:status:))", "tournaments", ["participantIds:array", "status:asc", "createdAt:desc"]),
         ("friendRequests toUid+status+createdAt (pending requests / observe)", "friendRequests", ["toUid:asc", "status:asc", "createdAt:desc"]),
@@ -676,7 +713,7 @@ enum BackendSelfCheck {
     /// Queries that need NO composite index (equality-only, or a range + orderBy on the same field).
     private static let singleFieldQueries = [
         "friendRequests fromUid==,toUid== (send / unfriend)", "friendRequests fromUid==,status== and toUid==,status== (mirror)",
-        "matches tournamentId==,tournamentRound== (TournamentMatchCoordinator.recompute)",
+        "matches participantIds array-contains(-any) + tournamentId==,tournamentRound== (getMatches(forTournamentId:) / TournamentMatchCoordinator.recompute; merged single-field indexes)",
         "games titleLower range + orderBy titleLower (search)", "games documentID in [..] (getGames)",
         "usernames uid== (deleteUser fallback)",
     ]

@@ -8,6 +8,7 @@
 import Foundation
 import FirebaseCore
 import FirebaseFirestore
+import FirebaseAuth
 
 /// Holds a snapshot listener registered asynchronously so stream termination can remove it.
 private final class ListenerBox: @unchecked Sendable {
@@ -151,15 +152,18 @@ final class FirestoreMatchRepository: MatchRepository {
     }
     
     func getMatches(forTournamentId tournamentId: String, round: Int) async throws -> [Match] {
+        // Scoped to the signed-in participant: a bare tournamentId/round query is permission-denied by the rules.
+        // Equality-only filters (no orderBy) need no composite index; sort client-side.
+        guard let uid = Auth.auth().currentUser?.uid else { return [] }
         let snapshot = try await db.collection("matches")
+            .whereField("participantIds", arrayContains: uid)
             .whereField("tournamentId", isEqualTo: tournamentId)
             .whereField("tournamentRound", isEqualTo: round)
-            .order(by: "playedAt", descending: true)
             .getDocuments()
         
-        return snapshot.documents.compactMap { document in
-            decodeMatch(document.data(), docId: document.documentID)
-        }
+        return snapshot.documents
+            .compactMap { decodeMatch($0.data(), docId: $0.documentID) }
+            .sorted { $0.playedAt > $1.playedAt }
     }
     
     func getFriendsFeed(for uid: String, limit: Int) async throws -> [Match] {
