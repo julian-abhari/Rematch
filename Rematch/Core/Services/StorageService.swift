@@ -38,6 +38,10 @@ protocol StorageService {
     /// Download a Storage path to a temp file (videos, sharing). The caller deletes it.
     func downloadFile(path: String) async throws -> URL
 
+    /// URL suitable for AVPlayer. Firebase returns a streaming download URL (no full download first);
+    /// the default (in-memory) falls back to a temp file.
+    func playbackURL(path: String) async throws -> URL
+
     /// Delete media from storage
     func deleteMedia(path: String) async throws
 }
@@ -62,6 +66,8 @@ extension StorageService {
         try data.write(to: url)
         return url
     }
+
+    func playbackURL(path: String) async throws -> URL { try await downloadFile(path: path) }
 
     /// True for paths of video files.
     static func isVideoPath(_ path: String) -> Bool { path.lowercased().hasSuffix(".mp4") }
@@ -279,6 +285,11 @@ final class FirebaseStorageService: StorageService {
         } catch {
             throw StorageError.downloadFailed(error)
         }
+    }
+
+    func playbackURL(path: String) async throws -> URL {
+        do { return try await storage.reference().child(path).downloadURL() }
+        catch { throw StorageError.downloadFailed(error) }
     }
 
     func deleteMedia(path: String) async throws {

@@ -29,7 +29,8 @@ extension View {
 /// What the share button hands to ShareLink once a page has loaded.
 private enum ShareItem {
     case image(UIImage)
-    case file(URL)
+    /// Videos stream for playback, so the file is only downloaded when the user taps Share.
+    case video(path: String)
 }
 
 struct MediaViewer: View {
@@ -38,6 +39,10 @@ struct MediaViewer: View {
     @State private var index: Int
     @State private var chromeVisible = true
     @State private var shareItems: [String: ShareItem] = [:]
+    @State private var isZoomed = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isPreparingShare = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(paths: [MediaPath], startIndex: Int = 0) {
         self.paths = paths
@@ -46,32 +51,38 @@ struct MediaViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black.opacity(1 - min(dragOffset / 400, 0.6)).ignoresSafeArea()
 
             TabView(selection: $index) {
                 ForEach(Array(paths.enumerated()), id: \.offset) { i, item in
-                    MediaPage(item: item, isCurrent: i == index) { shareItems[item.path] = $0 }
+                    MediaPage(item: item, isCurrent: i == index,
+                              onShareable: { shareItems[item.path] = $0 },
+                              onTap: { withAnimation(reduceMotion ? nil : .snappy) { chromeVisible.toggle() } },
+                              onZoomChange: { if i == index { isZoomed = $0 } })
                         .tag(i)
-                        .onTapGesture { withAnimation(.snappy) { chromeVisible.toggle() } }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
+            .offset(y: dragOffset)
+            // Swipe down to dismiss (vertical-dominant drags only, never while zoomed, so paging and panning keep working)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        guard !isZoomed, value.translation.height > 0, abs(value.translation.height) > abs(value.translation.width) * 1.5 else { return }
+                        dragOffset = value.translation.height
+                    }
+                    .onEnded { value in
+                        if dragOffset > 140 || value.predictedEndTranslation.height > 420, !isZoomed { dismiss() }
+                        withAnimation(reduceMotion ? nil : .snappy) { dragOffset = 0 }
+                    }
+            )
 
             if chromeVisible {
                 VStack {
                     topBar
                     Spacer()
-                    if paths.count > 1 {
-                        Text("\(index + 1) of \(paths.count)")
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, GamesTheme.spacingMD)
-                            .padding(.vertical, GamesTheme.spacingSM)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(.bottom, GamesTheme.spacingLG)
-                            .accessibilityLabel("Item \(index + 1) of \(paths.count)")
-                    }
+                    if paths.count > 1 { pageIndicator.padding(.bottom, GamesTheme.spacingLG) }
                 }
                 .transition(.opacity)
             }
@@ -79,6 +90,25 @@ struct MediaViewer: View {
         .preferredColorScheme(.dark)
         .statusBarHidden(!chromeVisible)
         .sensoryFeedback(.selection, trigger: index)
+    }
+
+    @ViewBuilder private var pageIndicator: some View {
+        Group {
+            if paths.count <= 8 {
+                HStack(spacing: 6) {
+                    ForEach(0..<paths.count, id: \.self) { i in
+                        Circle().fill(i == index ? Color.white : Color.white.opacity(0.4)).frame(width: 7, height: 7)
+                    }
+                }
+            } else {
+                Text("\(index + 1) of \(paths.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.white)
+            }
+        }
+        .padding(.horizontal, GamesTheme.spacingMD)
+        .padding(.vertical, GamesTheme.spacingSM)
+        .background(.ultraThinMaterial, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Item \(index + 1) of \(paths.count)")
     }
 
     private var topBar: some View {
@@ -90,16 +120,34 @@ struct MediaViewer: View {
                 case .image(let image):
                     ShareLink(item: Image(uiImage: image), preview: SharePreview("Photo", image: Image(uiImage: image))) { chromeIcon("square.and.arrow.up") }
                         .accessibilityLabel("Share")
-                case .file(let url):
-                    ShareLink(item: url) { chromeIcon("square.and.arrow.up") }
-                        .accessibilityLabel("Share")
+                case .video(let path):
+                    Button { shareVideo(path: path) } label: {
+                        if isPreparingShare { ProgressView().tint(.white).frame(width: GamesTheme.minHitSize, height: GamesTheme.minHitSize) }
+                        else { chromeIcon("square.and.arrow.up") }
+                    }
+                    .disabled(isPreparingShare)
+                    .accessibilityLabel("Share video")
+                    .accessibilityHint(isPreparingShare ? "Preparing the video" : "Downloads the video, then opens the share sheet")
                 }
             } else {
-                chromeIcon("square.and.arrow.up").opacity(0.4).accessibilityLabel("Share unavailable until loaded")
+                Button {} label: { chromeIcon("square.and.arrow.up").opacity(0.4) }
+                    .disabled(true)
+                    .accessibilityLabel("Share")
+                    .accessibilityHint("Available once the item has loaded")
             }
         }
         .padding(.horizontal, GamesTheme.spacingLG)
         .padding(.top, GamesTheme.spacingSM)
+    }
+
+    /// Downloads the video to a temp file, shares it, and removes the file when the sheet closes.
+    private func shareVideo(path: String) {
+        isPreparingShare = true
+        Task {
+            defer { isPreparingShare = false }
+            guard let url = try? await ImagePipeline.shared.file(path: path) else { return }
+            ShareSheet.present(url: url) { try? FileManager.default.removeItem(at: url) }
+        }
     }
 
     private func chromeButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -121,11 +169,11 @@ private struct MediaPage: View {
     let item: MediaPath
     let isCurrent: Bool
     let onShareable: (ShareItem) -> Void
+    let onTap: () -> Void
+    let onZoomChange: (Bool) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: Phase = .loading
     @State private var player: AVPlayer?
-    @State private var tempFile: URL?
 
     enum Phase { case loading, photo(UIImage), video, failed(String) }
 
@@ -136,10 +184,11 @@ private struct MediaPage: View {
                 ProgressView().tint(.white).controlSize(.large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .photo(let image):
-                ZoomableImage(image: image)
+                ZoomableImage(image: image, onTap: onTap, onZoomChange: onZoomChange)
                     .accessibilityLabel("Photo")
                     .accessibilityHint("Pinch to zoom, double-tap to zoom in")
             case .video:
+                // System controls own taps on video pages (no chrome toggle here)
                 if let player { VideoPlayer(player: player).accessibilityLabel("Video") }
             case .failed(let message):
                 ContentUnavailableView {
@@ -152,12 +201,14 @@ private struct MediaPage: View {
                         .controlSize(.large)
                 }
                 .foregroundStyle(.white)
+                .onTapGesture(perform: onTap)
             }
         }
         .task(id: item.path) { await load() }
         .onChange(of: isCurrent) { _, current in if !current { player?.pause() } }
         .onDisappear {
             player?.pause()
+            player = nil
         }
     }
 
@@ -166,11 +217,12 @@ private struct MediaPage: View {
         phase = .loading
         do {
             if item.type == .video {
-                let url = try await ImagePipeline.shared.file(path: item.path)
-                tempFile = url
+                // Play with the silent switch on, and stream (no full download before the first frame).
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                let url = try await ImagePipeline.shared.playbackURL(path: item.path)
                 player = AVPlayer(url: url)
                 phase = .video
-                onShareable(.file(url))
+                onShareable(.video(path: item.path))
             } else {
                 let image = try await ImagePipeline.shared.image(path: item.path, maxPixel: 2400)
                 phase = .photo(image)
@@ -186,8 +238,10 @@ private struct MediaPage: View {
 
 private struct ZoomableImage: UIViewRepresentable {
     let image: UIImage
+    let onTap: () -> Void
+    let onZoomChange: (Bool) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap, onZoomChange: onZoomChange) }
 
     func makeUIView(context: Context) -> UIScrollView {
         let scroll = UIScrollView()
@@ -210,15 +264,32 @@ private struct ZoomableImage: UIViewRepresentable {
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         scroll.addGestureRecognizer(doubleTap)
+        // Single tap toggles chrome only when it is NOT the first half of a double-tap (no flicker on zoom).
+        let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTapped))
+        singleTap.require(toFail: doubleTap)
+        scroll.addGestureRecognizer(singleTap)
         return scroll
     }
 
     func updateUIView(_ scroll: UIScrollView, context: Context) {
         context.coordinator.imageView?.image = image
+        context.coordinator.onTap = onTap
+        context.coordinator.onZoomChange = onZoomChange
     }
 
     final class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
+        var onTap: () -> Void
+        var onZoomChange: (Bool) -> Void
+
+        init(onTap: @escaping () -> Void, onZoomChange: @escaping (Bool) -> Void) {
+            self.onTap = onTap
+            self.onZoomChange = onZoomChange
+        }
+
+        @objc func singleTapped() { onTap() }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { onZoomChange(scrollView.zoomScale > 1.01) }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
 
@@ -240,4 +311,19 @@ private struct ZoomableImage: UIViewRepresentable {
     let env = AppEnvironment(useInMemory: true, signedIn: true)
     return MediaViewer(paths: [.init(path: "missing/photo.jpg", type: .photo)])
         .environmentObject(env)
+}
+
+/// Presents the system share sheet from the top-most view controller.
+enum ShareSheet {
+    @MainActor
+    static func present(url: URL, onFinish: @escaping () -> Void) {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        var top = scene?.keyWindow?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        guard let top else { onFinish(); return }
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in onFinish() }
+        vc.popoverPresentationController?.sourceView = top.view
+        top.present(vc, animated: true)
+    }
 }
