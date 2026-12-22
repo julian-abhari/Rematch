@@ -78,7 +78,7 @@ struct WelcomeView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity)
-                    .background(.bar)
+                    .background(Brand.parchment)
             }
         }
         .onAppear { appeared = true }

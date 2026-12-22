@@ -67,7 +67,7 @@ struct StepScaffold<Content: View, Actions: View>: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity)
-                    .background(.bar)
+                    .background(Brand.parchment)
             }
         }
     }
@@ -85,6 +85,8 @@ struct ActionLabel: View {
         self.loading = loading
     }
 
+    @Environment(\.isEnabled) private var isEnabled
+
     var body: some View {
         ZStack {
             Group {
@@ -94,17 +96,29 @@ struct ActionLabel: View {
             if loading { ProgressView() }
         }
         .frame(maxWidth: .infinity)
+        // Disabled prominent buttons dim their white label into the gray fill; keep the text readable.
+        .foregroundStyle(isEnabled ? Color.white : Color.primary)
     }
 }
 
 extension View {
-    /// Primary action: large prominent system button.
+    /// Primary action: large prominent system button. Disabled stays a clearly visible (gray) button.
     func primaryAction() -> some View {
-        buttonStyle(.borderedProminent).controlSize(.large)
+        modifier(PrimaryActionModifier())
     }
-    /// Secondary action: large bordered system button.
+    /// Secondary action: large bordered system button with a primary-colored label (readable in dark mode).
     func secondaryAction() -> some View {
-        buttonStyle(.bordered).controlSize(.large)
+        buttonStyle(.bordered).controlSize(.large).tint(.primary)
+    }
+}
+
+private struct PrimaryActionModifier: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(isEnabled ? Color.accentColor : Color(.systemGray))
     }
 }
 
