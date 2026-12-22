@@ -81,80 +81,22 @@ enum HeadToHeadStats {
         )
     }
     
-    /// Calculate current streak for a player against another player
-    /// - Parameters:
-    ///   - matches: Matches sorted by playedAt descending (newest first)
-    ///   - playerUid: Player's UID
-    /// - Returns: Current streak (positive = wins, negative = losses)
+    /// Current streak for a player over the given head-to-head matches (any input order).
+    /// Positive = win streak, negative = loss streak, 0 = last game was a draw (or none).
     static func calculateCurrentStreak(
         from matches: [Match],
         playerUid: String
     ) -> Int {
-        var streak = 0
-        var counting = true
-        
-        for match in matches where counting {
-            guard match.mode == .versus else { continue }
-            
-            switch match.result.type {
-            case .win:
-                if let winners = match.result.winnerUids, winners.contains(playerUid) {
-                    streak += 1
-                } else {
-                    // Player lost, streak ends
-                    counting = false
-                }
-            case .draw:
-                // Draws don't break streaks but don't extend them either
-                continue
-            default:
-                // Other result types don't count
-                continue
-            }
-        }
-        
-        return streak
+        StreakCore.streaks(StreakCore.outcomes(from: matches, for: playerUid, versusOnly: true)).current
     }
     
-    /// Calculate longest win/loss streaks for a player
+    /// Current, longest win and longest loss streaks for a player (any input order)
     static func calculateStreakInfo(
         from matches: [Match],
         playerUid: String
     ) -> StreakInfo {
-        var currentStreak = 0
-        var longestWinStreak = 0
-        var longestLossStreak = 0
-        
-        for match in matches {
-            guard match.mode == .versus else { continue }
-            
-            switch match.result.type {
-            case .win:
-                if let winners = match.result.winnerUids, winners.contains(playerUid) {
-                    currentStreak += 1
-                    longestWinStreak = max(longestWinStreak, currentStreak)
-                } else {
-                    longestLossStreak = max(longestLossStreak, -currentStreak)
-                    currentStreak = 0
-                }
-            case .draw:
-                // Draws reset streak tracking
-                currentStreak = 0
-            default:
-                continue
-            }
-        }
-        
-        // Final check for negative streak
-        if currentStreak < 0 {
-            longestLossStreak = max(longestLossStreak, -currentStreak)
-        }
-        
-        return StreakInfo(
-            currentStreak: currentStreak,
-            longestWinStreak: longestWinStreak,
-            longestLossStreak: longestLossStreak
-        )
+        let r = StreakCore.streaks(StreakCore.outcomes(from: matches, for: playerUid, versusOnly: true))
+        return StreakInfo(currentStreak: r.current, longestWinStreak: r.longestWin, longestLossStreak: r.longestLoss)
     }
     
     /// Get matches between two players, sorted by date descending

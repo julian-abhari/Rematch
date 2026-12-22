@@ -285,18 +285,18 @@ enum TournamentEngine {
     }
     
     /// Recurrence re-arm: create next round after completion
-    static func rearmRecurringTournament(_ tournament: Tournament) -> Tournament {
+    static func rearmRecurringTournament(_ tournament: Tournament, now: Date = Date()) -> Tournament {
         precondition(tournament.recurrence != .none, "Only recurring tournaments can be re-armed")
         precondition(tournament.status == .completed, "Only completed tournaments can be re-armed")
         
         var next = Tournament(
-            id: UUID().uuidString,  // New tournament ID for the new round
+            id: "\(tournament.id)_r\(tournament.round + 1)",  // Deterministic: retries/concurrent devices write the same doc
             participantIds: tournament.participantIds,
             title: tournament.title,
             gameIds: tournament.gameIds,  // Same games (locked)
             coveredGameIds: [],  // Reset coverage
             status: .upcoming,
-            scheduledDate: nextScheduledDate(for: tournament),
+            scheduledDate: nextScheduledDate(for: tournament, now: now),
             recurrence: tournament.recurrence,
             reminderTime: tournament.reminderTime,
             round: tournament.round + 1,  // Increment round number
@@ -309,19 +309,27 @@ enum TournamentEngine {
     }
     
     /// Calculate the next scheduled date based on recurrence
-    private static func nextScheduledDate(for tournament: Tournament) -> Date? {
+    private static func nextScheduledDate(for tournament: Tournament, now: Date = Date()) -> Date? {
         guard let baseDate = tournament.scheduledDate else { return nil }
         
+        let component: Calendar.Component
         switch tournament.recurrence {
-        case .daily:
-            return Calendar.current.date(byAdding: .day, value: 1, to: baseDate)
-        case .weekly:
-            return Calendar.current.date(byAdding: .weekOfYear, value: 1, to: baseDate)
-        case .monthly:
-            return Calendar.current.date(byAdding: .month, value: 1, to: baseDate)
-        case .none:
-            return nil
+        case .daily: component = .day
+        case .weekly: component = .weekOfYear
+        case .monthly: component = .month
+        case .none: return nil
         }
+        
+        // Step from the ORIGINAL date (avoids month-end drift: Jan 31 -> Feb 28 -> Mar 31)
+        // until the result is in the future, so a late completion never yields a past date.
+        let calendar = Calendar.current
+        var steps = 1
+        var next = calendar.date(byAdding: component, value: steps, to: baseDate)
+        while let candidate = next, candidate <= now, steps < 2000 {
+            steps += 1
+            next = calendar.date(byAdding: component, value: steps, to: baseDate)
+        }
+        return next
     }
     
     /// Check if a tournament is complete

@@ -24,66 +24,68 @@ struct OverallStreakStats: Equatable {
     }
 }
 
+/// Outcome of one match from a single player's point of view
+enum StreakOutcome: Equatable {
+    case win, loss, draw
+}
+
+/// Single, tested streak implementation shared by overall and head-to-head stats.
+enum StreakCore {
+    /// Outcome for a player, or nil when the match doesn't affect streaks
+    /// (progress results, matches the player isn't in, wins without winners).
+    static func outcome(of match: Match, for playerUid: String, versusOnly: Bool) -> StreakOutcome? {
+        guard match.participantIds.contains(playerUid) else { return nil }
+        if versusOnly && match.mode != .versus { return nil }
+        switch match.result.type {
+        case .win:
+            guard let winners = match.result.winnerUids, !winners.isEmpty else { return nil }
+            return winners.contains(playerUid) ? .win : .loss
+        case .draw: return .draw
+        case .coopWin: return versusOnly ? nil : .win
+        case .coopLoss: return versusOnly ? nil : .loss
+        case .progress: return nil
+        }
+    }
+    
+    /// Outcomes ordered OLDEST first, regardless of the order matches were passed in.
+    static func outcomes(from matches: [Match], for playerUid: String, versusOnly: Bool) -> [StreakOutcome] {
+        matches
+            .sorted { ($0.playedAt, $0.createdAt, $0.id) < ($1.playedAt, $1.createdAt, $1.id) }
+            .compactMap { outcome(of: $0, for: playerUid, versusOnly: versusOnly) }
+    }
+    
+    /// Streaks over oldest-first outcomes. current > 0 = win streak, < 0 = loss streak,
+    /// 0 when the latest outcome is a draw (draws reset) or there are no outcomes.
+    static func streaks(_ oldestFirst: [StreakOutcome]) -> (current: Int, longestWin: Int, longestLoss: Int) {
+        var current = 0, longestWin = 0, longestLoss = 0
+        for outcome in oldestFirst {
+            switch outcome {
+            case .win:
+                current = current > 0 ? current + 1 : 1
+                longestWin = max(longestWin, current)
+            case .loss:
+                current = current < 0 ? current - 1 : -1
+                longestLoss = max(longestLoss, -current)
+            case .draw:
+                current = 0
+            }
+        }
+        return (current, longestWin, longestLoss)
+    }
+}
+
 /// Overall streak helpers - pure functions for calculating player-wide statistics
 enum StreakStats {
     
-    /// Calculate overall streak stats for a player across all their matches
-    /// - Parameters:
-    ///   - matches: All matches for a player, sorted by playedAt descending (newest first)
-    ///   - playerUid: Player's UID
-    /// - Returns: Overall streak statistics
+    /// Calculate overall streak stats for a player across all their matches.
+    /// Input order does not matter: matches are ordered by playedAt internally.
+    /// Co-op wins/losses count; draws reset; progress is ignored.
     static func calculateOverallStreaks(from matches: [Match], playerUid: String) -> OverallStreakStats {
-        var currentStreak = 0  // Positive = win streak, negative = loss streak
-        var longestWinStreak = 0
-        
-        for match in matches {
-            let playerWon: Bool?
-            
-            switch match.result.type {
-            case .win:
-                playerWon = match.result.winnerUids?.contains(playerUid) ?? false
-            case .draw:
-                // Draws reset streaks
-                if currentStreak != 0 {
-                    if currentStreak > 0 {
-                        longestWinStreak = max(longestWinStreak, currentStreak)
-                    }
-                    currentStreak = 0
-                }
-                continue
-            case .coopWin:
-                // Co-op wins count as wins for overall streaks
-                playerWon = true
-            case .coopLoss:
-                // Co-op losses count as losses for overall streaks
-                playerWon = false
-            case .progress:
-                // Progress doesn't affect streaks
-                continue
-            }
-            
-            if let won = playerWon {
-                if won {
-                    currentStreak += 1
-                    longestWinStreak = max(longestWinStreak, currentStreak)
-                } else {
-                    if currentStreak > 0 {
-                        longestWinStreak = max(longestWinStreak, currentStreak)
-                    }
-                    currentStreak = -1
-                }
-            }
-        }
-        
-        // Final update for longest streak
-        if currentStreak > 0 {
-            longestWinStreak = max(longestWinStreak, currentStreak)
-        }
-        
+        let result = StreakCore.streaks(StreakCore.outcomes(from: matches, for: playerUid, versusOnly: false))
         return OverallStreakStats(
-            currentWinStreak: max(0, currentStreak),
-            currentLossStreak: min(0, currentStreak),
-            longestWinStreak: longestWinStreak
+            currentWinStreak: max(0, result.current),
+            currentLossStreak: min(0, result.current),
+            longestWinStreak: result.longestWin
         )
     }
     

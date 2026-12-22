@@ -31,6 +31,23 @@ struct NewMatchSheet: View {
     @State private var mediaPaths: [String] = []
     @State private var showTournamentToggle = false
     @State private var selectedTournamentId: String? = nil
+    @State private var selectedTournamentRound: Int? = nil
+    
+    /// Optional prefill (used by tournament "Log Match"). All params are backward compatible.
+    init(
+        environment: AppEnvironment,
+        tournamentId: String? = nil,
+        tournamentRound: Int? = nil,
+        selectedGameId: String? = nil,
+        selectedGameTitle: String? = nil
+    ) {
+        self.environment = environment
+        _selectedTournamentId = State(initialValue: tournamentId)
+        _selectedTournamentRound = State(initialValue: tournamentRound)
+        _showTournamentToggle = State(initialValue: tournamentId != nil)
+        _selectedGameId = State(initialValue: selectedGameId)
+        _selectedGameTitle = State(initialValue: selectedGameTitle)
+    }
     
     @State private var friends: [User] = []
     @State private var isLoadingFriends = true
@@ -49,10 +66,11 @@ struct NewMatchSheet: View {
                             Text(friend.displayName)
                         }
                     } else {
-                        Button("Select Friend") {
-                            // TODO: Navigate to friend picker sheet
+                        Menu("Select Friend") {
+                            ForEach(friends) { friend in
+                                Button(friend.displayName) { selectedFriend = friend }
+                            }
                         }
-                        .foregroundColor(.accentColor)
                     }
                 }
                 
@@ -194,15 +212,14 @@ struct NewMatchSheet: View {
                     Toggle("Record as part of tournament", isOn: $showTournamentToggle)
                     
                     if showTournamentToggle {
-                        Button("Select Tournament") {
-                            // TODO: Navigate to tournament picker
+                        if selectedTournamentId != nil {
+                            Label("Counts toward this tournament" + (selectedTournamentRound.map { " (round \($0))" } ?? ""), systemImage: "trophy.fill")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Open a tournament and tap Log Match to record one.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
-                        .foregroundColor(.accentColor)
-                        
-                        // TODO(integration): Tournament toggle from Agent 3
-                        Text("// TODO(integration): Tournament selection")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
                     }
                 }
                 
@@ -295,9 +312,10 @@ struct NewMatchSheet: View {
         var winnerUids: [String]? = nil
         if mode == .versus {
             if resultType == .win && !self.winnerUids.isEmpty {
-                winnerUids = self.winnerUids
+                // The picker uses "me"/"friend" tags; persist real uids.
+                winnerUids = self.winnerUids.map { $0 == "me" ? myUid : ($0 == "friend" ? friend.id : $0) }
             } else if resultType == .win {
-                winnerUids = ["me"] // Default to me if not specified
+                winnerUids = [myUid] // Default to me if not specified
             }
         } else {
             if resultType == .coopWin || resultType == .coopLoss {
@@ -322,8 +340,8 @@ struct NewMatchSheet: View {
             result: matchResult,
             description: descriptionText.isEmpty ? nil : descriptionText,
             media: [], // TODO: Add media paths when Agent 2 delivers MediaPicker
-            tournamentId: selectedTournamentId, // TODO(integration): Tournament from Agent 3
-            tournamentRound: nil,
+            tournamentId: showTournamentToggle ? selectedTournamentId : nil,
+            tournamentRound: showTournamentToggle ? selectedTournamentRound : nil,
             playedAt: playedAt,
             createdBy: myUid,
             createdAt: Date(),

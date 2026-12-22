@@ -21,6 +21,9 @@ protocol ReminderSchedulerProtocol {
     
     /// Cancel all reminders for a user
     func cancelAllReminders() async
+    
+    /// Tournament ids that currently have a pending reminder
+    func pendingTournamentIds() async -> Set<String>
 }
 
 /// Reminder scheduler using UNUserNotificationCenter
@@ -49,63 +52,25 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
     // MARK: - Scheduling
     
     func scheduleReminder(for tournament: Tournament) async throws {
-        // Cancel existing reminder first (in case of reschedule)
+        // Always replace any existing reminder for this tournament.
         await cancelReminders(for: tournament.id)
         
-        // Determine trigger date/time
-        let triggerDate = calculateTriggerDate(for: tournament)
-        guard triggerDate > Date() else { return }  // Don't schedule past reminders
+        guard let plan = ReminderPlanner.plan(for: tournament) else { return }
         
-        // Create notification content
         let content = UNMutableNotificationContent()
-        content.title = "Tournament Reminder"
-        content.body = "It's time for \(tournament.title)!"
+        content.title = tournament.title
+        content.body = "Game time! Round \(tournament.round) of \(tournament.title) is ready."
         content.sound = .default
+        content.userInfo = ["tournamentId": tournament.id]
         
-        // Create date trigger
-        let triggerDateComponents = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute],
-            from: triggerDate
-        )
-        let trigger = UNCalendarNotificationTrigger(dateMatching: triggerDateComponents, repeats: false)
-        
-        // Create notification request
+        // Floating (no time zone) wall-clock trigger: DST and travel safe.
+        let trigger = UNCalendarNotificationTrigger(dateMatching: plan.components, repeats: false)
         let request = UNNotificationRequest(
             identifier: Self.notificationIdentifier(for: tournament.id),
             content: content,
             trigger: trigger
         )
-        
-        // Schedule the notification
         try await center.add(request)
-    }
-    
-    /// Calculate when the reminder should trigger based on tournament settings
-    private func calculateTriggerDate(for tournament: Tournament) -> Date {
-        // Use reminderTime if set, otherwise default to 6 PM
-        let hour = tournament.reminderTime?.hour ?? 18
-        let minute = tournament.reminderTime?.minute ?? 0
-        
-        var components = DateComponents()
-        components.hour = hour
-        components.minute = minute
-        
-        // Use scheduledDate if available, otherwise default to tomorrow
-        let baseDate: Date
-        if let scheduledDate = tournament.scheduledDate {
-            baseDate = scheduledDate
-        } else {
-            // Default to tomorrow for upcoming tournaments without a date
-            baseDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
-        }
-        
-        // Combine base date with reminder time
-        var calendar = Calendar.current
-        var resultComponents = calendar.dateComponents([.year, .month, .day], from: baseDate)
-        resultComponents.hour = hour
-        resultComponents.minute = minute
-        
-        return calendar.date(from: resultComponents) ?? baseDate
     }
     
     // MARK: - Cancellation
@@ -119,6 +84,41 @@ final class ReminderScheduler: ReminderSchedulerProtocol {
     func cancelAllReminders() async {
         center.removeAllPendingNotificationRequests()
     }
+    
+    func pendingTournamentIds() async -> Set<String> {
+        let prefix = "tournament_reminder_"
+        let pending = await center.pendingNotificationRequests()
+        return Set(pending.compactMap { $0.identifier.hasPrefix(prefix) ? String($0.identifier.dropFirst(prefix.count)) : nil })
+    }
+}
+
+/// Keeps this device's reminders in sync with the tournaments it can see.
+/// Reminders are per device (PRD): each device calls `reconcile` after loading tournaments,
+/// so re-armed rounds created on another device still get a reminder here,
+/// and completed or deleted tournaments lose theirs.
+struct TournamentReminderCoordinator {
+    let scheduler: ReminderSchedulerProtocol
+    
+    init(scheduler: ReminderSchedulerProtocol = ReminderScheduler()) {
+        self.scheduler = scheduler
+    }
+    
+    func reconcile(visible tournaments: [Tournament]) async {
+        let visibleIds = Set(tournaments.map(\.id))
+        for tournament in tournaments {
+            if tournament.status == .completed || tournament.reminderTime == nil {
+                await scheduler.cancelReminders(for: tournament.id)
+            } else {
+                try? await scheduler.scheduleReminder(for: tournament)
+            }
+        }
+        // Deleted tournaments: cancel anything pending that is no longer visible.
+        for stale in await scheduler.pendingTournamentIds().subtracting(visibleIds) {
+            await scheduler.cancelReminders(for: stale)
+        }
+    }
+    
+    func tournamentDeleted(_ id: String) async { await scheduler.cancelReminders(for: id) }
 }
 
 // MARK: - Recurrence Helper Extensions
