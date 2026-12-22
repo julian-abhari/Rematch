@@ -18,6 +18,7 @@ struct ProfileView: View {
     @State private var copied = false
     @State private var showReauth = false
     @State private var isDeleting = false
+    @State private var lifetime: LifetimeStats?
     
     var body: some View {
         NavigationStack {
@@ -46,6 +47,12 @@ struct ProfileView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
+                    }
+
+                    Section {
+                        LifetimeStatsCard(stats: lifetime)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
                     }
 
                     if let errorMessage {
@@ -125,6 +132,9 @@ struct ProfileView: View {
         do {
             user = try await environment.userRepository.getUser(uid: uid)
             errorMessage = nil
+            if let matches = try? await environment.matchRepository.getMatches(for: uid) {
+                lifetime = LifetimeStats.calculate(from: matches, playerUid: uid)
+            }
         } catch {
             if user == nil { errorMessage = "Couldn't load your profile. Pull to retry." }
         }
@@ -284,4 +294,35 @@ struct ReauthSheet: View {
 
 #Preview {
     ProfileView(environment: AppEnvironment(useInMemory: true))
+}
+
+
+/// Matches, win rate and best streak from the shared stats services.
+struct LifetimeStatsCard: View {
+    let stats: LifetimeStats?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            stat(value: stats.map { "\($0.matches)" }, label: "Matches")
+            Divider().frame(height: 36)
+            stat(value: stats?.winRate.map { "\(Int(($0 * 100).rounded()))%" } ?? (stats == nil ? nil : "–"), label: "Win rate")
+            Divider().frame(height: 36)
+            stat(value: stats.map { "\($0.bestStreak)" }, label: "Best streak")
+        }
+        .padding(.vertical, Spacing.lg.rawValue)
+        .frame(maxWidth: .infinity)
+        .cardStyle()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(stats.map {
+            "\($0.matches) matches, win rate \($0.winRate.map { "\(Int(($0 * 100).rounded())) percent" } ?? "not available"), best streak \($0.bestStreak)"
+        } ?? "Loading stats")
+    }
+
+    private func stat(value: String?, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value ?? "–").font(.title2.weight(.bold)).monospacedDigit().redacted(reason: value == nil ? .placeholder : [])
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
 }

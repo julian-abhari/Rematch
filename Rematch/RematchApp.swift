@@ -189,6 +189,7 @@ struct TabNavigationView: View {
                 }
                 .tag(4)
         }
+        .clearsFloatingBars()
         .sheet(isPresented: $showNewMatchSheet) {
             NewMatchSheet(environment: environment)
         }

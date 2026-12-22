@@ -71,6 +71,12 @@ public extension View {
     func cardStyle() -> some View {
         modifier(CardStyle())
     }
+
+    /// Extra room at the end of every scroll view below, so the last row can scroll clear of the floating
+    /// tab bar / home indicator (the bar gets taller at accessibility sizes, so the room scales).
+    func clearsFloatingBars() -> some View {
+        modifier(ClearsFloatingBars())
+    }
 }
 
 // MARK: - Primary Button Style
@@ -176,5 +182,13 @@ struct OptionalNavigationStack<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         if embedded { content() } else { NavigationStack { content() } }
+    }
+}
+
+
+private struct ClearsFloatingBars: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var room: CGFloat = 24
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, room, for: .scrollContent)
     }
 }

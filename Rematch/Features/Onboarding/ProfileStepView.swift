@@ -210,7 +210,10 @@ private struct TagStatusBanner: View {
             case .checking:
                 banner(icon: "ellipsis", text: "Checking availability…", color: .secondary, fill: Color.primary.opacity(0.06), pulse: true)
             case .available:
-                banner(icon: "checkmark.seal.fill", text: "It's yours. Nobody has it yet.", color: Color(red: 0.04, green: 0.56, blue: 0.40), fill: Brand.mint.opacity(0.18))
+                banner(icon: "checkmark.seal.fill", text: "It's yours. Nobody has it yet.", color: Color(UIColor { $0.userInterfaceStyle == .dark
+                    ? UIColor(red: 0.45, green: 0.90, blue: 0.72, alpha: 1)   // ~11:1 on dark
+                    : UIColor(red: 0.00, green: 0.38, blue: 0.27, alpha: 1) }), // ~7:1 on light
+                    fill: Brand.mint.opacity(0.18))
             case .taken:
                 banner(icon: "person.fill.xmark", text: "Already taken. Try another.", color: .red, fill: Color.red.opacity(0.12))
             case .invalid(let why):

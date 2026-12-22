@@ -144,6 +144,16 @@ func runReminderAndStatsTests() {
         try _assertEqual(HeadToHeadStats.calculateCurrentStreak(from: [w], playerUid: "me"), 0)
     }
     
+    _test("lifetime stats: matches, win rate and best streak; draws count as played, progress is ignored") {
+        let ms = [versus("a", daysAgo: 5, winner: "me"), versus("b", daysAgo: 4, winner: "me"), versus("c", daysAgo: 3, winner: "x"),
+                  versus("d", daysAgo: 2, winner: nil, draw: true), versus("e", daysAgo: 1, winner: "me")]
+        let all = ms.map { m -> Match in var c = m; c.participantIds = ["me", "x"]; return c }
+        let s = LifetimeStats.calculate(from: all, playerUid: "me")
+        try _assertEqual(s.matches, 5); try _assertEqual(s.wins, 3); try _assertEqual(s.bestStreak, 2)
+        try _assertEqual(s.winRate, 0.6)
+        try _assertEqual(LifetimeStats.calculate(from: [], playerUid: "me").winRate, nil)
+    }
+
     // MARK: Friends feed
     
     _test("feed: matches returned by two chunks are deduped and own matches dropped") {

@@ -214,6 +214,7 @@ struct CreateTournamentView: View {
                     }
                 }
             }
+            .clearsFloatingBars()
             .navigationTitle(editing == nil ? "New Tournament" : "Edit Tournament")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

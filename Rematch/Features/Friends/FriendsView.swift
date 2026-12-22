@@ -25,6 +25,7 @@ struct FriendsView: View {
     @State private var outgoingRequests: [FriendRequest] = []
     @State private var recipients: [String: User] = [:]
     @State private var unfriendTarget: User?
+    @State private var me: User?
     @State private var friendsList: [User] = []
     @State private var isLoadingFriends = true
     
@@ -54,6 +55,7 @@ struct FriendsView: View {
                         hasSearched: hasSearched,
                         searchError: searchError,
                         myUid: environment.authProvider.currentUserUid,
+                        myTag: me?.userTag,
                         friendIds: Set(friendsList.map(\.id)),
                         sentUids: sentRequestUids,
                         onSearch: { await searchUser() },
@@ -74,7 +76,7 @@ struct FriendsView: View {
                                    onUnfriend: { friend in unfriendTarget = friend })
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("Friends")
             .onAppear {
                 loadFriendsData()
@@ -211,6 +213,7 @@ struct FriendsView: View {
     private func refreshAll() async {
         guard let uid = environment.authProvider.currentUserUid else { return }
         errorMessage = nil
+        if me == nil { me = try? await environment.userRepository.getUser(uid: uid) }
         isLoadingFriends = friendsList.isEmpty
         defer { isLoadingFriends = false }
         // Sync accepted requests where we were the requester (best effort)
@@ -241,6 +244,7 @@ struct SearchTab: View {
     let hasSearched: Bool
     let searchError: String?
     let myUid: String?
+    var myTag: String? = nil
     let friendIds: Set<String>
     let sentUids: Set<String>
     let onSearch: () async -> Void
@@ -251,29 +255,37 @@ struct SearchTab: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Spacing.lg.rawValue) {
-                HStack(spacing: Spacing.sm.rawValue) {
-                    Image(systemName: "at").foregroundStyle(.secondary)
-                    TextField("Friend's user-tag", text: $searchQuery)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($fieldFocused)
-                        .onSubmit { Task { await onSearch() } }
-                    if isSearching {
-                        ProgressView()
-                    } else if !searchQuery.isEmpty {
-                        Button {
-                            Task { await onSearch() }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .frame(minWidth: 44, minHeight: 44)
+                VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+                    Label("Find a friend", systemImage: "person.badge.plus")
+                        .font(.headline)
+                    Text("Enter their user-tag. Tags aren't case sensitive.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: Spacing.sm.rawValue) {
+                        Image(systemName: "at").foregroundStyle(.secondary).accessibilityHidden(true)
+                        TextField("Friend's user-tag", text: $searchQuery)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .focused($fieldFocused)
+                            .onSubmit { Task { await onSearch() } }
+                        if isSearching {
+                            ProgressView()
+                        } else if !searchQuery.isEmpty {
+                            Button {
+                                Task { await onSearch() }
+                            } label: {
+                                Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityLabel("Search")
                         }
-                        .accessibilityLabel("Search")
                     }
+                    .padding(.horizontal, Spacing.md.rawValue)
+                    .frame(minHeight: 48)
+                    .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous))
                 }
-                .padding(.horizontal, Spacing.md.rawValue)
-                .frame(minHeight: 48)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous))
+                .padding(Spacing.lg.rawValue)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
                 .padding(.horizontal, Spacing.lg.rawValue)
 
                 if let error = searchError {
@@ -294,11 +306,24 @@ struct SearchTab: View {
                         onAction: nil
                     )
                 } else if searchQuery.isEmpty {
-                    Text("Ask your friend for their user-tag (Me tab) and enter it here.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, Spacing.xl.rawValue)
+                    VStack(spacing: Spacing.md.rawValue) {
+                        Image(systemName: "person.2.wave.2")
+                            .font(.system(size: 44)).foregroundStyle(Color.accentColor).accessibilityHidden(true)
+                        Text("Better with friends").font(.title3.weight(.semibold))
+                        Text("Ask a friend for their user-tag, or send them yours.")
+                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        if let myTag {
+                            ShareLink(item: "Add me on Rematch: @\(myTag)") {
+                                Label("Share my tag", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .padding(.top, Spacing.xs.rawValue)
+                        }
+                    }
+                    .padding(.horizontal, Spacing.xl.rawValue)
+                    .padding(.vertical, Spacing.lg.rawValue)
+                    .frame(maxWidth: .infinity)
                 }
             }
             .padding(.vertical, Spacing.lg.rawValue)

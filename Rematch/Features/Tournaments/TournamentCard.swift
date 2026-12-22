@@ -40,7 +40,13 @@ struct TournamentCard: View {
                 tint: tournament.status == .completed ? .green : .accentColor
             )
             
-            if let date = tournament.scheduledDate {
+            // Completed tournaments (incl. unscheduled Quick Matches) show when they finished.
+            if tournament.status == .completed, let done = tournament.completedAt ?? tournament.history.last?.completedAt {
+                HStack(spacing: 6) { Image(systemName: "checkmark.circle").accessibilityHidden(true); Text("Completed \(done.formatted(.dateTime.month().day().year()))") }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else if let date = tournament.scheduledDate {
                 HStack(spacing: 6) { Image(systemName: "calendar").accessibilityHidden(true); Text(date.formatted(.dateTime.month().day().year())) }
                     .font(.caption)
                     .foregroundStyle(.secondary)

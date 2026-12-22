@@ -101,3 +101,22 @@ enum StreakStats {
         return stats.currentWinStreak + stats.currentLossStreak
     }
 }
+
+/// Lifetime summary for the Me tab, built on the same outcome rules as streaks (progress and
+/// matches without the player are ignored; draws count as played but not as wins).
+struct LifetimeStats: Equatable {
+    var matches: Int
+    var wins: Int
+    var bestStreak: Int
+
+    /// 0...1, nil when there is nothing to divide by.
+    var winRate: Double? { matches > 0 ? Double(wins) / Double(matches) : nil }
+
+    static func calculate(from matches: [Match], playerUid: String) -> LifetimeStats {
+        let outcomes = StreakCore.outcomes(from: matches, for: playerUid, versusOnly: false)
+        return LifetimeStats(
+            matches: outcomes.count,
+            wins: outcomes.filter { $0 == .win }.count,
+            bestStreak: StreakCore.streaks(outcomes).longestWin)
+    }
+}
