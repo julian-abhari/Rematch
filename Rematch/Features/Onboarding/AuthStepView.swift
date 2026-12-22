@@ -77,6 +77,7 @@ struct AuthStepView: View {
                                   onRequest: handleAppleSignInRequest,
                                   onCompletion: handleAppleSignInCompletion)
                 .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
+                .id(scheme) // the system button does not restyle in place
                 .frame(height: PillButtonStyle.height)
                 .clipShape(RoundedRectangle(cornerRadius: PillButtonStyle.radius, style: .continuous))
                 .disabled(isLoading)
