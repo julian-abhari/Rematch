@@ -7,13 +7,13 @@ Written 2026-12-22 at the end of the first orchestrated build. State at handoff:
 - Open blocker: Firestore returns "Permission denied on the service" for `rematch-8ea49` (service level, not security rules). Owner to check the database exists, the Firestore API is enabled and billing is active, then deploy rules + indexes.
 - Auth errors are mapped in `Core/Services/AuthErrorMapping.swift`; test with `Tools/run-auth-tests.sh`.
 - UI restyled to native SwiftUI with a forest/gold/shield/heart palette (`Core/Design/Brand.swift`). Older notes about gradients and pill buttons are obsolete.
-- Owner has uncommitted bundle ID (`com.julian-abhari.rematch`) and `GoogleService-Info.plist` changes in the main checkout. The plist is tracked and public since `cce49e8`; owner to decide.
+- Bundle ID is now `com.julian-abhari.rematch`. `GoogleService-Info.plist` is untracked (owner: it must never be tracked). It is still in git history since `cce49e8`; purging it needs the owner's approval (history rewrite + force push). New worktrees must copy it from the primary checkout.
 - Verified: generic simulator build, engine tests 61/61, auth tests. Not rerun: emulator suite, backend harness (no repository or rules changes).
 - Not visually checked: game detail, tournament detail, create tournament, add game, media viewer, sign-out and delete dialogs.
 
 ## 1. What Rematch is
 - Friends-first iOS app (SwiftUI, iOS 17+, Firebase) for tracking who beats whom in video/board games, co-op progress, tournaments.
-- Bundle ID `Julian-abhari.Rematch`. Firebase project `rematch-8ea49`. Sign in with Apple + email. Firestore SDK offline persistence (no SwiftData).
+- Bundle ID `com.julian-abhari.rematch`. Firebase project `rematch-8ea49`. Sign in with Apple + email. Firestore SDK offline persistence (no SwiftData).
 - Architecture in `Design/CLAUDE.md`: feature folders, repository protocols with `Firestore*` and `InMemory*` implementations, views never touch Firebase, one `AppEnvironment`.
 
 ## 1b. Stale spots in Design/CLAUDE.md (update before the next build)
