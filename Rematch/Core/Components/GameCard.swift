@@ -12,6 +12,7 @@ import SwiftUI
 struct GameCoverView: View {
     let game: Game
     var maxPixel: CGFloat = 600
+    var showsSymbol = true
 
     @State private var image: UIImage?
 
@@ -23,7 +24,7 @@ struct GameCoverView: View {
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity)
-            } else {
+            } else if showsSymbol {
                 Image(systemName: game.kind == .board ? "dice.fill" : "gamecontroller.fill")
                     .font(.largeTitle)
                     .foregroundStyle(.white.opacity(0.85))

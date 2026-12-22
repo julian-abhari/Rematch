@@ -108,7 +108,7 @@ struct MediaViewer: View {
 
     private func chromeIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.body.weight(.semibold))
+            .font(.system(size: 17, weight: .semibold))   // fixed: sits in a fixed 44pt circle
             .foregroundStyle(.white)
             .frame(width: GamesTheme.minHitSize, height: GamesTheme.minHitSize)
             .background(.ultraThinMaterial, in: Circle())

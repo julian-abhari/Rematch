@@ -29,6 +29,7 @@ struct GamesView: View {
     @State private var actionError: String?
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     struct GameEntry: Identifiable, Equatable {
         let game: Game
@@ -137,7 +138,7 @@ struct GamesView: View {
                                     ForEach(visibleGames) { entry in
                                         GameCard(game: entry.game, record: entry.record) { selectedGame = entry.game }
                                             .gamesTransitionSource(id: entry.id, in: zoomNamespace)
-                                            .transition(.scale(scale: 0.9).combined(with: .opacity))
+                                            .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
                                     }
                                 }
                             }
@@ -150,7 +151,7 @@ struct GamesView: View {
                     }
                     .padding(.horizontal, GamesTheme.spacingLG)
                     .padding(.bottom, GamesTheme.spacingXL)
-                    .animation(.snappy, value: visibleGames)
+                    .animation(reduceMotion ? nil : .snappy, value: visibleGames)
                 }
                 .contentMargins(.bottom, 88, for: .scrollContent)   // clear the floating search bar
                 .scrollDismissesKeyboard(.interactively)

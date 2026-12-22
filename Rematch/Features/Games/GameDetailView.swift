@@ -23,6 +23,7 @@ struct GameDetailView: View {
     @State private var showNewMatchSheet = false
     @State private var viewerIndex: Int?
     @State private var libraryTrigger = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Phase: Equatable { case loading, loaded, failed(String) }
 
@@ -93,7 +94,7 @@ struct GameDetailView: View {
         ZStack(alignment: .bottomLeading) {
             Color.clear
                 .frame(height: 280)
-                .overlay { GameCoverView(game: game, maxPixel: 1200) }
+                .overlay { GameCoverView(game: game, maxPixel: 1200, showsSymbol: !typeSize.isAccessibilitySize) }
                 .clipped()
             LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
@@ -109,7 +110,7 @@ struct GameDetailView: View {
             .padding(GamesTheme.spacingLG)
             .accessibilityElement(children: .combine)
         }
-        .frame(height: 280)
+        .frame(minHeight: 280)
     }
 
     @ViewBuilder private var statsSection: some View {
@@ -120,13 +121,12 @@ struct GameDetailView: View {
                 Text("No matches yet. Log one to start your record.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
-                Grid(horizontalSpacing: GamesTheme.spacingMD, verticalSpacing: GamesTheme.spacingMD) {
-                    GridRow {
-                        statTile("Wins", "\(record.wins)", .wins)
-                        statTile("Losses", "\(record.losses)", .losses)
-                        statTile("Win %", record.winPercent.map { "\($0)%" } ?? "–", nil)
-                        if game.mode == .versus { streakTile }
-                    }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 76), spacing: GamesTheme.spacingMD)],
+                          spacing: GamesTheme.spacingMD) {
+                    statTile("Wins", "\(record.wins)", .wins)
+                    statTile("Losses", "\(record.losses)", .losses)
+                    statTile("Win %", record.winPercent.map { "\($0)%" } ?? "–", nil)
+                    if game.mode == .versus { streakTile }
                 }
                 if let progress = stats.latestProgress {
                     Label("Latest progress: \(progress)", systemImage: "flag.checkered")
@@ -140,10 +140,11 @@ struct GameDetailView: View {
         VStack(spacing: 4) {
             HStack(spacing: 4) {
                 if let type { Image(systemName: type.icon).foregroundStyle(type.color) }
-                Text(value).font(.title2.bold().monospacedDigit()).contentTransition(.numericText())
+                Text(value).font(.title2.bold().monospacedDigit()).contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.6)
             }
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
         }
+        .padding(.vertical, GamesTheme.spacingSM)
         .frame(maxWidth: .infinity, minHeight: 64)
         .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
         .accessibilityElement(children: .combine)
@@ -158,6 +159,7 @@ struct GameDetailView: View {
             }
             Text(s < 0 ? "Losing" : "Streak").font(.caption).foregroundStyle(.secondary)
         }
+        .padding(.vertical, GamesTheme.spacingSM)
         .frame(maxWidth: .infinity, minHeight: 64)
         .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
         .accessibilityElement(children: .combine)
@@ -174,7 +176,7 @@ struct GameDetailView: View {
                         } else {
                             Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
                         }
-                        Text(names[opp.uid]?.displayName ?? "Friend").font(.headline)
+                        Text(names[opp.uid]?.displayName ?? "Friend").font(.headline).lineLimit(2)
                         Spacer()
                         Text(opp.record.label).font(.headline.monospacedDigit())
                             .foregroundStyle(opp.record.wins >= opp.record.losses ? GamesTheme.success : GamesTheme.error)

@@ -45,8 +45,8 @@ struct AddGameView: View {
                     .focused($titleFocused)
                     .accessibilityLabel("Game title")
                 Picker("Type", selection: $kind) {
-                    Label("Video Game", systemImage: "gamecontroller").tag(GameKind.video)
-                    Label("Board Game", systemImage: "dice").tag(GameKind.board)
+                    Text("Video").tag(GameKind.video)
+                    Text("Board").tag(GameKind.board)
                 }
                 Picker("Mode", selection: $mode) {
                     Text("Versus").tag(GameMode.versus)
