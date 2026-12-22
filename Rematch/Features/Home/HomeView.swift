@@ -10,7 +10,7 @@ import SwiftUI
 struct HomeView: View {
     let environment: AppEnvironment
     @Binding var showNewMatchSheet: Bool
-    @State private var friendsFeedMatches: [Match] = []
+    @State private var feedReload = 0
     @State private var recentMatches: [Match] = []
     @State private var friends: [User] = []
     @State private var me: User?
@@ -115,7 +115,7 @@ struct HomeView: View {
                         errorBanner(errorMessage)
                     }
                     rivalHeaderSection
-                    friendsFeedSection
+                    FriendsFeedCard(environment: environment, reloadTrigger: feedReload)
                     myMatchesSection
                 }
                 .padding(.horizontal, Spacing.lg.rawValue)
@@ -123,7 +123,10 @@ struct HomeView: View {
             }
             .background(Color(.systemGroupedBackground))
             .toolbar(.hidden, for: .navigationBar)
-            .refreshable { await loadContent() }
+            .refreshable {
+                feedReload += 1
+                await loadContent()
+            }
             .task {
                 await loadContent()
                 #if DEBUG
@@ -196,12 +199,11 @@ struct HomeView: View {
             friends = try await environment.friendRepository.getFriends(uid: uid)
             
             // Set default rival to first friend if not set
-            friendsFeedMatches = try await environment.matchRepository.getFriendsFeed(for: uid, limit: 10)
             recentMatches = try await environment.matchRepository.getMatches(for: uid)
 
-            // Resolve feed participants who aren't friends (batch, de-duplicated)
+            // Resolve opponents who aren't friends (batch, de-duplicated)
             let known = Set(friends.map(\.id) + [uid])
-            let unknown = Set(friendsFeedMatches.flatMap(\.participantIds)).subtracting(known)
+            let unknown = Set(recentMatches.flatMap(\.participantIds)).subtracting(known)
             var fetched: [User] = []
             for id in unknown {
                 if let u = try? await environment.userRepository.getUser(uid: id) { fetched.append(u) }
@@ -333,29 +335,6 @@ struct HomeView: View {
                 .accessibilityLabel("Losing streak \(-streak)")
         } else {
             Text("Even").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        }
-    }
-
-    private var friendsFeedSection: some View {
-        VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
-            sectionHeader("Friends")
-            if isLoading && friendsFeedMatches.isEmpty {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, Spacing.xl.rawValue)
-            } else if friendsFeedMatches.isEmpty {
-                ContentUnavailableView {
-                    Label("No friend activity", systemImage: "person.2")
-                } description: {
-                    Text("Matches between your friends show up here.")
-                }
-                .frame(maxWidth: .infinity)
-                .cardStyle()
-            } else {
-                VStack(spacing: Spacing.sm.rawValue) {
-                    ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
-                        HomeFriendMatchRow(match: match, friends: directory)
-                    }
-                }
-            }
         }
     }
 
@@ -498,56 +477,6 @@ struct MatchRow: View {
         } else {
             return "\(Int(interval / 604800))w"
         }
-    }
-}
-
-// MARK: - Friend Match Row Component
-
-struct HomeFriendMatchRow: View {
-    let match: Match
-    let friends: [User]
-
-    private func user(_ uid: String?) -> User? { friends.first { $0.id == uid } }
-    private func name(_ uid: String?) -> String { user(uid)?.displayName ?? "Someone" }
-
-    private var winnerUid: String? { match.result.type == .win ? match.result.winnerUids?.first : nil }
-    private var loserUid: String? { match.participantIds.first { $0 != winnerUid } }
-    private var lead: User? { user(winnerUid ?? match.participantIds.first) }
-
-    private var matchResultText: String {
-        let a = name(match.participantIds.first)
-        let b = name(match.participantIds.last)
-        switch match.result.type {
-        case .win:
-            return winnerUid == nil ? "\(a) won" : "\(name(winnerUid)) beat \(name(loserUid))"
-        case .draw: return "\(a) and \(b) drew"
-        case .coopWin: return "\(a) and \(b) won together"
-        case .coopLoss: return "\(a) and \(b) lost together"
-        case .progress: return "\(a) and \(b): \(match.result.progressLabel ?? "\(match.result.progressPercent ?? 0)%")"
-        @unknown default: return "Friend activity"
-        }
-    }
-
-    private var subtitle: String {
-        "\(match.gameTitle ?? "Casual match") · \(match.playedAt.formatted(.relative(presentation: .named)))"
-    }
-
-    var body: some View {
-        HStack(spacing: Spacing.md.rawValue) {
-            DinoAvatarView(config: lead?.avatar ?? AvatarConfig(),
-                           expression: winnerUid != nil ? .smug : .neutral, size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(matchResultText).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(Spacing.md.rawValue + 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 44)
-        .cardStyle()
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(matchResultText), \(subtitle)")
     }
 }
 
