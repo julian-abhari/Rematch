@@ -122,7 +122,7 @@ struct NewMatchSheet: View {
                 Button {
                     Task { await primaryAction() }
                 } label: {
-                    if isSaving { ProgressView() } else { Text(primaryTitle) }
+                    Group { if isSaving { ProgressView() } else { Text(primaryTitle) } }.frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
