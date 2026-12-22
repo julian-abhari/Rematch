@@ -14,6 +14,9 @@ struct HomeView: View {
     @State private var recentMatches: [Match] = []
     @State private var friends: [User] = []
     @State private var me: User?
+    @State private var extraUsers: [User] = []
+    @State private var rematchRival: User?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isLoading = true
     @State private var errorMessage: String?
     
@@ -101,36 +104,82 @@ struct HomeView: View {
         return (wins, losses)
     }
     
+    private var directory: [User] { friends + extraUsers + (me.map { [$0] } ?? []) }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    // Rival header section (placeholder for now - would show H2H with main rival)
+                VStack(alignment: .leading, spacing: Spacing.xl.rawValue) {
+                    header
+                    if let errorMessage {
+                        errorBanner(errorMessage)
+                    }
                     rivalHeaderSection
-                    
-                    // Friends feed section
                     friendsFeedSection
-                    
-                    // My recent matches section
                     myMatchesSection
                 }
-                .padding()
+                .padding(.horizontal, Spacing.lg.rawValue)
+                .padding(.bottom, Spacing.xl.rawValue)
             }
-            .navigationTitle("Home")
-            .refreshable {
+            .background(Color(.systemGroupedBackground))
+            .toolbar(.hidden, for: .navigationBar)
+            .refreshable { await loadContent() }
+            .task {
                 await loadContent()
-            }
-            .onAppear {
-                if friendsFeedMatches.isEmpty && recentMatches.isEmpty {
-                    Task { await loadContent() }
-                }
+                #if DEBUG
+                if DebugLaunch.has("-openRematch") { rematchRival = mainRival }
+                #endif
             }
             .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
                 Task { await loadContent() }
             }
+            .sheet(item: $rematchRival) { rival in
+                NewMatchSheet(environment: environment, opponentId: rival.id)
+            }
         }
     }
-    
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack {
+            Text("Home")
+                .font(.largeTitle.weight(.bold))
+            Spacer()
+            Button {
+                showNewMatchSheet = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.headline)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.accentColor.opacity(0.15)))
+            }
+            .accessibilityLabel("New match")
+        }
+        .padding(.top, Spacing.sm.rawValue)
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(spacing: Spacing.md.rawValue) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(message).font(.footnote)
+            Spacer()
+            Button("Retry") { Task { await loadContent() } }
+                .font(.footnote.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .padding(Spacing.md.rawValue)
+        .cardStyle()
+    }
+
+    private func sectionHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
+        HStack {
+            Text(title).font(.title3.weight(.semibold))
+            Spacer()
+            trailing()
+        }
+    }
+
     private func loadContent() async {
         isLoading = true
         errorMessage = nil
@@ -150,6 +199,15 @@ struct HomeView: View {
             friendsFeedMatches = try await environment.matchRepository.getFriendsFeed(for: uid, limit: 10)
             recentMatches = try await environment.matchRepository.getMatches(for: uid)
 
+            // Resolve feed participants who aren't friends (batch, de-duplicated)
+            let known = Set(friends.map(\.id) + [uid])
+            let unknown = Set(friendsFeedMatches.flatMap(\.participantIds)).subtracting(known)
+            var fetched: [User] = []
+            for id in unknown {
+                if let u = try? await environment.userRepository.getUser(uid: id) { fetched.append(u) }
+            }
+            extraUsers = fetched
+
             // Default rival = friend I most recently played 1:1
             if selectedRivalId == nil {
                 let recentRival = recentMatches
@@ -167,124 +225,167 @@ struct HomeView: View {
     }
     
     private var rivalHeaderSection: some View {
-        VStack(spacing: 16) {
-            // Friend chips for rival selection
+        VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
             if friends.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Spacing.sm.rawValue) {
                         ForEach(friends) { friend in
-                            RivalChip(
-                                friend: friend,
-                                isSelected: selectedRivalId == friend.id
-                            ) {
-                                withAnimation(.snappy) {
-                                    selectedRivalId = friend.id
-                                    Haptics.selection()
-                                }
+                            RivalChip(friend: friend, isSelected: selectedRivalId == friend.id) {
+                                withAnimation(.snappy) { selectedRivalId = friend.id }
+                                Haptics.selection()
                             }
                         }
                     }
+                    .padding(.vertical, Spacing.xs.rawValue)
                 }
             }
-            
-            // Head-to-head score with avatars
-            HStack(spacing: 20) {
-                // My avatar (winner expression if on winning streak)
-                DinoAvatarView(
-                    config: me?.avatar ?? AvatarConfig(),
-                    expression: streakCount > 0 ? .smug : (streakCount < 0 ? .shocked : .neutral),
-                    size: 60
-                )
-                
-                // Score display with numeric transition
-                VStack {
-                    Text("\(headToHeadRecord.wins) – \(headToHeadRecord.losses)")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+
+            if let rival = mainRival {
+                rivalCard(rival)
+            } else if !isLoading {
+                ContentUnavailableView {
+                    Label("No rival yet", systemImage: "person.2")
+                } description: {
+                    Text("Add a friend from Me > Friends, then log your first match.")
+                }
+                .frame(maxWidth: .infinity)
+                .cardStyle()
+            }
+        }
+    }
+
+    private func rivalCard(_ rival: User) -> some View {
+        let record = headToHeadRecord
+        let streak = streakCount
+        return VStack(spacing: Spacing.lg.rawValue) {
+            HStack(alignment: .top, spacing: Spacing.md.rawValue) {
+                heroAvatar(me?.avatar ?? AvatarConfig(), name: "You",
+                           expression: streak > 0 ? .smug : (streak < 0 ? .shocked : .neutral))
+                VStack(spacing: Spacing.sm.rawValue) {
+                    Text("\(record.wins) – \(record.losses)")
+                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.5)
                         .contentTransition(.numericText())
-                    
-                    if streakCount > 0 {
-                        Label("W\(streakCount)", systemImage: "flame.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .symbolEffect(.bounce, value: streakCount)
-                    } else if streakCount < 0 {
-                        Text("L\(-streakCount) streak...")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                        .animation(reduceMotion ? nil : .snappy, value: record.wins * 1000 + record.losses)
+                    streakChip(streak)
                 }
-                
-                // Rival avatar (smug if winning, shocked if losing)
-                DinoAvatarView(
-                    config: mainRival?.avatar ?? AvatarConfig(),
-                    expression: streakCount < 0 ? .smug : (streakCount > 0 ? .shocked : .neutral),
-                    size: 60
-                )
+                .frame(maxWidth: .infinity)
+                heroAvatar(rival.avatar, name: rival.displayName,
+                           expression: streak < 0 ? .smug : (streak > 0 ? .shocked : .neutral))
             }
-            
-            // Team record for co-op
+
             if teamRecord.wins > 0 || teamRecord.losses > 0 {
-                Text("Team record \(teamRecord.wins)–\(teamRecord.losses)")
+                Label("Team record \(teamRecord.wins)–\(teamRecord.losses)", systemImage: "person.2.fill")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-        }
-        .padding()
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-    
-    private var friendsFeedSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Friends")
+
+            Button {
+                Haptics.impact()
+                rematchRival = rival
+            } label: {
+                Label("Rematch \(rival.displayName)", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
                     .font(.headline)
-                Spacer()
+                    .frame(maxWidth: .infinity, minHeight: 28)
             }
-            
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .padding(Spacing.lg.rawValue)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.xl.rawValue, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Color.accentColor.opacity(0.22), Color.accentColor.opacity(0.06)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .background(
+                    RoundedRectangle(cornerRadius: Radius.xl.rawValue, style: .continuous)
+                        .fill(Color(.secondarySystemGroupedBackground)))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("You versus \(rival.displayName): \(record.wins) wins, \(record.losses) losses")
+    }
+
+    private func heroAvatar(_ config: AvatarConfig, name: String, expression: DinoExpression) -> some View {
+        VStack(spacing: Spacing.xs.rawValue) {
+            DinoAvatarView(config: config, expression: expression, size: 64)
+            Text(name).font(.footnote.weight(.medium)).lineLimit(1)
+        }
+        .frame(width: 80)
+    }
+
+    @ViewBuilder
+    private func streakChip(_ streak: Int) -> some View {
+        if streak > 0 {
+            Label("W\(streak)", systemImage: "flame.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, Spacing.md.rawValue).padding(.vertical, Spacing.xs.rawValue + 2)
+                .background(Capsule().fill(Color.orange.opacity(0.18)))
+                .symbolEffect(.bounce, value: streak)
+                .accessibilityLabel("Win streak \(streak)")
+        } else if streak < 0 {
+            Label("L\(-streak)", systemImage: "arrow.down.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, Spacing.md.rawValue).padding(.vertical, Spacing.xs.rawValue + 2)
+                .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                .accessibilityLabel("Losing streak \(-streak)")
+        } else {
+            Text("Even").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        }
+    }
+
+    private var friendsFeedSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+            sectionHeader("Friends")
             if isLoading && friendsFeedMatches.isEmpty {
-                ProgressView()
-                    .padding(.vertical, 20)
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, Spacing.xl.rawValue)
             } else if friendsFeedMatches.isEmpty {
-                EmptyStateView(
-                    title: "No friend activity",
-                    message: "Add friends to see their matches!",
-                    actionLabel: nil,
-                    onAction: nil
-                )
+                ContentUnavailableView {
+                    Label("No friend activity", systemImage: "person.2")
+                } description: {
+                    Text("Matches between your friends show up here.")
+                }
+                .frame(maxWidth: .infinity)
+                .cardStyle()
             } else {
-                ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
-                    HomeFriendMatchRow(match: match, friends: friends)
+                VStack(spacing: Spacing.sm.rawValue) {
+                    ForEach(friendsFeedMatches.prefix(5), id: \.id) { match in
+                        HomeFriendMatchRow(match: match, friends: directory)
+                    }
                 }
             }
         }
     }
-    
+
     private var myMatchesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("My Matches")
-                    .font(.headline)
-                Spacer()
+        VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+            sectionHeader("My Matches") {
                 NavigationLink("See all") {
                     MatchesView(environment: environment, embedded: true)
                 }
                 .font(.subheadline)
+                .frame(minHeight: 44)
             }
-            
             if isLoading && recentMatches.isEmpty {
-                ProgressView()
-                    .padding(.vertical, 20)
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, Spacing.xl.rawValue)
             } else if recentMatches.isEmpty {
-                EmptyStateView(
-                    title: "No matches yet",
-                    message: "Log your first match to start keeping score!",
-                    actionLabel: "Log Match",
-                    onAction: { showNewMatchSheet = true }
-                )
+                ContentUnavailableView {
+                    Label("No matches yet", systemImage: "trophy")
+                } description: {
+                    Text("Someone's about to go extinct.")
+                } actions: {
+                    Button("Log a match") { showNewMatchSheet = true }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity)
+                .cardStyle()
             } else {
-                ForEach(recentMatches.prefix(10), id: \.id) { match in
-                    MatchRow(match: match, currentUid: myUid ?? "", environment: environment, friends: friends)
+                VStack(spacing: Spacing.sm.rawValue) {
+                    ForEach(recentMatches.prefix(10), id: \.id) { match in
+                        MatchRow(match: match, currentUid: myUid ?? "", environment: environment, friends: directory)
+                    }
                 }
             }
         }
@@ -405,76 +506,48 @@ struct MatchRow: View {
 struct HomeFriendMatchRow: View {
     let match: Match
     let friends: [User]
-    
-    // Helper to resolve participant name from uid
-    private func getParticipantName(_ uid: String) -> String {
-        friends.first(where: { $0.id == uid })?.displayName ?? "Someone"
-    }
-    
-    // Helper to get result text with actual player names
+
+    private func user(_ uid: String?) -> User? { friends.first { $0.id == uid } }
+    private func name(_ uid: String?) -> String { user(uid)?.displayName ?? "Someone" }
+
+    private var winnerUid: String? { match.result.type == .win ? match.result.winnerUids?.first : nil }
+    private var loserUid: String? { match.participantIds.first { $0 != winnerUid } }
+    private var lead: User? { user(winnerUid ?? match.participantIds.first) }
+
     private var matchResultText: String {
-        let p1Uid = match.participantIds.first ?? ""
-        let p2Uid = match.participantIds.last ?? ""
-        let p1Name = getParticipantName(p1Uid)
-        let p2Name = getParticipantName(p2Uid)
-        
+        let a = name(match.participantIds.first)
+        let b = name(match.participantIds.last)
         switch match.result.type {
         case .win:
-            if let winners = match.result.winnerUids, !winners.isEmpty {
-                return "\(p1Name) beat \(p2Name)"
-            }
-            return "\(p1Name) won"
-        case .draw:
-            return "Draw between \(p1Name) and \(p2Name)"
-        case .coopWin:
-            return "\(p1Name) and \(p2Name) won together"
-        case .coopLoss:
-            return "\(p1Name) and \(p2Name) lost together"
-        case .progress:
-            if let label = match.result.progressLabel {
-                return "Progress: \(label)"
-            } else {
-                return "Progress: \(match.result.progressPercent ?? 0)%"
-            }
-        @unknown default:
-            return "Friend activity"
+            return winnerUid == nil ? "\(a) won" : "\(name(winnerUid)) beat \(name(loserUid))"
+        case .draw: return "\(a) and \(b) drew"
+        case .coopWin: return "\(a) and \(b) won together"
+        case .coopLoss: return "\(a) and \(b) lost together"
+        case .progress: return "\(a) and \(b): \(match.result.progressLabel ?? "\(match.result.progressPercent ?? 0)%")"
+        @unknown default: return "Friend activity"
         }
     }
-    
+
+    private var subtitle: String {
+        "\(match.gameTitle ?? "Casual match") · \(match.playedAt.formatted(.relative(presentation: .named)))"
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(matchResultText)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                
-                Text(match.gameTitle ?? "Casual match")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: Spacing.md.rawValue) {
+            DinoAvatarView(config: lead?.avatar ?? AvatarConfig(),
+                           expression: winnerUid != nil ? .smug : .neutral, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(matchResultText).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
-            
-            Spacer()
-            
-            Text(timeAgo(match.playedAt))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .padding()
-        .background(Color(.tertiarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Casual match")")
-    }
-    
-    private func timeAgo(_ date: Date) -> String {
-        let interval = Date().timeIntervalSince(date)
-        
-        if interval < 3600 {
-            return "\(Int(interval / 60))m"
-        } else if interval < 86400 {
-            return "\(Int(interval / 3600))h"
-        } else {
-            return "\(Int(interval / 86400))d"
-        }
+        .padding(Spacing.md.rawValue + 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 44)
+        .cardStyle()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(matchResultText), \(subtitle)")
     }
 }
 
@@ -485,27 +558,21 @@ struct RivalChip: View {
     let friend: User
     let isSelected: Bool
     let action: () -> Void
-    
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                DinoAvatarView(
-                    config: friend.avatar,
-                    expression: isSelected ? .happy : .neutral,
-                    size: 32
-                )
-                Text(friend.displayName)
-                    .font(.caption)
-                    .fontWeight(isSelected ? .bold : .medium)
+            HStack(spacing: Spacing.sm.rawValue) {
+                DinoAvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 28)
+                Text(friend.displayName).font(.subheadline.weight(isSelected ? .bold : .medium))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(isSelected ? Color.accentColor : Color.secondary.opacity(0.2))
-            )
-            .foregroundColor(isSelected ? .white : .secondary)
+            .padding(.horizontal, Spacing.md.rawValue)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(isSelected ? Color.accentColor : Color(.tertiarySystemFill)))
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Rival \(friend.displayName)")
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 

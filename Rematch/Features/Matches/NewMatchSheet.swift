@@ -15,6 +15,7 @@ struct NewMatchSheet: View {
     let editingMatch: Match?
     private let prefillTournamentId: String?
     private let prefillTournamentRound: Int?
+    private let prefillOpponentId: String?
 
     private var myUid: String { environment.authProvider.currentUserUid ?? "" }
 
@@ -47,12 +48,14 @@ struct NewMatchSheet: View {
         selectedGameId: String? = nil,
         selectedGameTitle: String? = nil,
         tournamentId: String? = nil,
-        tournamentRound: Int? = nil
+        tournamentRound: Int? = nil,
+        opponentId: String? = nil
     ) {
         self.environment = environment
         self.editingMatch = match
         self.prefillTournamentId = tournamentId
         self.prefillTournamentRound = tournamentRound
+        self.prefillOpponentId = opponentId
         _selectedGameId = State(initialValue: match?.gameId ?? selectedGameId)
         _selectedGameTitle = State(initialValue: match?.gameTitle ?? selectedGameTitle)
     }
@@ -325,7 +328,7 @@ struct NewMatchSheet: View {
                 .sorted { $0.playedAt > $1.playedAt }
                 .compactMap { m in m.participantIds.first { $0 != myUid } }
                 .first { id in friends.contains { $0.id == id } }
-            selectedFriendId = rivalId ?? friends.first?.id
+            selectedFriendId = prefillOpponentId.flatMap { id in friends.contains { $0.id == id } ? id : nil } ?? rivalId ?? friends.first?.id
             winnerUid = myUid
         }
         isLoading = false
