@@ -85,6 +85,7 @@ struct GameDetailView: View {
         }
         .mediaViewer(items: mediaItems, selection: $viewerIndex)
         .task { await loadData() }
+        .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in Task { await loadData() } }
         .sensoryFeedback(.success, trigger: libraryTrigger)
     }
 

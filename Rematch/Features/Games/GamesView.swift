@@ -97,6 +97,7 @@ struct GamesView: View {
                 .sensoryFeedback(.impact(weight: .light), trigger: selectedGame?.id)
                 .refreshable { await load(showSpinner: false) }
                 .task { await load(showSpinner: true) }
+                .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in Task { await load(showSpinner: false) } }
                 .task(id: trimmedQuery) { await search() }
                 .sensoryFeedback(.success, trigger: addedTrigger)
                 .sensoryFeedback(.error, trigger: errorTrigger)
