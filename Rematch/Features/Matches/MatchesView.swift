@@ -72,6 +72,9 @@ struct MatchesView: View {
             .onAppear {
                 loadMatches()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
+                loadMatches()
+            }
         }
     }
     

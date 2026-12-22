@@ -14,6 +14,7 @@ struct RematchApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(environment)
+                .preferredColorScheme(DebugLaunch.colorScheme)
         }
     }
 }
@@ -47,6 +48,7 @@ struct TabNavigationView: View {
     @EnvironmentObject var environment: AppEnvironment
     @State private var showNewMatchSheet = false
     @State private var selection = 0
+    @State private var debugRoute: DebugRoute?
     
     var body: some View {
         TabView(selection: $selection) {
@@ -84,6 +86,16 @@ struct TabNavigationView: View {
         .sheet(isPresented: $showNewMatchSheet) {
             NewMatchSheet(environment: environment)
         }
+        .sheet(item: $debugRoute) { route in
+            DebugLaunch.view(for: route, environment: environment)
+        }
+        .task {
+            #if DEBUG
+            if let tab = DebugLaunch.tab { selection = tab }
+            if DebugLaunch.has("-openNewMatch") { showNewMatchSheet = true }
+            debugRoute = await DebugLaunch.route(environment: environment)
+            #endif
+        }
         .onChange(of: selection) { oldValue, newValue in
             // Intercept center tab (index 2) to open New Match sheet
             if newValue == 2 {
@@ -97,5 +109,82 @@ struct TabNavigationView: View {
                 Haptics.selection()
             }
         }
+    }
+}
+
+
+// MARK: - Debug launch hooks (simulator screenshots without UI automation)
+
+enum DebugRoute: Identifiable {
+    case matchDetail(Match)
+    case editMatch(Match)
+    case friends
+    var id: String {
+        switch self {
+        case .matchDetail(let m): "detail-\(m.id)"
+        case .editMatch(let m): "edit-\(m.id)"
+        case .friends: "friends"
+        }
+    }
+}
+
+/// `#if DEBUG` launch arguments: -openNewMatch, -openMatchDetail, -openEditMatch, -openFriends,
+/// -openProfile, -openTab <n>, -appearance dark|light
+enum DebugLaunch {
+    static func has(_ flag: String) -> Bool {
+        #if DEBUG
+        CommandLine.arguments.contains(flag)
+        #else
+        false
+        #endif
+    }
+    static func value(after flag: String) -> String? {
+        #if DEBUG
+        let a = CommandLine.arguments
+        guard let i = a.firstIndex(of: flag), i + 1 < a.count else { return nil }
+        return a[i + 1]
+        #else
+        nil
+        #endif
+    }
+    static var colorScheme: ColorScheme? {
+        switch value(after: "-appearance") {
+        case "dark": .dark
+        case "light": .light
+        default: nil
+        }
+    }
+    static var tab: Int? {
+        if has("-openProfile") { return 4 }
+        return value(after: "-openTab").flatMap(Int.init)
+    }
+    static func route(environment: AppEnvironment) async -> DebugRoute? {
+        if has("-openFriends") { return .friends }
+        guard has("-openMatchDetail") || has("-openEditMatch"),
+              let uid = environment.authProvider.currentUserUid,
+              let match = try? await environment.matchRepository.getMatches(for: uid).first else { return nil }
+        return has("-openEditMatch") ? .editMatch(match) : .matchDetail(match)
+    }
+    @ViewBuilder
+    static func view(for route: DebugRoute, environment: AppEnvironment) -> some View {
+        switch route {
+        case .matchDetail(let m): DebugMatchDetail(match: m, environment: environment)
+        case .editMatch(let m): NewMatchSheet(environment: environment, editing: m)
+        case .friends: FriendsView(environment: environment)
+        }
+    }
+}
+
+private struct DebugMatchDetail: View {
+    let match: Match
+    let environment: AppEnvironment
+    @State private var friends: [User] = []
+    var body: some View {
+        NavigationStack { MatchDetailView(match: match, environment: environment, friends: friends) }
+            .task {
+                if let uid = environment.authProvider.currentUserUid {
+                    friends = (try? await environment.friendRepository.getFriends(uid: uid)) ?? []
+                }
+            }
     }
 }

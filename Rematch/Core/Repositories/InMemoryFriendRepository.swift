@@ -162,6 +162,7 @@ final class InMemoryFriendRepository: FriendRepository {
         
         // Return user objects for friend uids
         return friendUids.compactMap { fid in users.values.first { $0.id == fid } }
+            .sorted { $0.displayName < $1.displayName }
     }
     
     func areFriends(uid1: String, uid2: String) async throws -> Bool {

@@ -125,11 +125,8 @@ struct HomeView: View {
                     Task { await loadContent() }
                 }
             }
-            .onDisappear {
-                // Reload when sheet dismisses (new match saved)
-                if showNewMatchSheet {
-                    Task { await loadContent() }
-                }
+            .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
+                Task { await loadContent() }
             }
         }
     }
@@ -335,7 +332,7 @@ struct MatchRow: View {
                 DinoAvatarView(config: opponent?.avatar ?? AvatarConfig(), expression: expression, size: 44)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(match.gameTitle ?? "Unknown Game")
+                    Text(match.gameTitle ?? "Casual match")
                         .font(.headline)
                     Text(matchResultText)
                         .font(.subheadline)
@@ -359,7 +356,7 @@ struct MatchRow: View {
             .background(Color(.secondarySystemGroupedBackground))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText), \(timeAgo(match.playedAt)) ago")
+        .accessibilityLabel("Match: \(match.gameTitle ?? "Casual match"), \(matchResultText), \(timeAgo(match.playedAt)) ago")
         .buttonStyle(.plain)
     }
 
@@ -451,7 +448,7 @@ struct HomeFriendMatchRow: View {
                     .font(.subheadline)
                     .fontWeight(.medium)
                 
-                Text(match.gameTitle ?? "Unknown Game")
+                Text(match.gameTitle ?? "Casual match")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -465,7 +462,7 @@ struct HomeFriendMatchRow: View {
         .padding()
         .background(Color(.tertiarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Unknown Game")")
+        .accessibilityLabel("Friend activity: \(matchResultText), \(match.gameTitle ?? "Casual match")")
     }
     
     private func timeAgo(_ date: Date) -> String {
