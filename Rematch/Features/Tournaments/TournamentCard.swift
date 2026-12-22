@@ -41,7 +41,7 @@ struct TournamentCard: View {
             )
             
             if let date = tournament.scheduledDate {
-                Label(date.formatted(.dateTime.month().day().year()), systemImage: "calendar")
+                HStack(spacing: 6) { Image(systemName: "calendar").accessibilityHidden(true); Text(date.formatted(.dateTime.month().day().year())) }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -72,7 +72,7 @@ struct TournamentCard: View {
     
     @ViewBuilder private var recurrenceLabel: some View {
         if tournament.recurrence != .none {
-            Label(recurrenceName, systemImage: "arrow.triangle.2.circlepath")
+            HStack(spacing: 6) { Image(systemName: "arrow.triangle.2.circlepath").accessibilityHidden(true); Text(recurrenceName) }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

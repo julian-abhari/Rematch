@@ -151,6 +151,13 @@ struct TournamentDetailView: View {
         }
     }
     
+    private func iconText(_ text: String, _ symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text)
+        }
+    }
+
     private var progressSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
@@ -162,7 +169,7 @@ struct TournamentDetailView: View {
                         counts
                         Text("games played").foregroundStyle(.secondary)
                         if tournament.recurrence != .none {
-                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                            iconText("Round \(tournament.round)", "arrow.triangle.2.circlepath")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -173,7 +180,7 @@ struct TournamentDetailView: View {
                         Text("games played").foregroundStyle(.secondary)
                         Spacer()
                         if tournament.recurrence != .none {
-                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                            iconText("Round \(tournament.round)", "arrow.triangle.2.circlepath")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .fixedSize()
@@ -186,7 +193,7 @@ struct TournamentDetailView: View {
                     tint: tournament.status == .completed ? .green : .accentColor
                 )
                 if let date = tournament.scheduledDate {
-                    Label(date.formatted(.dateTime.weekday().month().day()), systemImage: "calendar")
+                    iconText(date.formatted(.dateTime.weekday().month().day()), "calendar")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -507,7 +514,7 @@ final class TournamentDetailViewModel: ObservableObject {
 #Preview("Detail - Ongoing") {
     let env = AppEnvironment(useInMemory: true)
     let tournament = Tournament(
-        id: "tournament_gamenight_001", participantIds: ["user_raptor_001", "user_tricera_001"],
+        id: "tournament_gamenight_001", participantIds: ["user_raptor_001", "user_tricera_002"],
         title: "Game Night", gameIds: ["chess", "mario-kart", "catan"], coveredGameIds: ["chess", "mario-kart"],
         status: .ongoing, scheduledDate: Date().addingTimeInterval(86400 * 7), recurrence: .weekly,
         round: 1, createdBy: "user_raptor_001")
@@ -521,7 +528,7 @@ final class TournamentDetailViewModel: ObservableObject {
 #Preview("Detail - Completed") {
     let env = AppEnvironment(useInMemory: true)
     let tournament = Tournament(
-        id: "tournament_quick_001", participantIds: ["user_raptor_001", "user_tricera_001"],
+        id: "tournament_quick_001", participantIds: ["user_raptor_001", "user_tricera_002"],
         title: "Quick Matches", gameIds: ["chess"], coveredGameIds: ["chess"], status: .completed,
         history: [TournamentHistoryEntry(round: 1, completedAt: Date(), winnerUids: ["user_raptor_001"])],
         createdBy: "user_raptor_001")

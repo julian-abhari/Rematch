@@ -33,7 +33,7 @@ final class InMemoryGameRepository: GameRepository {
             title: "Mario Kart 8 Deluxe",
             kind: .video,
             mode: .versus,
-            createdBy: "user_tricera_001",
+            createdBy: "user_tricera_002",
             createdAt: Date().addingTimeInterval(-86400 * 50)
         )
         
@@ -62,7 +62,7 @@ final class InMemoryGameRepository: GameRepository {
         
         // Seed user libraries
         userLibraries["user_raptor_001"] = [chess.id, marioKart.id, catan.id, stardewValley.id]
-        userLibraries["user_tricera_001"] = [chess.id, marioKart.id]
+        userLibraries["user_tricera_002"] = [chess.id, marioKart.id]
         
         // Seed house rules
         userHouseRules["user_raptor_001_chess"] = "No castling on first move"

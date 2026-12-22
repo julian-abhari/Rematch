@@ -79,6 +79,7 @@ struct TournamentsView: View {
                 }
                 .animation(.snappy, value: selectedSegment)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("Tournaments")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {

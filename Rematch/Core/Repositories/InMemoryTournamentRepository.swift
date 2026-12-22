@@ -20,7 +20,7 @@ final class InMemoryTournamentRepository: TournamentRepository {
     
     private func seedData() {
         let user1Id = "user_raptor_001"
-        let user2Id = "user_tricera_001"
+        let user2Id = "user_tricera_002"
         
         // Seed tournament: Game Night (ongoing)
         let gameNight = Tournament(

@@ -50,6 +50,26 @@ final class InMemoryMatchRepository: MatchRepository {
             updatedAt: Date().addingTimeInterval(-86400 * 2)
         )
         
+        // Seed: the match that completed the "Quick Matches" tournament (You beat Bob at Chess)
+        let quickMatch = Match(
+            id: "match_quick_chess_001",
+            participantIds: [user1Id, user2Id],
+            participants: [Participant(uid: user1Id, score: nil), Participant(uid: user2Id, score: nil)],
+            gameId: "chess",
+            gameTitle: "Chess",
+            mode: .versus,
+            result: MatchResult(type: .win, winnerUids: [user1Id], progressPercent: nil, progressLabel: nil),
+            description: nil,
+            media: [],
+            tournamentId: "tournament_quick_001",
+            tournamentRound: 1,
+            playedAt: Date().addingTimeInterval(-86400 * 10),
+            createdBy: user1Id,
+            createdAt: Date().addingTimeInterval(-86400 * 10),
+            updatedAt: Date().addingTimeInterval(-86400 * 10)
+        )
+        matches[quickMatch.id] = quickMatch
+
         // Seed match 2: Mario Kart - Ptera beats Rex
         let marioMatch = Match(
             id: "match_mariokart_001",
