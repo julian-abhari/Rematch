@@ -15,6 +15,13 @@ struct GameCoverView: View {
     var showsSymbol = true
 
     @State private var image: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// "CK" for "Catan Kingdoms": makes a grid of cover-less games distinguishable at a glance.
+    private var initials: String {
+        let letters = game.title.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }
+        return letters.joined().uppercased()
+    }
 
     var body: some View {
         ZStack {
@@ -25,13 +32,16 @@ struct GameCoverView: View {
                     .scaledToFill()
                     .transition(.opacity)
             } else if showsSymbol {
-                Image(systemName: game.kind == .board ? "dice.fill" : "gamecontroller.fill")
-                    .font(.largeTitle)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .accessibilityHidden(true)
+                VStack(spacing: 4) {
+                    Image(systemName: game.kind == .board ? "dice.fill" : "gamecontroller.fill")
+                        .font(.title)
+                    if !initials.isEmpty { Text(initials).font(.headline.weight(.heavy)).lineLimit(1).minimumScaleFactor(0.5) }
+                }
+                .foregroundStyle(.white.opacity(0.9))
+                .accessibilityHidden(true)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: image != nil)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: image != nil)
         .task(id: game.coverPhotoPath) {
             guard let path = game.coverPhotoPath else { image = nil; return }
             image = try? await ImagePipeline.shared.image(path: path, maxPixel: maxPixel)
@@ -122,7 +132,7 @@ struct PressableCardStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: configuration.isPressed)
     }
 }
 

@@ -74,33 +74,11 @@ enum GamesTheme {
     // MARK: - Hit Targets
     
     static let minHitSize: CGFloat = 44
-    
-    // MARK: - View Modifiers
-    
-    static func cardStyle<V: View>(content: V) -> some View {
-        content
-            .padding(.horizontal, GamesTheme.spacingSM)
-            .padding(.vertical, GamesTheme.spacingXS)
-            .background(GamesTheme.cardBackground)
-            .clipShape(GamesTheme.cardShape)
-    }
-    
-    static func buttonStyle<V: View>(content: V) -> some View {
-        content
-            .frame(minWidth: GamesTheme.minHitSize, minHeight: GamesTheme.minHitSize)
-    }
 }
 
 // MARK: - View Extensions
 
 extension View {
-    /// Apply card styling with consistent background, radius, and spacing
-    func rematchCard() -> some View {
-        self
-            .background(GamesTheme.cardBackground)
-            .clipShape(GamesTheme.cardShape)
-    }
-    
     /// Apply mode badge styling with proper contrast
     func rematchModeBadge(mode: GameMode) -> some View {
         self
@@ -143,56 +121,6 @@ enum GamesStatType {
         case .wins: GamesTheme.success
         case .losses: GamesTheme.error
         }
-    }
-}
-
-// MARK: - Animation Helpers
-
-struct GamesAnimations {
-    static let snappy: Animation = .snappy
-    
-    static func animate(_ body: () -> Void) {
-        SwiftUI.withAnimation(snappy, body)
-    }
-}
-
-// MARK: - Haptic Feedback Helpers
-
-struct GamesHaptics {
-    static func impactLight() {
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
-    }
-    
-    static func impactMedium() {
-        let generator = UIImpactFeedbackGenerator(style: .medium)
-        generator.impactOccurred()
-    }
-    
-    static func success() {
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.success)
-    }
-    
-    static func error() {
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.error)
-    }
-}
-
-// MARK: - ModeBadge (restored; used by GamePicker)
-struct ModeBadge: View {
-    let mode: GameMode
-    
-    var body: some View {
-        Text(mode.displayName)
-            .font(.caption2)
-            .fontWeight(.semibold)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(mode == .versus ? Color.orange : Color.green)
-            .foregroundColor(.white)
-            .cornerRadius(4)
     }
 }
 

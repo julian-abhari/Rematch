@@ -237,7 +237,8 @@ struct GameDetailView: View {
                     HStack(spacing: GamesTheme.spacingSM) {
                         ForEach(Array(mediaItems.enumerated()), id: \.offset) { i, item in
                             MediaThumb(path: item.path, type: item.type == .video ? .video : .photo,
-                                       thumbPath: thumbPaths[i], size: CGSize(width: 120, height: 120)) { viewerIndex = i }
+                                       thumbPath: thumbPaths[i], size: CGSize(width: 120, height: 120),
+                                       accessibilityName: "\(item.type == .video ? "Video" : "Photo") \(i + 1) of \(mediaItems.count) from \(game.title) matches") { viewerIndex = i }
                         }
                     }
                 }
