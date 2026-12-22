@@ -432,21 +432,34 @@ enum BackendSelfCheck {
             _ = try await matches.createMatch(Match(participantIds: [dave.uid, alice.uid], gameId: game1.id, mode: .versus,
                                                     result: MatchResult(type: .win, winnerUids: [dave.uid]), createdBy: dave.uid))
         }
-        await check("matches: list queries (mine, by game, with friend, tournament round)") {
+        await check("matches: list queries (mine, by game, with friend)") {
             try await signIn(alice)
             let mine = try await at("getMatches(for:)") { try await matches.getMatches(for: alice.uid) }
             let byGame = try await at("getMatches(for:gameId:)") { try await matches.getMatches(for: alice.uid, gameId: game1.id) }
             let withBob = try await at("getMatches(for:with:)") { try await matches.getMatches(for: alice.uid, with: bob.uid) }
-            let tour = try await at("getMatches(forTournamentId:round:)") { try await matches.getMatches(forTournamentId: "none-\(r)", round: 1) }
-            try expect(mine.contains { $0.id == matchId } && byGame.count == 1 && withBob.count == 1 && tour.isEmpty,
-                       "mine=\(mine.count) byGame=\(byGame.count) withBob=\(withBob.count) tour=\(tour.count)")
+            try expect(mine.contains { $0.id == matchId } && byGame.count == 1 && withBob.count == 1,
+                       "mine=\(mine.count) byGame=\(byGame.count) withBob=\(withBob.count)")
             return "ok"
         }
-        await check("matches: getFriendsFeed (carol, friend of participant bob) returns the match") {
-            try await signIn(carol)
-            let feed = try await at("getFriendsFeed") { try await matches.getFriendsFeed(for: carol.uid, limit: 20) }
-            try expect(feed.contains { $0.id == matchId }, "friends feed for carol misses bob's match (count \(feed.count))")
+        // Friends feed = `visibleTo array-contains me`: participants + the CREATOR's friends at write time.
+        // bob (friends: alice, carol) plays carol; alice (friend of the creator, not a participant) sees it.
+        var feedMatchId = ""
+        await check("matches: getFriendsFeed (alice, friend of creator bob) returns bob-vs-carol, not her own match; dave (stranger) does not") {
+            try await signIn(bob)
+            feedMatchId = try await matches.createMatch(Match(participantIds: [bob.uid, carol.uid], gameId: game2.id, gameTitle: game2.title, mode: .versus,
+                                                              result: MatchResult(type: .win, winnerUids: [carol.uid]), createdBy: bob.uid))
+            try await signIn(alice)
+            let feed = try await at("getFriendsFeed") { try await matches.getFriendsFeed(for: alice.uid, limit: 20) }
+            try expect(feed.contains { $0.id == feedMatchId } && !feed.contains { $0.id == matchId }, "friends feed for alice: \(feed.map(\.id)) (want \(feedMatchId), not own \(matchId))")
+            try await signIn(dave)
+            let daves = try await at("getFriendsFeed dave") { try await matches.getFriendsFeed(for: dave.uid, limit: 20) }
+            try expect(!daves.contains { $0.id == feedMatchId }, "stranger dave sees the feed match")
             return "feed=\(feed.count)"
+        }
+        await denied("matches: stranger (dave) queries alice's feed audience") {
+            try await signIn(dave)
+            _ = try await Firestore.firestore().collection("matches").whereField("visibleTo", arrayContains: alice.uid)
+                .order(by: "playedAt", descending: true).limit(to: 5).getDocuments(source: .server)
         }
         await check("matches: observeMatches first snapshot, listener stays alive") {
             try await signIn(alice)
@@ -454,10 +467,12 @@ enum BackendSelfCheck {
             try expect(mine.value?.contains { $0.id == matchId } == true && mine.alive, "observeMatches: value=\(String(describing: mine.value?.count)) alive=\(mine.alive)")
             return "ok"
         }
-        await check("matches: observeFriendsFeed first snapshot, listener stays alive") {
-            try await signIn(carol)
-            let feed = await firstAndAlive(of: matches.observeFriendsFeed(for: carol.uid))
-            try expect(feed.value?.contains { $0.id == matchId } == true && feed.alive, "observeFriendsFeed: value=\(String(describing: feed.value?.count)) alive=\(feed.alive)")
+        await check("matches: observeFriendsFeed first snapshot (alice), listener stays alive") {
+            try await signIn(alice)
+            let feed = await firstAndAlive(of: matches.observeFriendsFeed(for: alice.uid))
+            try expect(feed.value?.contains { $0.id == feedMatchId } == true && feed.alive, "observeFriendsFeed: value=\(String(describing: feed.value?.count)) alive=\(feed.alive)")
+            try await signIn(bob)
+            try await matches.deleteMatch(id: feedMatchId)
             return "ok"
         }
         await check("matches: edit result (participant bob), media field, immutable participants") {
@@ -505,6 +520,18 @@ enum BackendSelfCheck {
             let t = try await fetchT(t1)
             try expect(ok && t?.status == .ongoing, "covered=\(String(describing: t?.coveredGameIds)) status=\(String(describing: t?.status))")
             return "covered 1/2, still ongoing"
+        }
+        await check("tournament: participant bob reads the round via getMatches(forTournamentId:round:); stranger dave is denied") {
+            try await signIn(bob)
+            let round = try await at("getMatches(forTournamentId:round:)") { try await matches.getMatches(forTournamentId: t1, round: 1) }
+            try expect(round.map(\.id) == [m1], "bob sees \(round.map(\.id)) want [\(m1)]")
+            try await signIn(dave)
+            do { _ = try await Firestore.firestore().collection("matches").whereField("tournamentId", isEqualTo: t1)
+                    .whereField("tournamentRound", isEqualTo: 1).getDocuments(source: .server)
+                throw CheckFailure("stranger dave read the tournament's matches") }
+            catch let e as CheckFailure { throw e } catch { /* permission denied: expected */ }
+            try await signIn(alice)
+            return "ok"
         }
         await check("tournament: game 2 match -> completed + history") {
             m2 = try await matches.createMatch(versusMatch(game: game2, winner: bob.uid, tournament: t1, round: 1))
@@ -560,6 +587,24 @@ enum BackendSelfCheck {
             let done = try await fetchT(t1)
             try expect(done?.status == .completed && done?.history.count == 1, "complete: \(String(describing: done?.status))")
             return "ok"
+        }
+        await check("tournament: 3 players, alice-vs-bob match, carol (not in the match) recomputes and covers the game") {
+            let t3 = "t3p_\(r)"
+            try await signIn(bob)
+            try await at("createTournament 3p") {
+                try await tournaments.createTournament(Tournament(id: t3, participantIds: [bob.uid, alice.uid, carol.uid], title: "Selfcheck 3p", gameIds: [game1.id],
+                                                                  recurrence: .none, createdBy: bob.uid))
+            }
+            try await at("startTournament 3p") { try await tournaments.startTournament(id: t3) }
+            try await signIn(alice)
+            _ = try await matches.createMatch(versusMatch(game: game1, winner: alice.uid, tournament: t3, round: 1))
+            try await signIn(carol)
+            let seen = try await at("carol getMatches(forTournamentId:)") { try await matches.getMatches(forTournamentId: t3, round: 1) }
+            try expect(seen.count == 1, "carol sees \(seen.count) matches of the round, want 1")
+            let after = try await at("carol recompute") { try await TournamentMatchCoordinator().recompute(tournamentId: t3, round: 1) }
+            try expect(after?.coveredGameIds == [game1.id], "carol's recompute: covered=\(String(describing: after?.coveredGameIds)) status=\(String(describing: after?.status))")
+            try await signIn(alice)
+            return "covered via carol, status=\(String(describing: after?.status))"
         }
         await check("tournament: friend-of-participant (carol) can read") {
             try await signIn(carol)
