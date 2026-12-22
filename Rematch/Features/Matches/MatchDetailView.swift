@@ -191,7 +191,7 @@ struct MatchDetailView: View {
             }
         }()
         return VStack(spacing: Spacing.sm.rawValue) {
-            DinoAvatarView(config: avatar(uid), expression: expression, size: 72)
+            AvatarView(config: avatar(uid), expression: expression, size: 72, name: name(uid), id: uid)
             Text(name(uid)).font(.subheadline.weight(.medium)).lineLimit(1)
         }
         .frame(maxWidth: .infinity)
@@ -243,7 +243,7 @@ struct MatchDetailView: View {
 
 #Preview("Win") {
     let friends: [User] = [
-        User(id: "user_raptor_001", displayName: "Raptor Player", userTag: "raptor#0001", avatar: AvatarConfig(), friendIds: []),
+        User(id: "user_raptor_001", displayName: "Alex Rivera", userTag: "alex#0001", avatar: AvatarConfig(), friendIds: []),
         User(id: "user_tricera_002", displayName: "Tricera Friend", userTag: "tricera#0002", avatar: AvatarConfig(), friendIds: [])
     ]
     
@@ -264,7 +264,7 @@ struct MatchDetailView: View {
                 progressPercent: nil,
                 progressLabel: nil
             ),
-            description: "Total extinction!",
+            description: "Great game!",
             media: [],
             playedAt: Date(),
             createdBy: "user_raptor_001",

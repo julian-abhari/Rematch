@@ -173,7 +173,7 @@ struct GameDetailView: View {
                 ForEach(Array(stats.opponents.enumerated()), id: \.element.id) { i, opp in
                     HStack(spacing: GamesTheme.spacingMD) {
                         if let user = names[opp.uid] {
-                            DinoAvatarView(config: user.avatar, size: 40)
+                            AvatarView(config: user.avatar, size: 40, name: user.displayName, id: user.id)
                         } else {
                             Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
                         }
@@ -224,7 +224,8 @@ struct GameDetailView: View {
             if phase == .loading {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 80)
             } else if matches.isEmpty {
-                DinoEmptyState(
+                EmptyStateIllustration(
+                    symbol: "flag.checkered",
                     title: "No matches yet",
                     message: "Log your first \(game.title) match to start a record and a rivalry.",
                     actionTitle: "Log a match", actionSymbol: "plus", action: { showNewMatchSheet = true }, compact: true
@@ -410,7 +411,7 @@ struct MatchSummaryRow: View {
         HStack(spacing: GamesTheme.spacingMD) {
             Group {
                 if let first = opponents.first, let user = users[first] {
-                    DinoAvatarView(config: user.avatar, size: 40)
+                    AvatarView(config: user.avatar, size: 40, name: user.displayName, id: user.id)
                 } else {
                     Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
                 }

@@ -271,7 +271,7 @@ struct HomeView: View {
         let streak = streakCount
         return VStack(spacing: Spacing.lg.rawValue) {
             HStack(alignment: .top, spacing: Spacing.md.rawValue) {
-                heroAvatar(me?.avatar ?? AvatarConfig(), name: "You",
+                heroAvatar(me?.avatar ?? AvatarConfig(), name: "You", avatarName: me?.displayName, id: me?.id,
                            expression: streak > 0 ? .smug : (streak < 0 ? .shocked : .neutral))
                 VStack(spacing: Spacing.sm.rawValue) {
                     Text("\(record.wins) – \(record.losses)")
@@ -283,7 +283,7 @@ struct HomeView: View {
                     streakChip(streak)
                 }
                 .frame(maxWidth: .infinity)
-                heroAvatar(rival.avatar, name: rival.displayName,
+                heroAvatar(rival.avatar, name: rival.displayName, avatarName: rival.displayName, id: rival.id,
                            expression: streak < 0 ? .smug : (streak > 0 ? .shocked : .neutral))
             }
 
@@ -318,9 +318,9 @@ struct HomeView: View {
         .accessibilityLabel("You versus \(rival.displayName): \(record.wins) wins, \(record.losses) losses")
     }
 
-    private func heroAvatar(_ config: AvatarConfig, name: String, expression: DinoExpression) -> some View {
+    private func heroAvatar(_ config: AvatarConfig, name: String, avatarName: String?, id: String?, expression: DinoExpression) -> some View {
         VStack(spacing: Spacing.xs.rawValue) {
-            DinoAvatarView(config: config, expression: expression, size: 64)
+            AvatarView(config: config, expression: expression, size: 64, name: avatarName, id: id)
             Text(name).font(.footnote.weight(.medium)).lineLimit(1)
         }
         .frame(width: 80)
@@ -363,7 +363,7 @@ struct HomeView: View {
                 ContentUnavailableView {
                     Label("No matches yet", systemImage: "trophy")
                 } description: {
-                    Text("Someone's about to go extinct.")
+                    Text("Log your first match to start the scoreboard.")
                 } actions: {
                     Button("Log a match") { showNewMatchSheet = true }
                         .buttonStyle(.borderedProminent)
@@ -419,7 +419,7 @@ struct MatchRow: View {
         NavigationLink(destination: MatchDetailView(match: match, environment: environment, friends: friends)) {
             HStack(spacing: 12) {
                 let expression: DinoExpression = didIWin ? (match.mode == .versus ? .smug : .happy) : .neutral
-                DinoAvatarView(config: opponent?.avatar ?? AvatarConfig(), expression: expression, size: 44)
+                AvatarView(config: opponent?.avatar ?? AvatarConfig(), expression: expression, size: 44, name: opponent?.displayName, id: opponent?.id)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(match.gameTitle ?? "Casual match")
@@ -501,7 +501,7 @@ struct RivalChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Spacing.sm.rawValue) {
-                DinoAvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 28)
+                AvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 28, name: friend.displayName, id: friend.id, showsRing: isSelected)
                 Text(friend.displayName).font(.subheadline.weight(isSelected ? .bold : .medium))
             }
             .padding(.horizontal, Spacing.md.rawValue)

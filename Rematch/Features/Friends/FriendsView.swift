@@ -229,7 +229,7 @@ struct SearchResultCard: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                DinoAvatarView(config: user.avatar, size: 50)
+                AvatarView(config: user.avatar, size: 50, name: user.displayName, id: user.id)
                 
                 VStack(alignment: .leading) {
                     Text(user.displayName)
@@ -404,7 +404,7 @@ struct FriendCard: View {
     
     var body: some View {
         HStack(spacing: 12) {
-            DinoAvatarView(config: friend.avatar, size: 40)
+            AvatarView(config: friend.avatar, size: 40, name: friend.displayName, id: friend.id)
             
             VStack(alignment: .leading) {
                 Text(friend.displayName)

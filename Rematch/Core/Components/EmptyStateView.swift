@@ -10,26 +10,27 @@ import SwiftUI
 struct EmptyStateView: View {
     let title: String
     let message: String?
+    var symbol: String = "tray.fill"
     var actionLabel: String? = nil
     var onAction: (() -> Void)? = nil
     
     init(
         title: String,
         message: String? = nil,
+        symbol: String = "tray.fill",
         actionLabel: String? = nil,
         onAction: (() -> Void)? = nil
     ) {
         self.title = title
         self.message = message
+        self.symbol = symbol
         self.actionLabel = actionLabel
         self.onAction = onAction
     }
     
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "dumbbell")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
+            EmptyStateArt(symbol: symbol, size: 80)
             
             Text(title)
                 .font(.title2)
@@ -64,7 +65,7 @@ struct EmptyStateView: View {
 #Preview("Empty matches") {
     EmptyStateView(
         title: "No matches yet",
-        message: "Someone's about to go extinct — log your first match!",
+        message: "Log your first match to start the scoreboard.",
         actionLabel: "Log Match",
         onAction: {}
     )

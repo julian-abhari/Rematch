@@ -13,10 +13,11 @@ struct FriendMatchRow: View {
     var body: some View {
         HStack(spacing: 12) {
             // Primary actor avatar
-            DinoAvatarView(
+            AvatarView(
                 config: entry.primaryActorAvatar,
-                expression: .happy,  // Default expression for friend matches
-                size: 30
+                size: 30,
+                name: entry.primaryActorName,
+                id: entry.primaryActorId.isEmpty ? nil : entry.primaryActorId
             )
             
             // Text description

@@ -251,7 +251,7 @@ struct TournamentDetailView: View {
             ForEach(viewModel.scores) { entry in
                 HStack(spacing: 12) {
                     if let avatar = entry.avatar {
-                        DinoAvatarView(config: avatar, size: 36)
+                        AvatarView(config: avatar, size: 36, name: entry.name, id: entry.uid)
                     } else {
                         Image(systemName: "person.circle.fill")
                             .font(.title)
@@ -467,7 +467,7 @@ final class TournamentDetailViewModel: ObservableObject {
         return tournament.participantIds.contains(currentUid)
     }
     
-    /// "vs Michael Ceratops" for a participant; "A vs B" for a spectator.
+    /// "vs Sam Chen" for a participant; "A vs B" for a spectator.
     func opponentText(for match: Match) -> String {
         let others = match.participantIds.filter { $0 != currentUid }
         if match.participantIds.contains(currentUid ?? "") {

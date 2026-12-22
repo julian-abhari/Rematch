@@ -147,14 +147,14 @@ public extension Font {
 
 /// Default empty state icon for various states
 public enum EmptyStateIcon {
-    case dinoSleepy
+    case emptyFace
     case dumbbell
     case trophy
     case friend
     
     public var systemName: String {
         switch self {
-        case .dinoSleepy: "face.smiling"  // Placeholder for dino emoji
+        case .emptyFace: "face.smiling"
         case .dumbbell: "dumbbell"
         case .trophy: "trophy"
         case .friend: "person.2"

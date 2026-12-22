@@ -268,20 +268,18 @@ final class TournamentsViewModel: ObservableObject {
     return view
 }
 
-/// Friendly empty state with the dino mascot and a clear call to action.
+/// Friendly empty state with a symbol illustration and a clear call to action.
 struct TournamentsEmptyState: View {
     let title: String
     let message: String
     let actionTitle: String
     let action: () -> Void
     
-    @ScaledMetric(relativeTo: .largeTitle) private var mascotSize: CGFloat = 72
+    @ScaledMetric(relativeTo: .largeTitle) private var artSize: CGFloat = 96
     
     var body: some View {
         VStack(spacing: 16) {
-            Text("🦖")
-                .font(.system(size: mascotSize))
-                .accessibilityHidden(true)
+            EmptyStateArt(symbol: "trophy.fill", size: artSize)
             VStack(spacing: 8) {
                 Text(title).font(.title3.bold()).multilineTextAlignment(.center)
                 Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

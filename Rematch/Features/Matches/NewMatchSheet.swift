@@ -258,7 +258,7 @@ struct NewMatchSheet: View {
                     if let friend = selectedFriend {
                         Text("Who won?").font(.subheadline).foregroundStyle(.secondary)
                         HStack(spacing: Spacing.xl.rawValue) {
-                            winnerButton(uid: myUid, name: "You", avatar: me?.avatar ?? AvatarConfig())
+                            winnerButton(uid: myUid, name: "You", avatarName: me?.displayName, avatar: me?.avatar ?? AvatarConfig())
                             winnerButton(uid: friend.id, name: friend.displayName, avatar: friend.avatar)
                         }
                         .frame(maxWidth: .infinity)
@@ -287,14 +287,14 @@ struct NewMatchSheet: View {
         }
     }
 
-    private func winnerButton(uid: String, name: String, avatar: AvatarConfig) -> some View {
+    private func winnerButton(uid: String, name: String, avatarName: String? = nil, avatar: AvatarConfig) -> some View {
         let isWinner = winnerUid == uid
         return Button {
             withAnimation(.snappy) { winnerUid = uid }
             Haptics.impact()
         } label: {
             VStack(spacing: Spacing.sm.rawValue) {
-                DinoAvatarView(config: avatar, expression: isWinner ? .smug : .shocked, size: 64)
+                AvatarView(config: avatar, expression: isWinner ? .smug : .shocked, size: 64, name: avatarName ?? name, id: uid, showsRing: isWinner)
                 Text(name).font(.subheadline.weight(.medium)).lineLimit(1)
                 Image(systemName: isWinner ? "crown.fill" : "crown")
                     .foregroundStyle(isWinner ? Color.yellow : Color.secondary)
@@ -328,7 +328,7 @@ struct NewMatchSheet: View {
 
     private var detailsSection: some View {
         Section("Details") {
-            TextField("Add a note (e.g. total extinction)", text: $descriptionText)
+            TextField("Add a note (e.g. close one)", text: $descriptionText)
             DatePicker("Played", selection: $playedAt, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
         }
     }
@@ -610,7 +610,7 @@ struct FriendChip: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: Spacing.xs.rawValue) {
-                DinoAvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 52)
+                AvatarView(config: friend.avatar, expression: isSelected ? .happy : .neutral, size: 52, name: friend.displayName, id: friend.id, showsRing: isSelected)
                 Text(friend.displayName)
                     .font(.caption.weight(isSelected ? .bold : .medium))
                     .lineLimit(1)

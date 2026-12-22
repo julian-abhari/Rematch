@@ -161,7 +161,8 @@ struct GamesView: View {
     }
 
     private var emptyState: some View {
-        DinoEmptyState(
+        EmptyStateIllustration(
+            symbol: "gamecontroller.fill", secondarySymbol: "plus",
             title: "No games yet",
             message: "Add a game you play, or search the catalog for one your friends already track.",
             actionTitle: "Add your first game"

@@ -23,7 +23,7 @@ final class InMemoryMatchRepository: MatchRepository {
         let user1Id = "user_raptor_001"
         let user2Id = "user_tricera_002"
         
-        // Seed match 1: Chess - Rex beats Ptera
+        // Seed match 1: Chess - Alex beats Dana
         let chessMatch = Match(
             id: "match_chess_001",
             participantIds: [user1Id, user2Id],
@@ -40,7 +40,7 @@ final class InMemoryMatchRepository: MatchRepository {
                 progressPercent: nil,
                 progressLabel: nil
             ),
-            description: "total extinction",
+            description: "close one",
             media: [],
             tournamentId: "tournament_gamenight_001",
             tournamentRound: 1,
@@ -70,7 +70,7 @@ final class InMemoryMatchRepository: MatchRepository {
         )
         matches[quickMatch.id] = quickMatch
 
-        // Seed match 2: Mario Kart - Ptera beats Rex
+        // Seed match 2: Mario Kart - Dana beats Alex
         let marioMatch = Match(
             id: "match_mariokart_001",
             participantIds: [user1Id, user2Id],
@@ -97,7 +97,7 @@ final class InMemoryMatchRepository: MatchRepository {
             updatedAt: Date().addingTimeInterval(-86400 * 5)
         )
         
-        // Seed match 3: Catan - Rex beats Ptera
+        // Seed match 3: Catan - Alex beats Dana
         let catanMatch = Match(
             id: "match_catan_001",
             participantIds: [user1Id, user2Id],

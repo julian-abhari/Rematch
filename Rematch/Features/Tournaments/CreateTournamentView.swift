@@ -337,7 +337,7 @@ struct FriendRow: View {
     
     var body: some View {
         HStack(spacing: 12) {
-            DinoAvatarView(config: friend.avatar, size: 40)
+            AvatarView(config: friend.avatar, size: 40, name: friend.displayName, id: friend.id)
             
             Text(friend.displayName ?? "Unknown")
                 .foregroundStyle(.primary)

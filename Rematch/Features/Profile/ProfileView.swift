@@ -25,7 +25,7 @@ struct ProfileView: View {
                 } else if let user {
                     Section {
                         VStack(spacing: Spacing.md.rawValue) {
-                            DinoAvatarView(config: user.avatar, size: 100)
+                            AvatarView(config: user.avatar, size: 100, name: user.displayName, id: user.id)
                             Text(user.displayName).font(.title2.weight(.semibold))
                             Button {
                                 copyUserTag(user.userTag)

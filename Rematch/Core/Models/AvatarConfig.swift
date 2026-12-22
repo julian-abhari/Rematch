@@ -2,7 +2,7 @@
 //  AvatarConfig.swift
 //  Rematch
 //
-//  User avatar configuration for dino customization
+//  User avatar configuration (fields kept for future hand-drawn avatars; UI shows initials)
 //
 
 import Foundation

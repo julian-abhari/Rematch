@@ -37,8 +37,8 @@ describe("Tournament Security Rules", () => {
     // Set up user documents with friend relationships
     await aliceDb.collection("users").doc("alice").set({
       displayName: "Alice",
-      userTag: "alice_dino",
-      userTagLower: "alice_dino",
+      userTag: "alice_tag",
+      userTagLower: "alice_tag",
       friendIds: ["bob"],  // Alice is friends with Bob
       onboardingComplete: true,
       createdAt: new Date(),
