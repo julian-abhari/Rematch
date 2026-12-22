@@ -20,7 +20,11 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isLoading = true
     @State private var errorMessage: String?
-    
+    @State private var toast: String?
+    @State private var knownMatchCount: Int?
+    @ScaledMetric(relativeTo: .largeTitle) private var scoreSize: CGFloat = 44
+    @ScaledMetric(relativeTo: .footnote) private var heroAvatarWidth: CGFloat = 80
+
     // Selected rival (defaults to first friend)
     @State private var selectedRivalId: String?
     
@@ -40,71 +44,27 @@ struct HomeView: View {
         return friends.first
     }
     
-    private var headToHeadRecord: (wins: Int, losses: Int) {
-        guard let rival = mainRival else { return (0, 0) }
-        
-        let h2hMatches = rivalMatches.filter { $0.participantIds.contains(rival.id) }
-        
-        let wins = h2hMatches.filter { match in
-            guard let winners = match.result.winnerUids else { return false }
-            // Check if I won (myUid is in winners and it's a versus win)
-            return winners.contains(myUid ?? "") && match.mode == .versus
-        }.count
-        
-        let losses = h2hMatches.filter { match in
-            guard let winners = match.result.winnerUids else { return false }
-            // Check if rival won (rival is in winners and it's a versus win)
-            return winners.contains(rival.id) && match.mode == .versus
-        }.count
-        
-        return (wins, losses)
+    /// 1:1 matches between me and the selected rival (shared stats services do the counting).
+    private var h2hMatches: [Match] {
+        guard let rival = mainRival, let me = myUid else { return [] }
+        return HeadToHeadStats.getMatchesBetween(allMatches: rivalMatches, player1Uid: me, player2Uid: rival.id)
     }
-    
-    private var streakCount: Int {
-        // Count consecutive wins/losses from most recent match
-        var streak = 0
-        let sortedMatches = rivalMatches
-            .filter { $0.participantIds.contains(mainRival?.id ?? "") }
-            .sorted { $0.playedAt > $1.playedAt }
-        
-        for match in sortedMatches {
-            guard let winners = match.result.winnerUids else { continue }
-            
-            if streak == 0 {
-                // First match sets the direction
-                if winners.contains(myUid ?? "") && match.mode == .versus {
-                    streak = 1
-                } else if winners.contains(mainRival?.id ?? "") && match.mode == .versus {
-                    streak = -1
-                }
-            } else {
-                // Continue or break streak
-                let currentIsWin = winners.contains(myUid ?? "") && match.mode == .versus
-                if (streak > 0 && !currentIsWin) || (streak < 0 && currentIsWin) {
-                    break
-                } else if currentIsWin {
-                    streak += 1
-                } else {
-                    streak -= 1
-                }
-            }
-        }
-        
-        return streak
+
+    private var headToHeadRecord: HeadToHeadSummary {
+        guard let rival = mainRival, let me = myUid else { return HeadToHeadSummary(player1Wins: 0, player2Wins: 0, draws: 0) }
+        return HeadToHeadStats.calculateSummary(from: h2hMatches, player1Uid: me, player2Uid: rival.id)
     }
-    
-    private var teamRecord: (wins: Int, losses: Int) {
-        // Co-op team record with selected rival
-        guard let rival = mainRival else { return (0, 0) }
-        
-        let coopMatches = rivalMatches.filter { $0.mode == .coop && $0.participantIds.contains(rival.id) }
-        
-        let wins = coopMatches.filter { $0.result.type == .coopWin }.count
-        let losses = coopMatches.filter { $0.result.type == .coopLoss }.count
-        
-        return (wins, losses)
+
+    private var streakInfo: StreakInfo {
+        guard let me = myUid else { return StreakInfo(currentStreak: 0, longestWinStreak: 0, longestLossStreak: 0) }
+        return HeadToHeadStats.calculateStreakInfo(from: h2hMatches, playerUid: me)
     }
-    
+
+    private var teamRecord: CoopTeamRecord {
+        guard let rival = mainRival else { return CoopTeamRecord(wins: 0, losses: 0) }
+        return CoopStats.calculateTeamRecord(from: rivalMatches.filter { $0.participantIds.contains(rival.id) })
+    }
+
     private var directory: [User] { friends + extraUsers + (me.map { [$0] } ?? []) }
 
     var body: some View {
@@ -129,8 +89,24 @@ struct HomeView: View {
             }
             .refreshable {
                 feedReload += 1
+                if let uid = myUid { try? await environment.friendRepository.mirrorFriendRequests(uid: uid) }
                 await loadContent()
             }
+            .overlay(alignment: .top) {
+                if let toast {
+                    Label(toast, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, Spacing.lg.rawValue)
+                        .frame(minHeight: 44)
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                        .padding(.top, Spacing.sm.rawValue)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .accessibilityAddTraits(.isStaticText)
+                }
+            }
+            .sensoryFeedback(.success, trigger: toast) { _, new in new != nil }
+            .sensoryFeedback(.impact, trigger: streakInfo.currentStreak) { old, new in old != new && new != 0 }
             .task {
                 await loadContent()
                 #if DEBUG
@@ -152,6 +128,7 @@ struct HomeView: View {
         HStack {
             Text("Home")
                 .font(.largeTitle.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 showNewMatchSheet = true
@@ -181,14 +158,15 @@ struct HomeView: View {
 
     private func sectionHeader<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
         HStack {
-            Text(title).font(.title3.weight(.semibold))
+            Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
             trailing()
         }
     }
 
     private func loadContent() async {
-        isLoading = true
+        // Only show the loading state on the first load; refreshes keep content on screen
+        if recentMatches.isEmpty && friends.isEmpty { isLoading = true }
         errorMessage = nil
         
         guard let uid = environment.authProvider.currentUserUid else {
@@ -202,9 +180,14 @@ struct HomeView: View {
             async let meResult = try? environment.userRepository.getUser(uid: uid)
             async let friendsResult = environment.friendRepository.getFriends(uid: uid)
             async let matchesResult = environment.matchRepository.getMatches(for: uid)
-            me = await meResult
-            friends = try await friendsResult
-            recentMatches = try await matchesResult
+            let loadedMe = await meResult
+            let loadedFriends = try await friendsResult
+            let loadedMatches = try await matchesResult
+            let grew = knownMatchCount.map { loadedMatches.count > $0 } ?? false
+            knownMatchCount = loadedMatches.count
+            me = loadedMe
+            friends = loadedFriends
+            withAnimation(reduceMotion ? nil : .snappy) { recentMatches = loadedMatches }
 
             // Resolve opponents who aren't friends (batch, de-duplicated)
             let known = Set(friends.map(\.id) + [uid])
@@ -225,11 +208,30 @@ struct HomeView: View {
                     .first { id in friends.contains { $0.id == id } }
                 selectedRivalId = recentRival ?? friends.first?.id
             }
+            if grew { showSavedToast() }
         } catch {
-            errorMessage = "Failed to load content: \(error.localizedDescription)"
+            errorMessage = "Couldn't load your matches. Check your connection and retry."
         }
         
         isLoading = false
+    }
+
+    /// Payoff after logging a match: where the rivalry stands now.
+    private func showSavedToast() {
+        guard let rival = mainRival else { return }
+        let r = headToHeadRecord
+        let streak = streakInfo.currentStreak
+        var text: String
+        if r.totalGames == 0 { text = "Match saved" }
+        else if r.player1Wins == r.player2Wins { text = "Tied \(r.player1Wins)–\(r.player2Wins) with \(rival.displayName)" }
+        else if r.player1Wins > r.player2Wins { text = "You lead \(r.player1Wins)–\(r.player2Wins)" }
+        else { text = "\(rival.displayName) leads \(r.player2Wins)–\(r.player1Wins)" }
+        if streak > 1 { text += " · W\(streak)" }
+        withAnimation(.snappy) { toast = text }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(.snappy) { toast = nil }
+        }
     }
     
     private var rivalHeaderSection: some View {
@@ -250,7 +252,9 @@ struct HomeView: View {
 
             if let rival = mainRival {
                 rivalCard(rival)
-            } else if !isLoading {
+            } else if isLoading {
+                rivalSkeleton
+            } else {
                 ContentUnavailableView {
                     Label("No rival yet", systemImage: "person.2")
                 } description: {
@@ -266,29 +270,56 @@ struct HomeView: View {
         }
     }
 
+    /// Same footprint as the rival card so the layout doesn't jump when data arrives.
+    private var rivalSkeleton: some View {
+        VStack(spacing: Spacing.lg.rawValue) {
+            HStack(spacing: Spacing.md.rawValue) {
+                Circle().frame(width: 64, height: 64)
+                Text("0 – 0").font(.system(size: scoreSize, weight: .bold, design: .rounded)).frame(maxWidth: .infinity)
+                Circle().frame(width: 64, height: 64)
+            }
+            RoundedRectangle(cornerRadius: Radius.md.rawValue).frame(height: 50)
+        }
+        .padding(Spacing.lg.rawValue)
+        .cardStyle()
+        .redacted(reason: .placeholder)
+        .accessibilityLabel("Loading rivalry")
+    }
+
     private func rivalCard(_ rival: User) -> some View {
         let record = headToHeadRecord
-        let streak = streakCount
+        let info = streakInfo
+        let streak = info.currentStreak
         return VStack(spacing: Spacing.lg.rawValue) {
             HStack(alignment: .top, spacing: Spacing.md.rawValue) {
                 heroAvatar(me?.avatar ?? AvatarConfig(), name: "You", avatarName: me?.displayName, id: me?.id,
                            expression: streak > 0 ? .smug : (streak < 0 ? .shocked : .neutral))
                 VStack(spacing: Spacing.sm.rawValue) {
-                    Text("\(record.wins) – \(record.losses)")
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                    Text("\(record.player1Wins) – \(record.player2Wins)")
+                        .font(.system(size: scoreSize, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .minimumScaleFactor(0.5)
                         .contentTransition(.numericText())
-                        .animation(reduceMotion ? nil : .snappy, value: record.wins * 1000 + record.losses)
-                    streakChip(streak)
+                        .animation(reduceMotion ? nil : .snappy, value: record.player1Wins * 1000 + record.player2Wins)
+                    if record.draws > 0 {
+                        Text("\(record.draws) draw\(record.draws == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if record.totalGames == 0 {
+                        Text("No matches yet. Play your first!")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 heroAvatar(rival.avatar, name: rival.displayName, avatarName: rival.displayName, id: rival.id,
                            expression: streak < 0 ? .smug : (streak > 0 ? .shocked : .neutral))
             }
 
+            if record.totalGames > 0 { streakStrip(info) }
+
             if teamRecord.wins > 0 || teamRecord.losses > 0 {
-                Label("Team record \(teamRecord.wins)–\(teamRecord.losses)", systemImage: "person.2.fill")
+                Label("Co-op team record \(teamRecord.wins)–\(teamRecord.losses)", systemImage: "person.2.fill")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -315,7 +346,7 @@ struct HomeView: View {
                         .fill(Color(.secondarySystemGroupedBackground)))
         )
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("You versus \(rival.displayName): \(record.wins) wins, \(record.losses) losses")
+        .accessibilityLabel("You versus \(rival.displayName): \(record.player1Wins) wins, \(record.player2Wins) losses\(record.draws > 0 ? ", \(record.draws) draws" : "")")
     }
 
     private func heroAvatar(_ config: AvatarConfig, name: String, avatarName: String?, id: String?, expression: DinoExpression) -> some View {
@@ -323,29 +354,35 @@ struct HomeView: View {
             AvatarView(config: config, expression: expression, size: 64, name: avatarName, id: id)
             Text(name).font(.footnote.weight(.medium)).lineLimit(1)
         }
-        .frame(width: 80)
+        .frame(width: heroAvatarWidth)
     }
 
-    @ViewBuilder
-    private func streakChip(_ streak: Int) -> some View {
-        if streak > 0 {
-            Label("W\(streak)", systemImage: "flame.fill")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, Spacing.md.rawValue).padding(.vertical, Spacing.xs.rawValue + 2)
-                .background(Capsule().fill(Color.orange.opacity(0.18)))
+    /// Current streak as a second hero stat, with the best run alongside.
+    private func streakStrip(_ info: StreakInfo) -> some View {
+        let streak = info.currentStreak
+        let title: String
+        let symbol: String
+        let tint: Color
+        if streak > 0 { title = "Win streak \(streak)"; symbol = "flame.fill"; tint = .orange }
+        else if streak < 0 { title = "Lost \(-streak) in a row"; symbol = "arrow.down.right"; tint = .secondary }
+        else { title = "No streak"; symbol = "equal"; tint = .secondary }
+        return HStack(spacing: Spacing.md.rawValue) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(tint)
                 .symbolEffect(.bounce, value: streak)
-                .accessibilityLabel("Win streak \(streak)")
-        } else if streak < 0 {
-            Label("L\(-streak)", systemImage: "arrow.down.right")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, Spacing.md.rawValue).padding(.vertical, Spacing.xs.rawValue + 2)
-                .background(Capsule().fill(Color.secondary.opacity(0.18)))
-                .accessibilityLabel("Losing streak \(-streak)")
-        } else {
-            Text("Even").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).contentTransition(.numericText())
+                if info.longestWinStreak > 0 {
+                    Text("Your best: \(info.longestWinStreak) in a row").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(Spacing.md.rawValue)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous).fill(tint.opacity(0.12)))
+        .accessibilityElement(children: .combine)
     }
 
     private var myMatchesSection: some View {
@@ -417,7 +454,7 @@ struct MatchRow: View {
     
     var body: some View {
         NavigationLink(destination: MatchDetailView(match: match, environment: environment, friends: friends)) {
-            HStack(spacing: 12) {
+            HStack(spacing: Spacing.md.rawValue) {
                 let expression: DinoExpression = didIWin ? (match.mode == .versus ? .smug : .happy) : .neutral
                 AvatarView(config: opponent?.avatar ?? AvatarConfig(), expression: expression, size: 44, name: opponent?.displayName, id: opponent?.id)
 
@@ -437,16 +474,15 @@ struct MatchRow: View {
 
                 Spacer(minLength: 8)
 
-                Text(timeAgo(match.playedAt))
+                Text(Self.abbreviated.localizedString(for: match.playedAt, relativeTo: Date()))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .padding(16)
+            .padding(Spacing.lg.rawValue)
             .frame(minHeight: 44)
-            .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .cardStyle()
         }
-        .accessibilityLabel("Match: \(match.gameTitle ?? "Casual match"), \(matchResultText), \(timeAgo(match.playedAt)) ago")
+        .accessibilityLabel("Match: \(match.gameTitle ?? "Casual match"), \(matchResultText), \(Self.spoken.localizedString(for: match.playedAt, relativeTo: Date()))")
         .buttonStyle(.plain)
     }
 
@@ -473,21 +509,12 @@ struct MatchRow: View {
         }
     }
     
-    private func timeAgo(_ date: Date) -> String {
-        let interval = Date().timeIntervalSince(date)
-        
-        if interval < 60 {
-            return "Just now"
-        } else if interval < 3600 {
-            return "\(Int(interval / 60))m"
-        } else if interval < 86400 {
-            return "\(Int(interval / 3600))h"
-        } else if interval < 604800 {
-            return "\(Int(interval / 86400))d"
-        } else {
-            return "\(Int(interval / 604800))w"
-        }
-    }
+    private static let abbreviated: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter(); f.unitsStyle = .abbreviated; f.dateTimeStyle = .named; return f
+    }()
+    private static let spoken: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter(); f.unitsStyle = .full; f.dateTimeStyle = .named; return f
+    }()
 }
 
 // MARK: - Rival Chip Component
