@@ -2,112 +2,242 @@
 //  MediaViewer.swift
 //  Rematch
 //
-//  Full-screen media viewer for photos and videos
+//  Full-screen media viewer: swipe between items, pinch/double-tap zoom, share sheet,
+//  video with system controls, per-item error state with Retry.
+//  Present with `.mediaViewer(items:selection:)`.
 //
 
 import SwiftUI
 import AVKit
-import FirebaseStorage
+
+struct MediaPath: Equatable, Identifiable {
+    let path: String
+    let type: MediaType   // the shared MediaType from StorageService.swift
+    var id: String { path }
+}
+
+extension View {
+    /// Presents the full-screen viewer for `items`, starting at `selection` (nil = hidden).
+    func mediaViewer(items: [MediaPath], selection: Binding<Int?>) -> some View {
+        fullScreenCover(isPresented: Binding(get: { selection.wrappedValue != nil },
+                                             set: { if !$0 { selection.wrappedValue = nil } })) {
+            MediaViewer(paths: items, startIndex: selection.wrappedValue ?? 0)
+        }
+    }
+}
+
+/// What the share button hands to ShareLink once a page has loaded.
+private enum ShareItem {
+    case image(UIImage)
+    case file(URL)
+}
 
 struct MediaViewer: View {
-    let path: String
-    let type: MediaType
-    
+    let paths: [MediaPath]
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var isLoading = true
-    @State private var videoPlayer: AVPlayer?
-    
-    enum MediaType {
-        case photo
-        case video
+    @State private var index: Int
+    @State private var chromeVisible = true
+    @State private var shareItems: [String: ShareItem] = [:]
+
+    init(paths: [MediaPath], startIndex: Int = 0) {
+        self.paths = paths
+        _index = State(initialValue: min(max(startIndex, 0), max(paths.count - 1, 0)))
     }
-    
-    init(path: String, type: MediaType) {
-        self.path = path
-        self.type = type
-    }
-    
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                // Background
-                Color.black
-                
-                if type == .video {
-                    // Video player
-                    if let player = videoPlayer {
-                        VideoPlayer(player: player)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if isLoading {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    }
-                } else {
-                    // Photo viewer
-                    if let uiImage = image {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFit()
-                    } else if isLoading {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                    }
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            TabView(selection: $index) {
+                ForEach(Array(paths.enumerated()), id: \.offset) { i, item in
+                    MediaPage(item: item, isCurrent: i == index) { shareItems[item.path] = $0 }
+                        .tag(i)
+                        .onTapGesture { withAnimation(.snappy) { chromeVisible.toggle() } }
                 }
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") {
-                        dismiss()
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+
+            if chromeVisible {
+                VStack {
+                    topBar
+                    Spacer()
+                    if paths.count > 1 {
+                        Text("\(index + 1) of \(paths.count)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, GamesTheme.spacingMD)
+                            .padding(.vertical, GamesTheme.spacingSM)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, GamesTheme.spacingLG)
+                            .accessibilityLabel("Item \(index + 1) of \(paths.count)")
                     }
                 }
-            }
-            .task {
-                await loadMedia()
+                .transition(.opacity)
             }
         }
+        .preferredColorScheme(.dark)
+        .statusBarHidden(!chromeVisible)
+        .sensoryFeedback(.selection, trigger: index)
     }
-    
-    private func loadMedia() async {
-        isLoading = true
-        
-        let storageRef = Storage.storage().reference().child(path)
-        
-        do {
-            let url = try await storageRef.downloadURL()
-            
-            if type == .video {
-                // Load video player
-                let player = AVPlayer(url: url)
-                await MainActor.run {
-                    self.videoPlayer = player
-                    player.play()
+
+    private var topBar: some View {
+        HStack {
+            chromeButton("xmark", label: "Close") { dismiss() }
+            Spacer()
+            if let item = paths.indices.contains(index) ? shareItems[paths[index].path] : nil {
+                switch item {
+                case .image(let image):
+                    ShareLink(item: Image(uiImage: image), preview: SharePreview("Photo", image: Image(uiImage: image))) { chromeIcon("square.and.arrow.up") }
+                        .accessibilityLabel("Share")
+                case .file(let url):
+                    ShareLink(item: url) { chromeIcon("square.and.arrow.up") }
+                        .accessibilityLabel("Share")
                 }
             } else {
-                // Load photo
-                let data = try await storageRef.data(maxSize: 10 * 1024 * 1024)
-                
-                if let uiImage = UIImage(data: data) {
-                    await MainActor.run {
-                        self.image = uiImage
-                    }
-                }
+                chromeIcon("square.and.arrow.up").opacity(0.4).accessibilityLabel("Share unavailable until loaded")
             }
-        } catch {
-            // Handle error - could show alert
-            print("Failed to load media: \(error)")
         }
-        
-        isLoading = false
+        .padding(.horizontal, GamesTheme.spacingLG)
+        .padding(.top, GamesTheme.spacingSM)
+    }
+
+    private func chromeButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { chromeIcon(symbol) }.accessibilityLabel(label)
+    }
+
+    private func chromeIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))   // fixed: sits in a fixed 44pt circle
+            .foregroundStyle(.white)
+            .frame(width: GamesTheme.minHitSize, height: GamesTheme.minHitSize)
+            .background(.ultraThinMaterial, in: Circle())
     }
 }
 
-#Preview("Photo Viewer") {
-    MediaViewer(path: "games/test-game/cover.jpg", type: .photo)
+// MARK: - One page
+
+private struct MediaPage: View {
+    let item: MediaPath
+    let isCurrent: Bool
+    let onShareable: (ShareItem) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: Phase = .loading
+    @State private var player: AVPlayer?
+    @State private var tempFile: URL?
+
+    enum Phase { case loading, photo(UIImage), video, failed(String) }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading:
+                ProgressView().tint(.white).controlSize(.large)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .photo(let image):
+                ZoomableImage(image: image)
+                    .accessibilityLabel("Photo")
+                    .accessibilityHint("Pinch to zoom, double-tap to zoom in")
+            case .video:
+                if let player { VideoPlayer(player: player).accessibilityLabel("Video") }
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Couldn't Load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .task(id: item.path) { await load() }
+        .onChange(of: isCurrent) { _, current in if !current { player?.pause() } }
+        .onDisappear {
+            player?.pause()
+        }
+    }
+
+    @MainActor
+    private func load() async {
+        phase = .loading
+        do {
+            if item.type == .video {
+                let url = try await ImagePipeline.shared.file(path: item.path)
+                tempFile = url
+                player = AVPlayer(url: url)
+                phase = .video
+                onShareable(.file(url))
+            } else {
+                let image = try await ImagePipeline.shared.image(path: item.path, maxPixel: 2400)
+                phase = .photo(image)
+                onShareable(.image(image))
+            }
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
 }
 
-#Preview("Video Viewer") {
-    MediaViewer(path: "matches/test-match/video.mp4", type: .video)
+// MARK: - Zoomable image (UIScrollView: reliable pinch, pan, double-tap; plays nicely with paging at 1x)
+
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.minimumZoomScale = 1
+        scroll.maximumZoomScale = 5
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.backgroundColor = .clear
+
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.frame = scroll.bounds
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.isUserInteractionEnabled = true
+        scroll.addSubview(imageView)
+        context.coordinator.imageView = imageView
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(doubleTap)
+        return scroll
+    }
+
+    func updateUIView(_ scroll: UIScrollView, context: Context) {
+        context.coordinator.imageView?.image = image
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        @objc func doubleTapped(_ gesture: UITapGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView else { return }
+            if scroll.zoomScale > 1.01 {
+                scroll.setZoomScale(1, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let size = CGSize(width: scroll.bounds.width / 2.5, height: scroll.bounds.height / 2.5)
+                scroll.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+                                       width: size.width, height: size.height), animated: true)
+            }
+        }
+    }
+}
+
+#Preview("Viewer (in-memory)") {
+    let env = AppEnvironment(useInMemory: true, signedIn: true)
+    return MediaViewer(paths: [.init(path: "missing/photo.jpg", type: .photo)])
+        .environmentObject(env)
 }

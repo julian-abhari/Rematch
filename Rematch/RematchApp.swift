@@ -26,6 +26,21 @@ struct RootView: View {
     
     var body: some View {
         Group {
+            #if DEBUG
+            // Debug-only: `-debugGames` shows the Games tab alone (simulator walkthroughs without a UI-test target).
+            if CommandLine.arguments.contains("-runGamesSelfCheck") {
+                Text("Running self-checks…").task { await GamesSelfCheck.run() }
+            } else if CommandLine.arguments.contains("-debugGames") {
+                GamesView()
+            } else { authGate }
+            #else
+            authGate
+            #endif
+        }
+    }
+
+    @ViewBuilder private var authGate: some View {
+        Group {
             // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
             if !environment.isSignedIn || environment.needsOnboarding {
                 OnboardingView(environment: environment)

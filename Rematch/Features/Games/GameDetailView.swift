@@ -2,7 +2,8 @@
 //  GameDetailView.swift
 //  Rematch
 //
-//  Game detail view with house rules and match history
+//  Game detail: hero cover, real stats (record, win %, streak), head-to-head leaderboard,
+//  media from matches, house rules, match history, and a sticky "Log match" action.
 //
 
 import SwiftUI
@@ -10,363 +11,425 @@ import SwiftUI
 struct GameDetailView: View {
     let game: Game
     var matchRepository: MatchRepository?
-    
-    @State private var houseRules: String = ""
-    @State private var isEditingHouseRules = false
+
+    @EnvironmentObject var environment: AppEnvironment
+
+    @State private var houseRules = ""
     @State private var matches: [Match] = []
-    @State private var isLoading = true
-    @State private var vsRecord: (wins: Int, losses: Int) = (0, 0)
-    @State private var coopRecord: (wins: Int, losses: Int) = (0, 0)
-    @State private var latestProgress: String? = nil
-    
-    @Environment(\.dismiss) private var dismiss
-    @StateObject private var appEnv = AppEnvironment(useInMemory: true)
-    
+    @State private var stats = GameStats()
+    @State private var names: [String: User] = [:]
+    @State private var inLibrary = true
+    @State private var phase: Phase = .loading
+    @State private var showNewMatchSheet = false
+    @State private var viewerIndex: Int?
+    @State private var libraryTrigger = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    enum Phase: Equatable { case loading, loaded, failed(String) }
+
     init(game: Game, matchRepository: MatchRepository? = nil) {
         self.game = game
         self.matchRepository = matchRepository
     }
-    
+
+    private var uid: String { environment.authProvider.currentUserUid ?? "" }
+
+    private var mediaItems: [MediaPath] {
+        matches.flatMap { $0.media }.map { MediaPath(path: $0.path, type: $0.type == .video ? .video : .photo) }
+    }
+
+    private var thumbPaths: [String?] {
+        matches.flatMap { $0.media }.map { $0.thumbPath }
+    }
+
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Cover image placeholder
-                ZStack {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(height: 150)
-                        .cornerRadius(12)
-                    
-                    if game.coverPhotoPath != nil {
-                        // Would load image here
-                        Text("Cover Photo")
-                            .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: GamesTheme.spacingXL) {
+                hero
+                VStack(alignment: .leading, spacing: GamesTheme.spacingXL) {
+                    if case .failed(let message) = phase {
+                        ContentUnavailableView {
+                            Label("Couldn't Load", systemImage: "wifi.exclamationmark")
+                        } description: { Text(message) } actions: {
+                            Button("Retry") { Task { await loadData() } }.buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        statsSection
+                        if !stats.opponents.isEmpty { leaderboard }
+                        mediaStrip
+                        HouseRulesSection(houseRules: $houseRules, onSave: saveHouseRules)
+                        history
                     }
                 }
-                
-                // Title and mode
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(game.title)
-                        .font(.title)
-                        .fontWeight(.bold)
-                    
-                    HStack {
-                        ModeBadge(mode: game.mode)
-                        
-                        Text(game.kind.displayName)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                
-                // Head-to-head record (versus mode)
-                if game.mode == .versus {
-                    VersusRecordView(record: vsRecord)
-                }
-                
-                // Co-op record (co-op mode)
-                if game.mode == .coop {
-                    CoopRecordView(record: coopRecord, latestProgress: latestProgress)
-                }
-                
-                // House rules section
-                HouseRulesSection(
-                    houseRules: $houseRules,
-                    isEditing: $isEditingHouseRules,
-                    onSave: { rules in
-                        saveHouseRules(rules)
-                    }
-                )
-                
-                // Match history
-                if !matches.isEmpty {
-                    Text("Match History")
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                        .padding(.top, 8)
-                    
-                    ForEach(matches) { match in
-                        MatchSummaryRow(match: match)
-                            .padding(.vertical, 4)
-                    }
-                } else {
-                    EmptyStateView(
-                        title: "No matches yet",
-                        message: "No matches recorded for this game"
-                    )
-                }
-                
-                // Co-op placeholder for Agent 3
-                if game.mode == .coop {
-                    CoopProgressPlaceholder()
-                }
-                
-                // Bottom padding
-                Color.clear.frame(height: 20)
+                .padding(.horizontal, GamesTheme.spacingLG)
+                .padding(.bottom, GamesTheme.spacingXL)
             }
-            .padding()
         }
-        .navigationTitle("Game Details")
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .task(id: phase) {
+            #if DEBUG
+            if phase == .loaded, CommandLine.arguments.contains("-debugScrollBottom") {
+                try? await Task.sleep(for: .milliseconds(400))
+                withAnimation(nil) { proxy.scrollTo("history", anchor: .top) }
+            }
+            #endif
+        }
+        }
+        .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button("Log Match") {
-                    // TODO: Navigate to new match sheet with this game pre-selected
-                }
-            }
+        .toolbarBackground(.automatic, for: .navigationBar)
+        .safeAreaInset(edge: .bottom) { logMatchBar }
+        .sheet(isPresented: $showNewMatchSheet, onDismiss: { Task { await loadData() } }) {
+            NewMatchSheet(environment: environment, selectedGameId: game.id, selectedGameTitle: game.title)
         }
-        .task {
-            await loadData()
-        }
+        .mediaViewer(items: mediaItems, selection: $viewerIndex)
+        .task { await loadData() }
+        .sensoryFeedback(.success, trigger: libraryTrigger)
     }
-    
-    private func loadData() async {
-        isLoading = true
-        
-        // Load house rules from user's library
-        if let uid = appEnv.authProvider.currentUserUid {
-            do {
-                let repo = appEnv.gameRepository
-                houseRules = try await repo.getHouseRules(uid: uid, gameId: game.id) ?? ""
-                
-                // Check if in library
-                let isInLibrary = try await repo.isInLibrary(uid: uid, gameId: game.id)
-                if !isInLibrary {
-                    // Add to library automatically
-                    try await repo.addToLibrary(uid: uid, gameId: game.id)
-                }
-            } catch {
-                print("Failed to load house rules: \(error)")
-            }
-        }
-        
-        // Load matches for this game (would use matchRepository in real implementation)
-        if let repo = matchRepository {
-            do {
-                matches = try await repo.getMatches(for: appEnv.authProvider.currentUserUid ?? "", gameId: game.id)
-                calculateStats()
-            } catch {
-                print("Failed to load matches: \(error)")
-            }
-        }
-        
-        isLoading = false
-    }
-    
-    private func calculateStats() {
-        var wins = 0
-        var losses = 0
-        var coopWins = 0
-        var coopLosses = 0
-        var latestProgressLabel: String? = nil
-        
-        for match in matches {
-            switch match.result.type {
-            case .win:
-                if match.participantIds.contains(appEnv.authProvider.currentUserUid ?? "") {
-                    wins += 1
-                }
-            case .draw:
-                break
-            case .coopWin:
-                coopWins += 1
-            case .coopLoss:
-                coopLosses += 1
-            case .progress:
-                coopWins += 1 // Progress counts as win for co-op
-                latestProgressLabel = match.result.progressLabel
-            }
-        }
-        
-        vsRecord = (wins, losses)
-        coopRecord = (coopWins, coopLosses)
-        latestProgress = latestProgressLabel
-    }
-    
-    private func saveHouseRules(_ rules: String) {
-        Task {
-            if let uid = appEnv.authProvider.currentUserUid {
-                do {
-                    try await appEnv.gameRepository.updateHouseRules(
-                        uid: uid,
-                        gameId: game.id,
-                        houseRules: rules.isEmpty ? nil : rules
-                    )
-                } catch {
-                    print("Failed to save house rules: \(error)")
-                }
-            }
-        }
-    }
-}
 
-struct VersusRecordView: View {
-    let record: (wins: Int, losses: Int)
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            Text("Your Record")
-                .font(.headline)
-            
-            HStack(spacing: 16) {
-                VStack {
-                    Text("\(record.wins)")
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundColor(.green)
-                    Text("Wins")
-                        .font(.caption)
+    // MARK: - Sections
+
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear
+                .frame(height: 280)
+                .overlay { GameCoverView(game: game, maxPixel: 1200, showsSymbol: !typeSize.isAccessibilitySize) }
+                .clipped()
+            LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
+                Text(game.title)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(3)
+                HStack(spacing: GamesTheme.spacingSM) {
+                    Text(game.mode.displayName).rematchModeBadge(mode: game.mode)
+                    Text(game.kind.displayName).font(.subheadline).foregroundStyle(.white.opacity(0.85))
                 }
-                
-                Divider()
-                    .frame(height: 40)
-                
-                VStack {
-                    Text("\(record.losses)")
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundColor(.red)
-                    Text("Losses")
-                        .font(.caption)
+            }
+            .padding(GamesTheme.spacingLG)
+            .accessibilityElement(children: .combine)
+        }
+        .frame(minHeight: 280)
+    }
+
+    @ViewBuilder private var statsSection: some View {
+        let record = game.mode == .coop ? stats.coop : stats.versus
+        VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
+            Text(game.mode == .coop ? "Team record" : "Your record").font(.title3.weight(.semibold))
+            if record.isEmpty && stats.latestProgress == nil {
+                Text("No matches yet. Log one to start your record.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 150 : 76), spacing: GamesTheme.spacingMD)],
+                          spacing: GamesTheme.spacingMD) {
+                    statTile("Wins", "\(record.wins)", .wins)
+                    statTile("Losses", "\(record.losses)", .losses)
+                    statTile("Win %", record.winPercent.map { "\($0)%" } ?? "–", nil)
+                    if game.mode == .versus { streakTile }
+                }
+                if let progress = stats.latestProgress {
+                    Label("Latest progress: \(progress)", systemImage: "flag.checkered")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
-        .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(8)
     }
-}
 
-struct CoopRecordView: View {
-    let record: (wins: Int, losses: Int)
-    var latestProgress: String?
-    
-    var body: some View {
-        VStack(spacing: 8) {
-            Text("Team Record")
-                .font(.headline)
-            
-            HStack(spacing: 16) {
-                VStack {
-                    Text("\(record.wins)")
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundColor(.green)
-                    Text("Wins")
-                        .font(.caption)
-                }
-                
-                Divider()
-                    .frame(height: 40)
-                
-                VStack {
-                    Text("\(record.losses)")
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundColor(.red)
-                    Text("Losses")
-                        .font(.caption)
+    private func statTile(_ title: String, _ value: String, _ type: GamesStatType?) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                if let type { Image(systemName: type.icon).foregroundStyle(type.color) }
+                Text(value).font(.title2.bold().monospacedDigit()).contentTransition(.numericText()).lineLimit(1).minimumScaleFactor(0.6)
+            }
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(.vertical, GamesTheme.spacingSM)
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var streakTile: some View {
+        let s = stats.streak
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: s >= 0 ? "flame.fill" : "snowflake").foregroundStyle(s >= 0 ? Color.orange : Color.blue)
+                Text(s == 0 ? "–" : "\(abs(s))").font(.title2.bold().monospacedDigit())
+            }
+            Text(s < 0 ? "Losing" : "Streak").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, GamesTheme.spacingSM)
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var leaderboard: some View {
+        VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
+            Text("Head to head").font(.title3.weight(.semibold))
+            VStack(spacing: 0) {
+                ForEach(Array(stats.opponents.enumerated()), id: \.element.id) { i, opp in
+                    HStack(spacing: GamesTheme.spacingMD) {
+                        if let user = names[opp.uid] {
+                            DinoAvatarView(config: user.avatar, size: 40)
+                        } else {
+                            Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
+                        }
+                        Text(names[opp.uid]?.displayName ?? "Friend").font(.headline).lineLimit(2)
+                        Spacer()
+                        Text(opp.record.label).font(.headline.monospacedDigit())
+                            .foregroundStyle(opp.record.wins >= opp.record.losses ? GamesTheme.success : GamesTheme.error)
+                    }
+                    .padding(GamesTheme.spacingMD)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(names[opp.uid]?.displayName ?? "Friend"): \(opp.record.wins) wins, \(opp.record.losses) losses against you")
+                    if i < stats.opponents.count - 1 { Divider().padding(.leading, 68) }
                 }
             }
-            
-            if let progress = latestProgress {
-                Divider()
-                
-                Text("Latest Progress")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                
-                Text(progress)
+            .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+        }
+    }
+
+    private var mediaStrip: some View {
+        VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
+            Text("Photos & videos").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if mediaItems.isEmpty {
+                HStack(spacing: GamesTheme.spacingMD) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(.secondary)
+                    Text("No photos or videos yet. Attach some when you log a match.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(GamesTheme.spacingLG)
+                .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+                .accessibilityElement(children: .combine)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: GamesTheme.spacingSM) {
+                        ForEach(Array(mediaItems.enumerated()), id: \.offset) { i, item in
+                            MediaThumb(path: item.path, type: item.type == .video ? .video : .photo,
+                                       thumbPath: thumbPaths[i], size: CGSize(width: 120, height: 120)) { viewerIndex = i }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var history: some View {
+        VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
+            Text("Match history").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            if phase == .loading {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 80)
+            } else if matches.isEmpty {
+                DinoEmptyState(
+                    title: "No matches yet",
+                    message: "Log your first \(game.title) match to start a record and a rivalry.",
+                    actionTitle: "Log a match", actionSymbol: "plus", action: { showNewMatchSheet = true }, compact: true
+                )
+                .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+            } else {
+                VStack(spacing: 0) {
+                    let sorted = matches.sorted { $0.playedAt > $1.playedAt }
+                    ForEach(Array(sorted.enumerated()), id: \.element.id) { i, match in
+                        MatchSummaryRow(match: match, uid: uid, users: names)
+                            .padding(GamesTheme.spacingMD)
+                        if i < sorted.count - 1 { Divider().padding(.leading, 68) }
+                    }
+                }
+                .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+            }
+        }
+        .id("history")
+    }
+
+    private var logMatchBar: some View {
+        VStack(spacing: GamesTheme.spacingSM) {
+            if !inLibrary {
+                Button {
+                    Task {
+                        try? await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
+                        withAnimation(.snappy) { inLibrary = true }
+                        libraryTrigger += 1
+                    }
+                } label: {
+                    Label("Add to My Games", systemImage: "plus.circle")
+                        .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
+                }
+                .buttonStyle(.bordered)
+            }
+            Button { showNewMatchSheet = true } label: {
+                Label("Log match", systemImage: "plus")
                     .font(.headline)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 12)
-                    .background(Color.green.opacity(0.2))
-                    .cornerRadius(8)
+                    .frame(maxWidth: .infinity, minHeight: 50)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
-        .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(8)
+        .padding(.horizontal, GamesTheme.spacingLG)
+        .padding(.vertical, GamesTheme.spacingMD)
+        .background(.bar)
+    }
+
+    // MARK: - Data
+
+    private func loadData() async {
+        let repo = matchRepository ?? environment.matchRepository
+        do {
+            async let rules = environment.gameRepository.getHouseRules(uid: uid, gameId: game.id)
+            async let library = environment.gameRepository.isInLibrary(uid: uid, gameId: game.id)
+            let loaded = try await repo.getMatches(for: uid, gameId: game.id)
+            houseRules = (try? await rules) ?? ""
+            inLibrary = (try? await library) ?? true
+            withAnimation(.snappy) {
+                matches = loaded
+                stats = GameStats.compute(matches: loaded, uid: uid, gameId: game.id)
+                phase = .loaded
+            }
+            let others = Set(loaded.flatMap(\.participantIds)).subtracting([uid])
+            for other in others where names[other] == nil {
+                if let user = try? await environment.userRepository.getUser(uid: other) { names[other] = user }
+            }
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    private func saveHouseRules(_ rules: String) async -> Bool {
+        do {
+            try await environment.gameRepository.updateHouseRules(uid: uid, gameId: game.id,
+                                                                  houseRules: rules.isEmpty ? nil : rules)
+            houseRules = rules
+            return true
+        } catch {
+            return false
+        }
     }
 }
+
+// MARK: - House rules (edits a draft; Cancel reverts; failure keeps the editor open)
 
 struct HouseRulesSection: View {
     @Binding var houseRules: String
-    @Binding var isEditing: Bool
-    let onSave: (String) -> Void
-    
+    let onSave: (String) async -> Bool
+
+    @State private var isEditing = false
+    @State private var draft = ""
+    @State private var isSaving = false
+    @State private var failed = false
+    @FocusState private var focused: Bool
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
             HStack {
-                Text("House Rules")
-                    .font(.title3)
-                    .fontWeight(.semibold)
-                
+                Text("House rules").font(.title3.weight(.semibold))
                 Spacer()
-                
-                if !isEditing {
-                    Button("Edit") {
-                        isEditing = true
-                    }
+                if !isEditing && !houseRules.isEmpty {
+                    Button("Edit") { begin() }.frame(minHeight: GamesTheme.minHitSize)
                 }
             }
-            
             if isEditing {
-                TextField("Enter house rules...", text: $houseRules, axis: .vertical)
-                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                    .frame(minHeight: 100)
-                
+                TextField("e.g. No trading in the first 3 turns", text: $draft, axis: .vertical)
+                    .lineLimit(3...10)
+                    .focused($focused)
+                    .padding(GamesTheme.spacingMD)
+                    .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
+                if failed {
+                    Label("Couldn't save. Check your connection and try again.", systemImage: "exclamationmark.triangle")
+                        .font(.footnote).foregroundStyle(GamesTheme.error)
+                }
                 HStack {
-                    Button("Cancel") {
-                        isEditing = false
-                    }
-                    
-                    Button("Save") {
-                        onSave(houseRules)
-                        isEditing = false
+                    Button("Cancel", role: .cancel) { withAnimation(.snappy) { isEditing = false; failed = false } }
+                        .buttonStyle(.bordered)
+                    Spacer()
+                    Button {
+                        Task {
+                            isSaving = true
+                            let ok = await onSave(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+                            isSaving = false
+                            failed = !ok
+                            if ok { withAnimation(.snappy) { isEditing = false } }
+                        }
+                    } label: {
+                        if isSaving { ProgressView() } else { Text("Save") }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(isSaving)
+                }
+                .controlSize(.large)
+            } else if houseRules.isEmpty {
+                Button { begin() } label: {
+                    Label("Tap to add house rules", systemImage: "pencil")
+                        .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize, alignment: .leading)
                 }
             } else {
-                if houseRules.isEmpty {
-                    Text("No house rules set")
-                        .foregroundColor(.secondary)
-                        .font(.subheadline)
-                } else {
-                    Text(houseRules)
-                        .font(.body)
-                }
+                Text(houseRules).font(.body)
             }
         }
-        .padding()
-        .background(Color.secondary.opacity(0.1))
-        .cornerRadius(8)
+        .padding(GamesTheme.spacingLG)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
+    }
+
+    private func begin() {
+        draft = houseRules
+        failed = false
+        withAnimation(.snappy) { isEditing = true }
+        focused = true
     }
 }
 
 struct MatchSummaryRow: View {
     let match: Match
-    
+    var uid: String = ""
+    var users: [String: User] = [:]
+
+    private var opponents: [String] { match.participantIds.filter { $0 != uid } }
+
+    private var outcome: (text: String, symbol: String, color: Color) {
+        switch match.result.type {
+        case .win:
+            (match.result.winnerUids ?? []).contains(uid)
+                ? ("Win", "arrow.up.circle.fill", GamesTheme.success) : ("Loss", "arrow.down.circle.fill", GamesTheme.error)
+        case .draw: ("Draw", "equal.circle.fill", .secondary)
+        case .coopWin: ("Win", "arrow.up.circle.fill", GamesTheme.success)
+        case .coopLoss: ("Loss", "arrow.down.circle.fill", GamesTheme.error)
+        case .progress: ("Progress", "flag.checkered", .blue)
+        }
+    }
+
+    private var title: String {
+        let names = opponents.compactMap { users[$0]?.displayName }
+        guard !names.isEmpty else { return match.mode == .coop ? "Co-op session" : "Match" }
+        return (match.mode == .coop ? "With " : "vs ") + names.joined(separator: ", ")
+    }
+
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(match.result.type.displayName)
-                    .font(.headline)
-                
-                if let desc = match.description {
-                    Text(desc)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+        HStack(spacing: GamesTheme.spacingMD) {
+            Group {
+                if let first = opponents.first, let user = users[first] {
+                    DinoAvatarView(config: user.avatar, size: 40)
+                } else {
+                    Image(systemName: "person.crop.circle").font(.title).foregroundStyle(.secondary).frame(width: 40, height: 40)
                 }
             }
-            
-            Spacer()
-            
-            Text(match.playedAt, style: .date)
-                .font(.caption)
-                .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).lineLimit(1)
+                Text(match.playedAt, format: .relative(presentation: .named))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let desc = match.description, !desc.isEmpty {
+                    Text(desc).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: GamesTheme.spacingSM)
+            Label(outcome.text, systemImage: outcome.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(outcome.color)
+                .labelStyle(.titleAndIcon)
         }
-        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(outcome.text), \(match.playedAt.formatted(.relative(presentation: .named)))")
     }
 }
 
@@ -382,37 +445,17 @@ extension MatchResult.Kind {
     }
 }
 
-struct CoopProgressPlaceholder: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Divider()
-            
-            Text("Co-op Progress Tracking")
-                .font(.headline)
-            
-            Text("Detailed session tracking and progress stats will be added in a future update.")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding()
-        .background(Color.blue.opacity(0.1))
-        .cornerRadius(8)
+#Preview("Versus (in-memory)") {
+    NavigationStack {
+        GameDetailView(game: Game(id: "catan", title: "Catan", kind: .board, mode: .versus, createdBy: "user_raptor_001"))
     }
+    .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }
 
-#Preview("Versus Game Detail") {
+#Preview("Co-op (dark)") {
     NavigationStack {
-        GameDetailView(
-            game: Game(title: "Chess", kind: .board, mode: .versus, createdBy: "user1")
-        )
+        GameDetailView(game: Game(id: "stardew-valley", title: "Stardew Valley", kind: .video, mode: .coop, createdBy: "user_raptor_001"))
     }
-}
-
-#Preview("Co-op Game Detail") {
-    NavigationStack {
-        GameDetailView(
-            game: Game(title: "Stardew Valley", kind: .video, mode: .coop, createdBy: "user1")
-        )
-    }
+    .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
+    .preferredColorScheme(.dark)
 }

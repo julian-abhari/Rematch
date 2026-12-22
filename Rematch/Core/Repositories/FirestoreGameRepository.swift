@@ -27,7 +27,7 @@ final class FirestoreGameRepository: GameRepository {
                     let docSnapshot = try transaction.getDocument(gameDocRef)
                     
                     if docSnapshot.exists {
-                        // Return existing game
+                        // Return existing game WITHOUT writing (B4 fix: plain read only)
                         let data = docSnapshot.data()
                         let game = Game(
                             id: data?["id"] as? String ?? gameId,
@@ -39,22 +39,7 @@ final class FirestoreGameRepository: GameRepository {
                             createdAt: (data?["createdAt"] as? Timestamp)?.dateValue() ?? Date()
                         )
                         
-                        // Encode game data for transaction
-                        var gameData: [String: Any] = [
-                            "id": gameId,
-                            "title": game.title,
-                            "titleLower": game.title.lowercased(),
-                            "kind": game.kind.rawValue,
-                            "mode": game.mode.rawValue,
-                            "createdBy": game.createdBy,
-                            "createdAt": FieldValue.serverTimestamp()
-                        ]
-                        
-                        if let coverPath = game.coverPhotoPath {
-                            gameData["coverPhotoPath"] = coverPath
-                        }
-                        
-                        transaction.setData(gameData, forDocument: gameDocRef)
+                        // NO WRITE HERE - just return the existing game (rules only allow coverPhotoPath updates by creator)
                         return game
                     } else {
                         // Create new game in transaction
@@ -125,12 +110,13 @@ final class FirestoreGameRepository: GameRepository {
         )
     }
     
-    /// Search games by title prefix (typeahead)
+    /// Search games by title prefix (typeahead) - B11 fix: correct prefix search
     func searchGames(query: String, limit: Int) async throws -> [Game] {
         guard !query.isEmpty else { return [] }
         
-        let lowerQuery = query.lowercased()
-        let prefixEnd = String(lowerQuery.prefix(1)) + "\u{F8FF}"
+        let lowerQuery = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        // B11 fix: Use exact prefix (lowerQuery + "\u{F8FF}") instead of first char only
+        let prefixEnd = lowerQuery + "\u{F8FF}"
         
         let snapshot = try await db.collection("games")
             .whereField("titleLower", isGreaterThanOrEqualTo: lowerQuery)
@@ -274,5 +260,14 @@ final class FirestoreGameRepository: GameRepository {
         }
         
         return games.sorted { $0.title < $1.title }
+    }
+    
+    /// Update game cover photo path (creator only, allowed by storage rules)
+    func setCoverPath(gameId: String, path: String) async throws {
+        let docRef = db.collection("games").document(gameId)
+        
+        try await docRef.updateData([
+            "coverPhotoPath": path
+        ])
     }
 }

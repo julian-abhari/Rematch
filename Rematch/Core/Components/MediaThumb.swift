@@ -2,107 +2,78 @@
 //  MediaThumb.swift
 //  Rematch
 //
-//  Thumbnail component for media items
+//  Thumbnail for a photo or video (videos use their thumbnail path). Cached + downsampled,
+//  with a retry affordance when loading fails.
 //
 
 import SwiftUI
-import FirebaseStorage
 
 struct MediaThumb: View {
+    enum MediaType { case photo, video }
+
     let path: String
     let type: MediaType
-    var placeholder: Color = .secondary.opacity(0.3)
-    
+    var thumbPath: String? = nil
+    var size: CGSize = .init(width: 200, height: 150)
+    var onTap: (() -> Void)? = nil
+
     @State private var image: UIImage?
-    @State private var isLoading = true
-    @State private var error: Error?
-    
-    enum MediaType {
-        case photo
-        case video
-    }
-    
-    init(path: String, type: MediaType) {
+    @State private var failed = false
+
+    init(path: String, type: MediaType, thumbPath: String? = nil, size: CGSize = .init(width: 200, height: 150), onTap: (() -> Void)? = nil) {
         self.path = path
         self.type = type
+        self.thumbPath = thumbPath
+        self.size = size
+        self.onTap = onTap
     }
-    
+
+    private var sourcePath: String { type == .video ? (thumbPath ?? path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")) : path }
+
     var body: some View {
-        ZStack {
-            // Placeholder
-            Rectangle()
-                .fill(placeholder)
-                .frame(minWidth: 50, minHeight: 50)
-            
-            if let image = image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if isLoading {
-                ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle(tint: .primary))
-            }
-            
-            // Video indicator
-            if type == .video {
-                VStack {
+        Button {
+            if failed { Task { await load() } } else { onTap?() }
+        } label: {
+            ZStack {
+                Rectangle().fill(Color(.tertiarySystemFill))
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                } else if failed {
+                    VStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Retry").font(.caption)
+                    }.foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                }
+                if type == .video && !failed {
                     Image(systemName: "play.circle.fill")
-                        .font(.title2)
-                        .foregroundColor(.white)
-                        .shadow(radius: 2)
+                        .font(.title)
+                        .foregroundStyle(.white)
+                        .shadow(radius: 3)
                 }
             }
+            .frame(width: size.width, height: size.height)
+            .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
+            .animation(.easeOut(duration: 0.2), value: image != nil)
         }
-        .task {
-            await loadImage()
-        }
+        .buttonStyle(PressableCardStyle())
+        .accessibilityLabel(failed ? "Failed to load, double-tap to retry" : (type == .video ? "Video" : "Photo"))
+        .accessibilityHint(failed ? "" : "Double-tap to view")
+        .task(id: sourcePath) { await load() }
     }
-    
-    private func loadImage() async {
-        isLoading = true
-        error = nil
-        
-        let storageRef = Storage.storage().reference().child(path)
-        
+
+    private func load() async {
+        failed = false
         do {
-            // Get download URL first
-            let url = try await storageRef.downloadURL()
-            
-            // Download image data with max size 5MB
-            let data = try await storageRef.data(maxSize: 5 * 1024 * 1024)
-            
-            if let uiImage = UIImage(data: data) {
-                self.image = uiImage
-            } else {
-                throw MediaThumbError.invalidImageData
-            }
+            image = try await ImagePipeline.shared.image(path: sourcePath, maxPixel: max(size.width, size.height) * 3)
         } catch {
-            self.error = error
+            if !Task.isCancelled { failed = true }
         }
-        
-        isLoading = false
     }
 }
 
-enum MediaThumbError: LocalizedError {
-    case invalidImageData
-    
-    var errorDescription: String? {
-        "Invalid image data"
-    }
-}
-
-#Preview("Photo") {
-    MediaThumb(path: "games/test-game/cover.jpg", type: .photo)
-        .frame(width: 200, height: 150)
-}
-
-#Preview("Video") {
-    MediaThumb(path: "matches/test-match/media1.jpg", type: .video)
-        .frame(width: 200, height: 150)
-}
-
-#Preview("Loading") {
-    MediaThumb(path: "games/loading/cover.jpg", type: .photo)
-        .frame(width: 200, height: 150)
+#Preview("Placeholder (in-memory)") {
+    MediaThumb(path: "missing.jpg", type: .photo, size: .init(width: 120, height: 120))
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }

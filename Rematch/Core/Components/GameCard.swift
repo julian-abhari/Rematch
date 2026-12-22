@@ -2,154 +2,134 @@
 //  GameCard.swift
 //  Rematch
 //
-//  Reusable game card component for displaying game info
+//  Game card: 3:4 cover (cached, downsampled) with a deterministic gradient placeholder.
 //
 
 import SwiftUI
-import FirebaseStorage
+
+/// Cover art for a game: loads `coverPhotoPath` through the shared pipeline, otherwise a
+/// gradient placeholder with the game's kind symbol. Fills the space offered (clip it yourself).
+struct GameCoverView: View {
+    let game: Game
+    var maxPixel: CGFloat = 600
+    var showsSymbol = true
+
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: Self.gradient(for: game.id), startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .transition(.opacity)
+            } else if showsSymbol {
+                Image(systemName: game.kind == .board ? "dice.fill" : "gamecontroller.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .accessibilityHidden(true)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: image != nil)
+        .task(id: game.coverPhotoPath) {
+            guard let path = game.coverPhotoPath else { image = nil; return }
+            image = try? await ImagePipeline.shared.image(path: path, maxPixel: maxPixel)
+        }
+    }
+
+    /// Stable per-game colors (same game, same gradient, light or dark).
+    static func gradient(for key: String) -> [Color] {
+        let seed = key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }
+        let hue = Double(seed) / 360
+        return [Color(hue: hue, saturation: 0.55, brightness: 0.78),
+                Color(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.58)]
+    }
+}
 
 struct GameCard: View {
     let game: Game
     var record: String?
-    var coverImage: UIImage?
     var onTap: (() -> Void)? = nil
-    
-    @State private var loadedImage: UIImage?
-    
-    init(
-        game: Game,
-        record: String? = nil,
-        coverImage: UIImage? = nil,
-        onTap: (() -> Void)? = nil
-    ) {
-        self.game = game
-        self.record = record
-        self.coverImage = coverImage
-        self.onTap = onTap
-    }
-    
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        Button(action: { onTap?() }) {
-            VStack(alignment: .leading, spacing: 8) {
-                // Cover image or placeholder
-                ZStack {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .frame(height: 100)
-                        .cornerRadius(8)
-                    
-                    if let uiImage = loadedImage ?? coverImage {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(height: 100)
-                            .cornerRadius(8)
+        Button {
+            onTap?()
+        } label: {
+            VStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
+                Color.clear
+                    .aspectRatio(typeSize.isAccessibilitySize ? 16.0 / 9.0 : 4.0 / 3.0, contentMode: .fit)
+                    .overlay { GameCoverView(game: game) }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let record { RecordChip(text: record).padding(GamesTheme.spacingSM) }
+                    }
+                    .clipShape(GamesTheme.cardShape)
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+
+                VStack(alignment: .leading, spacing: GamesTheme.spacingXS) {
+                    Text(game.title)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: GamesTheme.spacingSM) {
+                        Text(game.mode.displayName).rematchModeBadge(mode: game.mode)
+                        Image(systemName: game.kind == .board ? "dice" : "gamecontroller")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
                 }
-                
-                // Title
-                Text(game.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                
-                // Mode badge and record
-                HStack {
-                    ModeBadge(mode: game.mode)
-                    
-                    if let record = record {
-                        Text(record)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                Spacer(minLength: 0)
             }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
-        .task {
-            // Load cover image from storage if available
-            if game.coverPhotoPath != nil, loadedImage == nil {
-                await loadCoverImage()
-            }
-        }
+        .buttonStyle(PressableCardStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("Opens game details")
     }
-    
-    private func loadCoverImage() async {
-        guard let path = game.coverPhotoPath else { return }
-        
-        do {
-            let storageRef = Storage.storage().reference().child(path)
-            let data = try await storageRef.data(maxSize: 5 * 1024 * 1024)
-            
-            if let uiImage = UIImage(data: data) {
-                await MainActor.run {
-                    self.loadedImage = uiImage
-                }
-            }
-        } catch {
-            // Silently fail - placeholder will show
-        }
+
+    private var accessibilityText: String {
+        var text = "\(game.title), \(game.kind.displayName), \(game.mode.displayName)"
+        if let record { text += ", record \(record.replacingOccurrences(of: "-", with: " and "))" }
+        return text
     }
 }
 
-struct ModeBadge: View {
-    let mode: GameMode
-    
+/// "7-5" chip shown over the cover. Material keeps it legible on any cover, light or dark.
+struct RecordChip: View {
+    let text: String
+
     var body: some View {
-        Text(mode.displayName)
-            .font(.caption2)
-            .fontWeight(.semibold)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(mode == .versus ? Color.orange : Color.green)
-            .foregroundColor(.white)
-            .cornerRadius(4)
+        Label(text, systemImage: "trophy.fill")
+            .font(.caption.weight(.semibold).monospacedDigit())
+            .padding(.horizontal, GamesTheme.spacingSM)
+            .padding(.vertical, GamesTheme.spacingXS)
+            .background(.ultraThinMaterial, in: Capsule())
+            .environment(\.colorScheme, .dark)
+            .foregroundStyle(.white)
     }
 }
 
-// Preview helper
-struct GameCardPreview: View {
-    let title: String
-    let mode: GameMode
-    var record: String?
-    
-    var body: some View {
-        GameCard(
-            game: Game(
-                title: title,
-                kind: .video,
-                mode: mode,
-                createdBy: "preview"
-            ),
-            record: record
-        )
+/// Subtle press feedback that respects Reduce Motion.
+struct PressableCardStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
     }
 }
 
-#Preview("Versus Game") {
-    GameCard(
-        game: Game(title: "Chess", kind: .board, mode: .versus, createdBy: "user1"),
-        record: "12-4"
-    )
-}
-
-#Preview("Co-op Game") {
-    GameCard(
-        game: Game(title: "Stardew Valley", kind: .video, mode: .coop, createdBy: "user1"),
-        record: "W: 15, L: 3"
-    )
-}
-
-#Preview("Grid Layout") {
-    ScrollView {
-        LazyVGrid(columns: [
-            GridItem(.flexible()),
-            GridItem(.flexible())
-        ], spacing: 16) {
-            GameCardPreview(title: "Chess", mode: .versus, record: "12-4")
-            GameCardPreview(title: "Mario Kart", mode: .versus, record: "8-10")
-            GameCardPreview(title: "Stardew Valley", mode: .coop, record: "W: 15")
-            GameCardPreview(title: "Catan", mode: .versus, record: "7-5")
-        }
-        .padding()
+#Preview("Cards") {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 24) {
+        GameCard(game: Game(title: "Catan", kind: .board, mode: .versus, createdBy: "u"), record: "7-5")
+        GameCard(game: Game(title: "Stardew Valley", kind: .video, mode: .coop, createdBy: "u"))
     }
+    .padding()
 }

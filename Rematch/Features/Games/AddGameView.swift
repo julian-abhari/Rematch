@@ -2,169 +2,173 @@
 //  AddGameView.swift
 //  Rematch
 //
-//  Form to add a new game to the catalog
+//  Add a game: dedupes against the catalog as you type, optional cover photo
+//  (downsampled once), adds the game to My Games, and reports failures.
 //
 
 import SwiftUI
 import PhotosUI
 
 struct AddGameView: View {
-    @State private var title = ""
-    @State private var selectedKind: GameKind = .video
-    @State private var selectedMode: GameMode = .versus
-    @State private var selectedPhoto: PhotosPickerItem?
-    @State private var coverImageData: Data?
-    @State private var isSubmitting = false
-    
+    @EnvironmentObject var environment: AppEnvironment
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var appEnv = AppEnvironment(useInMemory: true)
-    
+
+    @State private var title: String
+    @State private var kind: GameKind = .video
+    @State private var mode: GameMode = .versus
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var coverImage: UIImage?
+    @State private var coverData: Data?
+    @State private var isSubmitting = false
+    @State private var existing: [Game] = []
+    @State private var errorMessage: String?
+    @State private var successTrigger = 0
+    @State private var errorTrigger = 0
+    @FocusState private var titleFocused: Bool
+
     let onSave: ((Game) -> Void)?
-    
-    init(onSave: ((Game) -> Void)? = nil) {
+
+    init(initialTitle: String = "", onSave: ((Game) -> Void)? = nil) {
+        _title = State(initialValue: initialTitle)
         self.onSave = onSave
     }
-    
+
+    private var trimmed: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var exactMatch: Game? { existing.first { $0.id == Game.slugId(from: trimmed) } }
+
     var body: some View {
         Form {
-            Section("Game Details") {
-                TextField("Title (required)", text: $title)
-                    .textContentType(.none)
-                    .autocapitalization(.words)
-                
-                Picker("Type", selection: $selectedKind) {
-                    Text("Video Game").tag(GameKind.video)
-                    Text("Board Game").tag(GameKind.board)
+            Section {
+                TextField("Title", text: $title)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
+                    .focused($titleFocused)
+                    .accessibilityLabel("Game title")
+                Picker("Type", selection: $kind) {
+                    Text("Video").tag(GameKind.video)
+                    Text("Board").tag(GameKind.board)
                 }
-                
-                Picker("Mode", selection: $selectedMode) {
+                Picker("Mode", selection: $mode) {
                     Text("Versus").tag(GameMode.versus)
                     Text("Co-op").tag(GameMode.coop)
                 }
+            } header: {
+                Text("Game details")
+            } footer: {
+                if let exactMatch {
+                    Label("\(exactMatch.title) is already in the catalog. Adding will use that entry.", systemImage: "info.circle")
+                        .foregroundStyle(.orange)
+                } else if !existing.isEmpty {
+                    Text("Similar: " + existing.prefix(3).map(\.title).joined(separator: ", "))
+                }
             }
-            
-            Section("Cover Photo (optional)") {
-                PhotosPicker(selection: $selectedPhoto) {
-                    if coverImageData != nil {
-                        Image(uiImage: UIImage(data: coverImageData!)!)
+
+            Section("Cover photo (optional)") {
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    if let coverImage {
+                        Image(uiImage: coverImage)
                             .resizable()
                             .scaledToFill()
-                            .frame(height: 150)
-                            .cornerRadius(8)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 160)
+                            .clipShape(RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
+                            .accessibilityLabel("Cover photo selected. Double-tap to change.")
                     } else {
-                        Label("Choose Photo", systemImage: "photo.on.rectangle")
+                        Label("Choose photo", systemImage: "photo.on.rectangle")
+                            .frame(minHeight: GamesTheme.minHitSize)
+                    }
+                }
+                if coverImage != nil {
+                    Button("Remove photo", role: .destructive) {
+                        withAnimation(.snappy) { coverImage = nil; coverData = nil; selectedPhoto = nil }
                     }
                 }
             }
-            
+
             Section {
-                Button {
-                    submitGame()
-                } label: {
-                    Text("Add Game")
-                        .frame(maxWidth: .infinity)
+                Button(action: submit) {
+                    HStack {
+                        if isSubmitting { ProgressView() }
+                        Text(isSubmitting ? "Adding…" : "Add game").font(.headline)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
                 }
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
-                .opacity(isSubmitting ? 0.6 : 1.0)
+                .disabled(trimmed.isEmpty || isSubmitting)
             }
         }
         .navigationTitle("Add Game")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button("Cancel") {
-                    dismiss()
-                }
-            }
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         }
-        .onChange(of: selectedPhoto) { oldValue, newValue in
-            Task {
-                await loadSelectedPhoto()
-            }
-        }
+        .interactiveDismissDisabled(isSubmitting)
+        .onChange(of: selectedPhoto) { _, item in Task { await loadPhoto(item) } }
+        .task(id: trimmed) { await lookup() }
+        .onAppear { if title.isEmpty { titleFocused = true } }
+        .alert("Couldn't add game", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(errorMessage ?? "") }
+        .sensoryFeedback(.success, trigger: successTrigger)
+        .sensoryFeedback(.error, trigger: errorTrigger)
     }
-    
-    private func loadSelectedPhoto() async {
-        guard let item = selectedPhoto else { return }
-        
-        do {
-            if let data = try await item.loadTransferable(type: Data.self) {
-                coverImageData = data
-            } else if let url = try await item.loadTransferable(type: URL.self) {
-                coverImageData = try Data(contentsOf: url)
-            }
-        } catch {
-            print("Failed to load photo: \(error)")
-        }
+
+    // MARK: - Actions
+
+    private func lookup() async {
+        guard trimmed.count >= 2 else { existing = []; return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        existing = (try? await environment.gameRepository.searchGames(query: trimmed, limit: 5)) ?? []
     }
-    
-    private func submitGame() {
-        guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        
+
+    /// Decode + downsample once, off the main actor's render path (ImageIO, never the full bitmap).
+    private func loadPhoto(_ item: PhotosPickerItem?) async {
+        guard let item, let data = try? await item.loadTransferable(type: Data.self) else { return }
+        let image = await Task.detached(priority: .userInitiated) { ImageDownsampler.image(from: data, maxPixel: 1200) }.value
+        guard let image else { errorMessage = "That photo couldn't be read."; return }
+        withAnimation(.snappy) { coverImage = image; coverData = data }
+    }
+
+    private func submit() {
+        guard !trimmed.isEmpty, !isSubmitting else { return }
         isSubmitting = true
-        
         Task {
-            let uid = appEnv.authProvider.currentUserUid ?? "anonymous"
-            
+            let uid = environment.authProvider.currentUserUid ?? ""
             do {
-                // Create the game in the global catalog
-                let game = try await appEnv.gameRepository.getOrCreateGame(
-                    title: title.trimmingCharacters(in: .whitespaces),
-                    kind: selectedKind,
-                    mode: selectedMode,
-                    createdBy: uid
-                )
-                
-                // Upload cover photo if provided
-                if let imageData = coverImageData {
-                    guard let image = UIImage(data: imageData) else {
-                        throw AddGameError.invalidImage
-                    }
-                    
-                    if let coverUrl = try? await appEnv.storageService.uploadGameCover(
-                        image: image,
-                        gameId: game.id
-                    ) {
-                        // Note: In real implementation, we'd update the game with cover path
-                        // This would require a separate updateGame method
+                var game = try await environment.gameRepository.getOrCreateGame(title: trimmed, kind: kind, mode: mode, createdBy: uid)
+                try await environment.gameRepository.addToLibrary(uid: uid, gameId: game.id)
+
+                // Cover: Storage rules only let the game's creator add it, once.
+                var coverWarning: String?
+                if let coverImage, game.coverPhotoPath == nil, game.createdBy == uid {
+                    do {
+                        let path = try await environment.storageService.uploadGameCover(image: coverImage, gameId: game.id)
+                        try await environment.gameRepository.setCoverPath(gameId: game.id, path: path)
+                        game.coverPhotoPath = path
+                    } catch {
+                        coverWarning = "The game was added, but the cover photo couldn't be uploaded."
                     }
                 }
-                
-                await MainActor.run {
-                    if let onSave = onSave {
-                        onSave(game)
-                    }
-                    
-                    dismiss()
-                }
+                successTrigger += 1
+                onSave?(game)
+                if let coverWarning { errorMessage = coverWarning; try? await Task.sleep(for: .seconds(0.1)) }
+                dismiss()
             } catch {
-                await MainActor.run {
-                    print("Failed to create game: \(error)")
-                    isSubmitting = false
-                }
+                errorTrigger += 1
+                errorMessage = error.localizedDescription
+                isSubmitting = false
             }
         }
     }
 }
 
-enum AddGameError: LocalizedError {
-    case invalidImage
-    
-    var errorDescription: String? {
-        "Invalid image data"
-    }
+#Preview("Add Game (in-memory)") {
+    NavigationStack { AddGameView() }
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
 }
 
-#Preview("Add Game Form") {
-    NavigationStack {
-        AddGameView()
-    }
-}
-
-#Preview("With Saved Game") {
-    NavigationStack {
-        AddGameView { game in
-            print("Saved game: \(game.title)")
-        }
-    }
+#Preview("Prefilled, dark") {
+    NavigationStack { AddGameView(initialTitle: "Catan") }
+        .environmentObject(AppEnvironment(useInMemory: true, signedIn: true))
+        .preferredColorScheme(.dark)
 }

@@ -41,7 +41,13 @@ final class AppEnvironment: ObservableObject {
         if let authHandle { Auth.auth().removeStateDidChangeListener(authHandle) }
     }
     
-    init(useInMemory: Bool = false) {
+    /// Launch-arg helper: `-signedIn` (or a Games DEBUG hook) starts the in-memory app signed in.
+    static var launchWantsSignedIn: Bool {
+        let args = CommandLine.arguments
+        return args.contains("-signedIn") || args.contains("-debugGames") || args.contains("-runGamesSelfCheck")
+    }
+
+    init(useInMemory: Bool = false, signedIn: Bool = AppEnvironment.launchWantsSignedIn) {
         if useInMemory {
             // In-memory implementations for demo/previews
             let inMemoryAuth = InMemoryAuthProvider(signedIn: !CommandLine.arguments.contains("-signedOut"))
@@ -69,5 +75,7 @@ final class AppEnvironment: ObservableObject {
                 Task { @MainActor in self?.refreshAuth() }
             }
         }
+        // Views load images through the shared pipeline, which reads bytes via this StorageService.
+        ImagePipeline.shared.configure(storage: storageService)
     }
 }
