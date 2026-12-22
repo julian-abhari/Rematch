@@ -204,6 +204,7 @@ enum DebugLaunch {
     static func route(environment: AppEnvironment) async -> DebugRoute? {
         if has("-openFriends") { return .friends }
         if has("-openMatches") { return .matches }
+        if has("-debugSeedMedia") { await MatchMediaDraft.seedMediaOnNewestMatch(environment: environment) }
         guard has("-openMatchDetail") || has("-openEditMatch"),
               let uid = environment.authProvider.currentUserUid,
               let match = try? await environment.matchRepository.getMatches(for: uid).first else { return nil }

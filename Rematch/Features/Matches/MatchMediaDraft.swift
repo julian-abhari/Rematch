@@ -208,5 +208,21 @@ extension MatchMediaDraft {
             appendDraft(url: url, type: .photo, thumbnail: ImageDownsampler.image(from: data, maxPixel: 240))
         }
     }
+
+    /// DEBUG: upload 2 sample images through the real storage service and attach them to the newest match.
+    static func seedMediaOnNewestMatch(environment: AppEnvironment) async {
+        let draft = MatchMediaDraft()
+        draft.attachSamples(count: 2)
+        guard let uid = environment.authProvider.currentUserUid,
+              var match = try? await environment.matchRepository.getMatches(for: uid).first else { return }
+        var items: [MediaItem] = []
+        for d in draft.drafts {
+            if let up = try? await environment.storageService.uploadMatchMedia(url: d.url, matchId: match.id, progress: nil) {
+                items.append(MediaItem(type: .photo, path: up.path, thumbPath: up.thumbPath))
+            }
+        }
+        match.media = items
+        try? await environment.matchRepository.updateMatch(match)
+    }
 }
 #endif
