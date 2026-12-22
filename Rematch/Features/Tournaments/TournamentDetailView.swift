@@ -136,7 +136,8 @@ struct TournamentDetailView: View {
                 selectedGameId: target.gameId,
                 selectedGameTitle: target.title,
                 tournamentId: tournament.id,
-                tournamentRound: tournament.round
+                tournamentRound: tournament.round,
+                allowedOpponentIds: Set(tournament.participantIds)
             )
         }
         .overlay {

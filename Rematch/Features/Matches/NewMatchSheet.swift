@@ -17,6 +17,8 @@ struct NewMatchSheet: View {
     private let prefillTournamentId: String?
     private let prefillTournamentRound: Int?
     private let prefillOpponentId: String?
+    /// When set (opened from a tournament), only these users can be picked as the opponent.
+    private let allowedOpponentIds: Set<String>?
 
     private var myUid: String { environment.authProvider.currentUserUid ?? "" }
 
@@ -48,6 +50,11 @@ struct NewMatchSheet: View {
     @State private var savedMatch: Match?
     @State private var tournamentTitle: String?
     @State private var showGamePicker = false
+    /// Ongoing tournaments this match could count toward (PRD §3); default ON when there is one.
+    @State private var countCandidates: [Tournament] = []
+    @State private var countsTournamentId: String?
+    /// Set once a dismiss handed the running uploads to the background session.
+    @State private var handedOff = false
 
     init(
         environment: AppEnvironment,
@@ -56,13 +63,15 @@ struct NewMatchSheet: View {
         selectedGameTitle: String? = nil,
         tournamentId: String? = nil,
         tournamentRound: Int? = nil,
-        opponentId: String? = nil
+        opponentId: String? = nil,
+        allowedOpponentIds: Set<String>? = nil
     ) {
         self.environment = environment
         self.editingMatch = match
         self.prefillTournamentId = tournamentId
         self.prefillTournamentRound = tournamentRound
         self.prefillOpponentId = opponentId
+        self.allowedOpponentIds = allowedOpponentIds
         _selectedGameId = State(initialValue: match?.gameId ?? selectedGameId)
         _selectedGameTitle = State(initialValue: match?.gameTitle ?? selectedGameTitle)
     }
@@ -77,7 +86,7 @@ struct NewMatchSheet: View {
         guard savedMatch == nil, !isSaving, !canSave else { return nil }
         if editUnsupported { return "Matches with more than two players can't be edited yet. Delete and re-log it instead." }
         if isLoading { return "Loading…" }
-        if friends.isEmpty { return "Add a friend first (Me > Friends) to log a match." }
+        if friends.isEmpty { return allowedOpponentIds == nil ? "Add a friend first (Me > Friends) to log a match." : "No one else in this tournament is on your friends list." }
         return "Pick who you played to save."
     }
 
@@ -90,6 +99,7 @@ struct NewMatchSheet: View {
                 tournamentContextSection
                 opponentSection
                 gameSection
+                countsSection
                 modeSection
                 resultSection
                 if mode == .versus && selectedFriend != nil { scoreSection }
@@ -112,7 +122,7 @@ struct NewMatchSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(savedMatch == nil ? "Cancel" : "Done") {
-                        if savedMatch == nil { mediaDraft.discardFiles() }
+                        if savedMatch == nil { mediaDraft.discardFiles() } else { handOffUploadsIfNeeded() }
                         dismiss()
                     }
                     .disabled(isSaving)
@@ -122,14 +132,14 @@ struct NewMatchSheet: View {
                 Button {
                     Task { await primaryAction() }
                 } label: {
-                    Group { if isSaving { ProgressView() } else { Text(primaryTitle) } }.frame(maxWidth: .infinity, minHeight: 28)
+                    Group { if isSaving || (savedMatch != nil && uploads.isUploading) { ProgressView() } else { Text(primaryTitle) } }.frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.vertical, Spacing.sm.rawValue)
-                .disabled(savedMatch == nil ? !canSave : isSaving)
+                .disabled(savedMatch == nil ? !canSave : (isSaving || uploads.isUploading))
                 .accessibilityHint(disabledReason ?? "")
                 .frame(maxWidth: .infinity)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -147,6 +157,7 @@ struct NewMatchSheet: View {
             .interactiveDismissDisabled(isSaving || (savedMatch != nil && uploads.isUploading))
             .onDisappear { if savedMatch == nil { mediaDraft.discardFiles() } }
             .sheet(isPresented: $showGamePicker) { gamePickerSheet }
+            .task(id: countsKey) { await reloadCountCandidates() }
             .sensoryFeedback(.success, trigger: savedCount)
             .task {
                 await load()
@@ -175,7 +186,8 @@ struct NewMatchSheet: View {
             if isLoading {
                 HStack { ProgressView(); Text("Loading friends…").foregroundStyle(.secondary) }
             } else if friends.isEmpty {
-                ContentUnavailableView("No friends yet", systemImage: "person.2", description: Text("Add a friend from Me > Friends to log a match."))
+                ContentUnavailableView(allowedOpponentIds == nil ? "No friends yet" : "No opponents available", systemImage: "person.2",
+                                       description: Text(allowedOpponentIds == nil ? "Add a friend from Me > Friends to log a match." : "Only players in this tournament can be picked, and none of them are your friends yet."))
             } else if editingMatch != nil, let friend = selectedFriend {
                 // Participants are immutable once a match exists
                 HStack(spacing: Spacing.md.rawValue) {
@@ -417,13 +429,17 @@ struct NewMatchSheet: View {
                     HStack(spacing: Spacing.md.rawValue) {
                         ForEach(uploads.pendingItems) { item in
                             MediaTile(thumbnail: mediaDraft.thumbnail(for: item.url), isVideo: item.type == .video,
-                                      state: item.state, onRetry: { uploads.retry(item.id) })
+                                      state: item.state,
+                                      onRemove: item.state.isActive || item.state.isRetryable ? { uploads.cancelUpload(item.id); uploads.remove(item.id) } : nil,
+                                      onRetry: { uploads.retry(item.id) })
                         }
                     }
                     .padding(.vertical, Spacing.xs.rawValue)
                 }
                 if uploads.isUploading {
-                    ProgressView(value: uploads.overallProgress) { Text("Uploading media…").font(.footnote) }
+                    ProgressView(value: uploads.overallProgress) {
+                        Text(uploads.pendingItems.contains { $0.isPreparing } ? "Preparing video…" : "Uploading media…").font(.footnote)
+                    }
                 } else if uploads.hasFailures {
                     Label("Match saved. Some media didn't upload. Retry or tap Done to skip them.", systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote).foregroundStyle(.orange)
@@ -442,7 +458,8 @@ struct NewMatchSheet: View {
         } header: {
             Text("Media")
         } footer: {
-            if savedMatch == nil { Text("Up to \(MatchMediaDraft.maxItems). Uploaded after the match is saved.") }
+            if savedMatch == nil { Text("Up to \(MatchMediaDraft.maxItems). Uploaded after the match is saved. Videos are trimmed to \(StorageLimits.maxVideoSeconds) seconds.") }
+            else if uploads.isUploading { Text("Tap Done to keep uploading in the background.") }
         }
     }
 
@@ -491,6 +508,7 @@ struct NewMatchSheet: View {
         if let tid = prefillTournamentId { tournamentTitle = (try? await environment.tournamentRepository.getTournament(id: tid))?.title }
         do {
             friends = try await environment.friendRepository.getFriends(uid: myUid)
+            if let allowed = allowedOpponentIds, editingMatch == nil { friends = friends.filter { allowed.contains($0.id) } }
         } catch {
             errorMessage = "Couldn't load friends: \(error.localizedDescription)"
         }
@@ -542,6 +560,51 @@ struct NewMatchSheet: View {
             winnerUid = myUid
         }
         isLoading = false
+    }
+
+    // MARK: Counts toward a tournament (PRD §3)
+
+    private var countsKey: String {
+        "\(selectedGameId ?? "")|\(selectedFriendId ?? "")|\(prefillTournamentId ?? "")|\(editingMatch == nil)"
+    }
+
+    @ViewBuilder private var countsSection: some View {
+        if !countCandidates.isEmpty && prefillTournamentId == nil && editingMatch == nil {
+            Section { TournamentCountsToggle(candidates: countCandidates, selection: $countsTournamentId) }
+        }
+    }
+
+    private func reloadCountCandidates() async {
+        guard prefillTournamentId == nil, editingMatch == nil, let gid = selectedGameId,
+              let friendId = selectedFriendId, !myUid.isEmpty else {
+            countCandidates = []; countsTournamentId = nil; return
+        }
+        let found = await TournamentCountsOption.candidates(
+            repository: environment.tournamentRepository, gameId: gid, uid: myUid, matchParticipantIds: [myUid, friendId])
+        guard !Task.isCancelled else { return }
+        countCandidates = found
+        // Keep the user's choice if it is still valid; otherwise default ON for the first candidate.
+        if let current = countsTournamentId, found.contains(where: { $0.id == current }) { return }
+        countsTournamentId = found.first?.id
+    }
+
+    // MARK: Dismiss while uploading
+
+    /// Done while uploads are still running: the match exists, so let the uploads finish in the
+    /// background and append the media to it (nothing is orphaned, nothing the user saw is lost).
+    /// Failed / cancelled leftovers lose their temp files.
+    private func handOffUploadsIfNeeded() {
+        guard let match = savedMatch else { return }
+        guard uploads.isUploading else { uploads.discardSourceFiles(); return }
+        handedOff = true
+        let repo = environment.matchRepository
+        let existingMedia = editingMatch?.media ?? []
+        uploads.continueInBackground { items in
+            var m = match
+            m.media = existingMedia + items
+            do { try await repo.updateMatch(m) } catch { print("Attaching background-uploaded media failed: \(error)") }
+            NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+        }
     }
 
     private func addNewGame(title raw: String, kind: GameKind) async -> Bool {
@@ -624,8 +687,8 @@ struct NewMatchSheet: View {
                     result: result,
                     description: note.isEmpty ? nil : note,
                     media: [],
-                    tournamentId: prefillTournamentId,
-                    tournamentRound: prefillTournamentRound,
+                    tournamentId: prefillTournamentId ?? countsTournamentId,
+                    tournamentRound: prefillTournamentRound ?? countCandidates.first { $0.id == countsTournamentId }?.round,
                     playedAt: playedAt,
                     createdBy: myUid,
                     createdAt: now,
@@ -640,8 +703,12 @@ struct NewMatchSheet: View {
 
             // Media goes up only now that the match doc exists
             if !mediaDraft.drafts.isEmpty {
+                // The match is saved: release the Save lock so the sheet can be dismissed (Done hands
+                // the running uploads to the background session) while the uploads run.
+                isSaving = false
                 uploads.addItems(mediaDraft.takeItems())
                 await uploads.startUploads(forMatchId: savedId, storageService: environment.storageService)
+                if handedOff { return }   // dismissed meanwhile: the background session attaches the media
                 await attachUploadedMedia()
                 if uploads.hasFailures { Haptics.error(); return }
             }

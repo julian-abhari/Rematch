@@ -229,7 +229,8 @@ struct MatchDetailView: View {
         guard canEdit, !isDeleting else { return }
         isDeleting = true
         do {
-            try await environment.matchRepository.deleteMatch(id: match.id)
+            // Storage media first: the storage rules authorize deletes through the match doc.
+            try await MediaCleanup.deleteMatchAndMedia(match, matchRepository: environment.matchRepository, storage: environment.storageService)
             NotificationCenter.default.post(name: .matchesDidChange, object: nil)
             dismiss()
         } catch {
