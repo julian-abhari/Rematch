@@ -93,7 +93,8 @@ final class InMemoryAuthProvider: AuthProviding {
     private var signedInUid: String?
     private let seededUsers: [String: InMemoryUser]
     
-    init() {
+    init(signedInAs uid: String? = nil) {
+        self.signedInUid = uid
         // Seed demo users for in-memory mode
         self.seededUsers = [
             "user_raptor_001": InMemoryUser(

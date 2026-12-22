@@ -27,7 +27,7 @@ final class AppEnvironment: ObservableObject {
     init(useInMemory: Bool = false) {
         if useInMemory {
             // In-memory implementations for demo/previews
-            let inMemoryAuth = InMemoryAuthProvider()
+            let inMemoryAuth = InMemoryAuthProvider(signedInAs: CommandLine.arguments.contains("-signedIn") ? "user_raptor_001" : nil)
             self.authProvider = inMemoryAuth
             self.userRepository = InMemoryUserRepository()
             self.friendRepository = InMemoryFriendRepository()

@@ -289,3 +289,13 @@ Own ports in firebase.local.json (8381/9291/9391). Serial tests. Wrap up at ~65%
 ---
 ## UPDATE from orchestrator (T4 lost its connection mid-edit) — you are Agent T5 (Sonnet builder). Read this first.
 State at 98e2774 (a WIP snapshot of T4's unfinished edits): the build is BROKEN, all in `Features/Tournaments/CreateTournamentView.swift`: line 189 `.accessibilityDisabled` doesn't exist; 297 `for:` should be `uid:`; 298 missing `userTag`; 399 `GameRepository` has no `getAllGames` (look at the protocol for the real method); 426 `Game` has no `coverPhotoUrl` (use the real cover field/path). Fix those FIRST (green build before anything else), review T4's diff (`git log -p 75da652..HEAD`), then continue the T4 task list above in order. Last verified (T3, 75da652): build ok, engine tests 22/22, emulator 83 pass/3 skipped. Walk Tournaments in the simulator with `-useInMemory`; screenshots to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_t5/ and LOOK. Don't edit Core/Design/*. Emulator ports 8381/9291/9391; serial tests; never loosen rules.
+
+---
+## T5 report (Sonnet builder)
+DONE (build verified with xcodebuild each commit):
+- Fixed T4's broken CreateTournamentView (build green); added `TournamentCreateViewModel.removeParticipant/reset`.
+- Create flow: valid with >=1 friend (creator auto-included, real uid), reminder toggle + compact time picker for ANY tournament (permission requested when toggled on), `ReminderScheduler.scheduleReminder` called after create in TournamentsView, success haptic, compact date picker.
+- TournamentsView: ContentUnavailableView empty/error (with Try Again / Create CTA), loading only on first load, defaults to Active segment when present, hidden separators, 44pt plus button.
+- Added `-signedIn` launch arg (with `-useInMemory`) -> `InMemoryAuthProvider(signedInAs:)`; without it the app stops at onboarding because in-memory auth starts signed out.
+NOT DONE: reminder cancel on delete / re-arm scheduling, live detail view + Log Match, friends feed on Home, stats tests, detail-view premium pass. Create error only shows when list is empty (no alert yet). Rules untouched; emulator suite not re-run.
+Verified visually (shots_t5): list with seeded "Game Night" 2/3 and create sheet top. Could not tap (no simulator UI automation), so friend/game pickers, detail view and saving were NOT exercised at runtime.
