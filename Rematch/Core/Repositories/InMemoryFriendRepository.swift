@@ -69,6 +69,25 @@ final class InMemoryFriendRepository: FriendRepository {
             createdAt: Date()
         )
         
+        let dana = User(
+            id: "user_ptero_004",
+            displayName: "Dana",
+            userTag: "dana",
+            avatar: AvatarConfig(species: .pterodactyl, outfit: "party hat", expression: .happy, colorway: "purple"),
+            friendIds: [],
+            onboardingComplete: true,
+            createdAt: Date()
+        )
+        users["dana"] = dana
+        // Seed one pending request (Dana -> Alice) so the accept flow is demoable
+        friendRequests["user_ptero_004_user_raptor_001"] = FriendRequest(
+            id: "user_ptero_004_user_raptor_001",
+            fromUid: "user_ptero_004",
+            toUid: "user_raptor_001",
+            status: .pending,
+            createdAt: Date().addingTimeInterval(-3600)
+        )
+
         users["alice"] = alice
         users["bob"] = bob
         users["charlie"] = charlie
@@ -132,8 +151,7 @@ final class InMemoryFriendRepository: FriendRepository {
             throw FriendRequestError.requestNotFound
         }
         
-        // Validate: only recipient can accept
-        guard request.toUid == requestId.components(separatedBy: "_").last else {
+        guard request.status == .pending else {
             throw FriendRequestError.invalidRequestState
         }
         

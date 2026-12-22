@@ -110,7 +110,19 @@ struct FriendsView: View {
     }
     
     private func loadFriendsData() {
-        Task { await refreshAll() }
+        Task {
+            await refreshAll()
+            #if DEBUG
+            if let tab = DebugLaunch.value(after: "-friendsTab") {
+                selectedTab = tab == "requests" ? .requests : (tab == "add" ? .search : .friends)
+            }
+            if DebugLaunch.has("-autoAccept"), let req = pendingRequests.first {
+                try? await Task.sleep(for: .seconds(2))
+                await acceptRequest(req.id)
+                selectedTab = .friends
+            }
+            #endif
+        }
     }
 
     private func refreshAll() async {

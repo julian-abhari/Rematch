@@ -22,6 +22,7 @@ final class InMemoryUserRepository: UserRepository {
             ("user_raptor_001", "Alice", "alice", .raptor, "sunglasses", .smug, "green"),
             ("user_tricera_002", "Bob", "bob", .triceratops, "party hat", .happy, "blue"),
             ("user_trex_003", "Charlie", "charlie", .trex, "crown", .determined, "orange"),
+            ("user_ptero_004", "Dana", "dana", .pterodactyl, "party hat", .happy, "purple"),
         ]
         for (id, name, tag, species, outfit, expr, color) in cast {
             let user = User(
@@ -29,7 +30,7 @@ final class InMemoryUserRepository: UserRepository {
                 displayName: name,
                 userTag: tag,
                 avatar: AvatarConfig(species: species, outfit: outfit, expression: expr, colorway: color),
-                friendIds: id == "user_raptor_001" ? ["user_tricera_002", "user_trex_003"] : ["user_raptor_001"],
+                friendIds: id == "user_raptor_001" ? ["user_tricera_002", "user_trex_003"] : (id == "user_ptero_004" ? [] : ["user_raptor_001"]),
                 onboardingComplete: true,
                 createdAt: Date().addingTimeInterval(-86400 * 30)
             )
