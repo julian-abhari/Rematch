@@ -173,7 +173,9 @@ service cloud.firestore {
         && request.resource.data.titleLower.size() >= 1 && request.resource.data.titleLower.size() <= 160
         && request.resource.data.kind in ['video', 'board']
         && request.resource.data.mode in ['versus', 'coop']
-        && gameId.matches('.*-' + request.resource.data.kind)
+        // Doc id is the bare slug of the title (Game.slugId: lowercased, punctuation stripped, hyphenated;
+        // may contain non-ASCII letters, so only the length is bounded here). Kind/mode are attributes.
+        && gameId.size() >= 1 && gameId.size() <= 100
         && request.resource.data.createdAt == request.time
         && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
       // Only the creator, only the cover path, and only to this game's own cover object.

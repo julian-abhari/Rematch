@@ -205,7 +205,7 @@ enum GamesSelfCheck {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "-gamesEmulator"), i + 2 < args.count, let fsPort = Int(args[i + 1]), let authPort = Int(args[i + 2]) {
             // The app does not configure Firebase in -useInMemory mode (and currently never installs AppDelegate), so do it here.
-            if FirebaseApp.app() == nil { FirebaseApp.configure() }
+            FirebaseBootstrap.configureFirebaseIfNeeded()
             let settings = FirestoreSettings()
             settings.cacheSettings = MemoryCacheSettings()
             settings.host = "127.0.0.1:\(fsPort)"

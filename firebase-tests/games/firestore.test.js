@@ -391,9 +391,14 @@ describe("Games Firestore Rules", () => {
       await denied(gameRef(ALICE_UID, "catan-board").set(valid({ kind: "card" })));
       await denied(gameRef(ALICE_UID, "catan-board").set(valid({ mode: "solo" })));
     });
-    it("rejects kind that does not match the id suffix (slug squatting with a wrong kind)", async () => {
-      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ kind: "video" })));
-      await denied(gameRef(ALICE_UID, "catan").set(valid()));
+    it("accepts the bare-slug id the app writes (kind is an attribute), incl. non-ASCII titles", async () => {
+      await expect(gameRef(ALICE_UID, "catan").set(valid({ id: "catan" }))).resolves.not.toThrow();
+      await expect(gameRef(ALICE_UID, "pokémon-legends").set(valid({ id: "pokémon-legends", title: "Pokémon Legends", titleLower: "pokémon legends" }))).resolves.not.toThrow();
+    });
+    it("rejects an id that is too long or an id field that does not match the doc id", async () => {
+      const long = "a".repeat(101);
+      await denied(gameRef(ALICE_UID, long).set(valid({ id: long })));
+      await denied(gameRef(ALICE_UID, "catan").set(valid({ id: "monopoly" })));
     });
     it("rejects an empty, non-string or oversized title", async () => {
       await denied(gameRef(ALICE_UID, "catan-board").set(valid({ title: "" })));

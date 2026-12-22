@@ -8,7 +8,14 @@ import SwiftUI
 
 @main
 struct RematchApp: App {
-    @State private var environment = AppEnvironment(useInMemory: CommandLine.arguments.contains("-useInMemory"))
+    @State private var environment: AppEnvironment
+
+    init() {
+        let useInMemory = CommandLine.arguments.contains("-useInMemory")
+        // Firebase must be configured BEFORE AppEnvironment creates the Firestore/Auth/Storage clients.
+        if !useInMemory { FirebaseBootstrap.configureFirebaseIfNeeded() }
+        _environment = State(initialValue: AppEnvironment(useInMemory: useInMemory))
+    }
     
     var body: some Scene {
         WindowGroup {
