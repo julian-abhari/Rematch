@@ -85,36 +85,6 @@ final class AuthState {
         return OAuthProvider.appleCredential(withIDToken: idToken, rawNonce: rawNonce, fullName: nil)
     }
     
-    // MARK: - Email/Password Auth
-    
-    /// Sign in with email and password
-    func signInWithEmail(email: String, password: String) async throws -> String {
-        do {
-            let result = try await Auth.auth().signIn(withEmail: email, password: password)
-            return result.user.uid
-        } catch {
-            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
-                throw AuthError(fromAuthCode: authCode)
-            } else {
-                throw AuthError.unknown(error)
-            }
-        }
-    }
-    
-    /// Create account with email and password - uses createUser instead of signIn
-    func createAccountWithEmail(email: String, password: String) async throws -> String {
-        do {
-            let result = try await Auth.auth().createUser(withEmail: email, password: password)
-            return result.user.uid
-        } catch {
-            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
-                throw AuthError(fromAuthCode: authCode)
-            } else {
-                throw AuthError.unknown(error)
-            }
-        }
-    }
-    
     /// Sign out
     func signOut() throws {
         try Auth.auth().signOut()
@@ -133,61 +103,6 @@ final class AuthState {
         switch status {
         case .signedOut: nil
         case .signedIn(let uid): uid
-        }
-    }
-}
-
-// MARK: - Auth Errors
-
-enum AuthError: LocalizedError {
-    case invalidEmail
-    case weakPassword
-    case emailAlreadyInUse
-    case wrongPassword
-    case userNotFound
-    case operationNotAllowed
-    case networkError
-    case requiresRecentLogin
-    case invalidCredential
-    case tooManyRequests
-    case userDisabled
-    case notImplemented(String)
-    case unknown(Error)
-    
-    var errorDescription: String? {
-        switch self {
-        case .invalidEmail: "The email address is badly formatted."
-        case .weakPassword: "The password is too weak. Please use at least 6 characters."
-        case .emailAlreadyInUse: "This email is already registered. Try signing in instead."
-        case .wrongPassword: "Incorrect password. Please try again."
-        case .userNotFound: "No account found for this email. Create an account first."
-        case .operationNotAllowed: "Sign-in is currently disabled. Please try again later."
-        case .networkError: "Network error. Please check your connection and try again."
-        case .requiresRecentLogin: "For security, please confirm it's you and try again."
-        case .invalidCredential: "Email or password is incorrect."
-        case .tooManyRequests: "Too many attempts. Please wait a few minutes and try again."
-        case .userDisabled: "This account has been disabled. Contact support if you think this is a mistake."
-        case .notImplemented(let message): message
-        case .unknown: "Something went wrong. Please try again."
-        }
-    }
-    
-    init(fromAuthCode code: AuthErrorCode) {
-        switch code {
-        case .invalidEmail: self = .invalidEmail
-        case .weakPassword: self = .weakPassword
-        case .emailAlreadyInUse: self = .emailAlreadyInUse
-        case .wrongPassword: self = .wrongPassword
-        case .userNotFound: self = .userNotFound
-        case .operationNotAllowed: self = .operationNotAllowed
-        case .networkError: self = .networkError
-        case .invalidCredential: self = .invalidCredential
-        case .tooManyRequests: self = .tooManyRequests
-        case .userDisabled: self = .userDisabled
-        case .requiresRecentLogin: self = .requiresRecentLogin
-        default:
-            let authError = code as NSError
-            self = .unknown(authError)
         }
     }
 }

@@ -59,11 +59,7 @@ final class FirebaseAuthProvider: AuthProviding {
             let result = try await Auth.auth().signIn(withEmail: email, password: password)
             return result.user.uid
         } catch {
-            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
-                throw AuthError(fromAuthCode: authCode)
-            } else {
-                throw AuthError.unknown(error)
-            }
+            throw AuthError.map(error)
         }
     }
     
@@ -81,11 +77,7 @@ final class FirebaseAuthProvider: AuthProviding {
             
             return uid
         } catch {
-            if let authCode = AuthErrorCode(_bridgedNSError: error as NSError) {
-                throw AuthError(fromAuthCode: authCode)
-            } else {
-                throw AuthError.unknown(error)
-            }
+            throw AuthError.map(error)
         }
     }
     
@@ -101,8 +93,7 @@ final class FirebaseAuthProvider: AuthProviding {
         do {
             result = try await Auth.auth().signIn(with: credential)
         } catch {
-            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
-            throw AuthError.unknown(error)
+            throw AuthError.map(error)
         }
         var suggested: String?
         // Apple only sends fullName on first sign-in
@@ -125,8 +116,7 @@ final class FirebaseAuthProvider: AuthProviding {
         do {
             try await user.reauthenticate(with: EmailAuthProvider.credential(withEmail: email, password: password))
         } catch {
-            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
-            throw AuthError.unknown(error)
+            throw AuthError.map(error)
         }
     }
 
@@ -135,8 +125,7 @@ final class FirebaseAuthProvider: AuthProviding {
         do {
             try await user.reauthenticate(with: appleCredential)
         } catch {
-            if let code = AuthErrorCode(_bridgedNSError: error as NSError) { throw AuthError(fromAuthCode: code) }
-            throw AuthError.unknown(error)
+            throw AuthError.map(error)
         }
     }
 
@@ -149,10 +138,7 @@ final class FirebaseAuthProvider: AuthProviding {
         do {
             try await Auth.auth().currentUser?.delete()
         } catch {
-            if let code = AuthErrorCode(_bridgedNSError: error as NSError), code.code == .requiresRecentLogin {
-                throw AuthError.requiresRecentLogin
-            }
-            throw error
+            throw AuthError.map(error)
         }
     }
 
