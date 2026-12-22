@@ -175,14 +175,19 @@ describe("Firestore Security Rules", () => {
       );
     });
 
-    it("should allow creating username with matching uid", async () => {
+    it("should allow creating username with matching uid when the user doc carries that tag (same commit)", async () => {
       const daveCtx = testEnv.authenticatedContext("dave");
-
-      await assertOperationSucceeds(
-        db(daveCtx).collection("usernames").doc("dave_new").set({
-          uid: "dave",
-        })
+      // dave's seeded user doc already exists (userTag dave_player); a NEW tag must come with a new profile,
+      // so a second lock for the same uid is refused (one tag per account) ...
+      await assertOperationFails(
+        db(daveCtx).collection("usernames").doc("dave_new").set({ uid: "dave" })
       );
+      // ... while a brand-new account claims user doc + lock together.
+      const erinCtx = testEnv.authenticatedContext("erin");
+      const batch = db(erinCtx).batch();
+      batch.set(db(erinCtx).collection("users").doc("erin"), { displayName: "Erin", userTag: "erin_new", friendIds: [] });
+      batch.set(db(erinCtx).collection("usernames").doc("erin_new"), { uid: "erin" });
+      await assertOperationSucceeds(batch.commit());
     });
 
     it("should deny creating username with mismatched uid", async () => {

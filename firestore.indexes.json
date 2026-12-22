@@ -12,7 +12,8 @@
       "collectionGroup": "matches",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "participantIds", "arrayConfig": "CONTAINS_ANY" },
+        { "fieldPath": "participantIds", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "gameId", "order": "ASCENDING" },
         { "fieldPath": "playedAt", "order": "DESCENDING" }
       ]
     },
@@ -30,14 +31,16 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "participantIds", "arrayConfig": "CONTAINS" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     },
     {
-      "collectionGroup": "games",
+      "collectionGroup": "tournaments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "titleLower", "order": "ASCENDING" }
+        { "fieldPath": "participantIds", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
     },
     {
@@ -48,29 +51,7 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
-    },
-    {
-      "collectionGroup": "matches",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "gameId", "order": "ASCENDING" },
-        { "fieldPath": "playedAt", "order": "DESCENDING" }
-      ]
     }
   ],
-  
-  // ==== tournaments ====
-  // Additional indexes for tournament queries
-  "fieldOverrides": [
-    {
-      "collectionGroup": "tournaments",
-      "fieldPath": "coveredGameIds",
-      "order": "ASCENDING"
-    },
-    {
-      "collectionGroup": "matches",
-      "fieldPath": "tournamentId",
-      "order": "ASCENDING"
-    }
-  ]
+  "fieldOverrides": []
 }

@@ -54,128 +54,201 @@ service cloud.firestore {
               && acceptedBetween(uid, newIds[oldIds.size()]));
     }
 
-    // User profiles - friendIds restricted to prevent arbitrary changes
+    /// userTag / userTagLower never change once set (the usernames lock is tied to them)
+    function userTagUnchanged() {
+      return (!('userTag' in resource.data)
+                || request.resource.data.get('userTag', null) == resource.data.userTag)
+          && (!('userTagLower' in resource.data)
+                || request.resource.data.get('userTagLower', null) == resource.data.userTagLower);
+    }
+
+    /// A signed-in user may remove THEMSELVES from someone else's friendIds (unfriend is two-sided).
+    /// Nothing else on that document may change, and nobody can be added this way.
+    function removingMyselfFromFriendIds() {
+      return signedIn()
+          && request.auth.uid in resource.data.get('friendIds', [])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['friendIds'])
+          && request.resource.data.friendIds == resource.data.friendIds.removeAll([request.auth.uid]);
+    }
+
+    // User profiles - friendIds restricted to prevent arbitrary changes.
+    // TRADEOFF (documented, not changed): every signed-in user can READ every user doc, including
+    // friendIds (the social graph). Friend search, friend lists and the friends feed all rely on
+    // reading other users' profiles. Splitting a public profile (name, tag, avatar) from private data
+    // (friendIds, ...) needs a data migration and client changes; do that before public launch.
     match /users/{uid} {
       allow read: if signedIn();
-      
-      // On create, user can set any fields (owner writes their own doc)
-      allow create: if signedIn() && request.auth.uid == uid;
-      
-      // On update: all fields owner-writable EXCEPT friendIds, which may only
-      //  - stay unchanged,
-      //  - shrink (unfriend), or
-      //  - grow by exactly ONE uid appended at the end, where an ACCEPTED friendRequest
-      //    exists between that uid and the owner (in either direction).
-      allow update: if signedIn() && request.auth.uid == uid && friendIdsChangeAllowed(uid);
-      
-      // Allow delete by owner (for account deletion)
+
+      // CREATE (sign-up): friendIds MUST be empty - friends can only be added later through an
+      // accepted friendRequest (see update). Without this, anyone could create users/me with
+      // friendIds:[victim] and read the victim's matches, tournaments and media.
+      // The user doc must also be created together with its usernames lock (same transaction /
+      // batch): userTag must match a lock owned by this uid (getAfter sees the post-commit state).
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.get('friendIds', []) == []
+        && request.resource.data.userTag is string
+        && getAfter(/databases/$(db)/documents/usernames/$(request.resource.data.userTag.lower())).data.uid == uid;
+
+      // UPDATE by the owner: all fields owner-writable EXCEPT
+      //  - friendIds, which may only stay unchanged, shrink (unfriend), or grow by exactly ONE uid
+      //    appended at the end, where an ACCEPTED friendRequest exists between that uid and the owner;
+      //  - userTag/userTagLower, which are immutable (the usernames lock points at them).
+      // UPDATE by another user: only to remove THEMSELVES from friendIds (two-sided unfriend).
+      allow update: if signedIn() && (
+        (request.auth.uid == uid && friendIdsChangeAllowed(uid) && userTagUnchanged())
+        || (request.auth.uid != uid && removingMyselfFromFriendIds()));
+
+      // Owner may delete the profile (account deletion). Re-creating requires friendIds == [],
+      // so delete-then-recreate cannot be used to smuggle friends in.
       allow delete: if signedIn() && request.auth.uid == uid;
-      
-      // User's private game library
-      match /games/{gameId} {
-        allow read, write: if signedIn() && request.auth.uid == uid;
-      }
     }
-    
-    // Username uniqueness index - validate tag format and allow delete by owner
+
+    // Username uniqueness index. Locks are immutable (no update).
     match /usernames/{tag} {
-      // Tag must be lowercase and match format [a-z0-9._]{3,20}
       allow read: if signedIn();
-      
-      allow create: if signedIn() && 
-        request.resource.data.uid == request.auth.uid &&
-        tag.matches('^[a-z0-9._]{3,20}$');
-      
-      // Owner can delete their own username lock (for account deletion)
-      // Locks are immutable: no updates (a tag can't be reassigned), only delete by the owner
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+
+      // One lock per account: the lock's tag must equal the userTag of the user doc being written
+      // in the same commit, and users.userTag is immutable, so a uid can never own a second lock.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && tag.matches('^[a-z0-9._]{3,20}$')
+        && getAfter(/databases/$(db)/documents/users/$(request.auth.uid)).data.userTag.lower() == tag;
+
+      // Only the owner can release a lock, and only together with deleting their user doc
+      // (otherwise a profile could keep displaying a tag that someone else then claims).
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid
+        && !existsAfter(/databases/$(db)/documents/users/$(request.auth.uid));
     }
-    
-    // Friend requests - strict validation to prevent self-accept and bypass attacks
+
+    // Friend requests. Doc id is fromUid_toUid (deterministic), so a pair has one request per direction.
     match /friendRequests/{id} {
-      // Document id must be fromUid_toUid; sender is the caller; cannot friend yourself; starts pending
       allow create: if signedIn() &&
         request.auth.uid == request.resource.data.fromUid &&
         request.resource.data.toUid != request.resource.data.fromUid &&
         id == request.resource.data.fromUid + '_' + request.resource.data.toUid &&
         request.resource.data.status == 'pending';
-      
+
       allow read: if signedIn() &&
         (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
-      
-      // Only the recipient can update, only `status`, only to accepted/declined
-      allow update: if signedIn() &&
-        resource.data.toUid == request.auth.uid &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
-        request.resource.data.status in ['accepted', 'declined'];
+
+      allow update: if signedIn() && (
+        // Recipient answers a PENDING request: only status (+ respondedAt = server time).
+        (resource.data.toUid == request.auth.uid &&
+          resource.data.status == 'pending' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'respondedAt']) &&
+          request.resource.data.status in ['accepted', 'declined'] &&
+          request.resource.data.get('respondedAt', request.time) == request.time)
+        ||
+        // Sender re-sends a DECLINED request, at most once per 24 hours after the decline.
+        // (Requests declined before respondedAt existed have no timestamp and may be re-sent.)
+        (resource.data.fromUid == request.auth.uid &&
+          resource.data.status == 'declined' &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'createdAt', 'respondedAt']) &&
+          !('respondedAt' in request.resource.data) &&
+          (!('respondedAt' in resource.data)
+            || request.time > resource.data.respondedAt + duration.value(1, 'd'))));
+
+      // Delete: the recipient can always clear a request; the sender can cancel a request that was
+      // not declined (a declined request stays, so a decline cannot be bypassed by delete + re-create).
+      // Unfriending deletes the accepted request so it cannot be used to re-add the ex-friend.
+      allow delete: if signedIn() && (
+        resource.data.toUid == request.auth.uid ||
+        (resource.data.fromUid == request.auth.uid && resource.data.status != 'declined'));
     }
-    
-    // Global game catalog
+
+    // Global game catalog. Doc id is the title slug plus a kind suffix ("catan-board").
+    // The slug-vs-title match cannot be verified in rules; shape and size are enforced instead.
     match /games/{gameId} {
       allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.createdBy == request.auth.uid;
-      // Allow update only for cover photo metadata (createdBy cannot change)
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['id', 'title', 'titleLower', 'kind', 'mode', 'createdBy', 'createdAt', 'coverPhotoPath'])
+        && request.resource.data.keys().hasAll(['title', 'titleLower', 'kind', 'mode', 'createdBy', 'createdAt'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('id', gameId) == gameId
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 80
+        && request.resource.data.titleLower is string
+        && request.resource.data.titleLower.size() >= 1 && request.resource.data.titleLower.size() <= 160
+        && request.resource.data.kind in ['video', 'board']
+        && request.resource.data.mode in ['versus', 'coop']
+        && gameId.matches('.*-' + request.resource.data.kind)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
+      // Only the creator, only the cover path, and only to this game's own cover object.
       allow update: if signedIn() && resource.data.createdBy == request.auth.uid
-                    && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath']);
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath'])
+        && request.resource.data.coverPhotoPath == 'games/' + gameId + '/cover.jpg';
       // Global games cannot be deleted by users (maintain catalog integrity)
       allow delete: if false;
     }
-    
+
     // ==== games ====
-    // User's private game library (house rules, favorites)
+    // User's private game library (house rules, favorites): owner only, validated shape.
+    // (Single rule block for this path: a second, looser block would be OR-ed in and bypass it.)
     match /users/{uid}/games/{gameId} {
-      // Anyone can read if they're the owner (for My Games list)
       allow read: if signedIn() && request.auth.uid == uid;
-      // Owner can create/update/delete their library entries
-      allow create, update, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['addedAt', 'favorite', 'hidden', 'houseRules'])
+        && request.resource.data.get('favorite', false) is bool
+        && request.resource.data.get('hidden', false) is bool
+        && (request.resource.data.get('houseRules', '') is string)
+        && request.resource.data.get('houseRules', '').size() <= 5000;
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
-    
+
     // Matches - participants and their friends can read, participants can write
     match /matches/{id} {
       allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
-      
+
       // Create requires createdBy == auth.uid and valid participantIds
-      allow create: if isRequestParticipant() && 
+      allow create: if isRequestParticipant() &&
         request.resource.data.createdBy == request.auth.uid &&
         canAddParticipants(request.resource.data.participantIds);
-      
-      // Update: participantIds cannot change, createdBy cannot change
-      allow update: if isParticipant(resource.data) && 
+
+      // Update: participantIds and createdBy are immutable. The check is unconditional: the
+      // resulting document must still carry the same participantIds (a field delete is rejected).
+      allow update: if isParticipant(resource.data) &&
         request.resource.data.createdBy == resource.data.createdBy &&
-        // participantIds must stay unchanged (immutable after creation)
-        (!request.resource.data.keys().hasAny(['participantIds']) || 
-         request.resource.data.participantIds == resource.data.participantIds);
-      
+        request.resource.data.participantIds == resource.data.participantIds;
+
       allow delete: if isParticipant(resource.data);
     }
-    
+
     // ==== tournaments ====
+    /// Legal status moves: stay, upcoming->ongoing/completed, ongoing->completed,
+    /// completed->ongoing (revert after a match edit/delete). Nothing goes back to upcoming.
+    function tournamentStatusMoveOk(a, b) {
+      return a == b
+          || (a == 'upcoming' && b in ['ongoing', 'completed'])
+          || (a == 'ongoing' && b == 'completed')
+          || (a == 'completed' && b == 'ongoing');
+    }
+
     // Tournaments - participants and their friends can read, participants can write
     match /tournaments/{id} {
       allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
       allow create: if isRequestParticipant()
                     && onlyMeAndFriends(request.resource.data.participantIds);
-      allow update: if isParticipant(resource.data) &&
-        // Prevent changing participantIds after creation (tournaments are immutable in participants)
-        !(request.resource.data.keys().hasAny(['participantIds']) && 
-          resource.data.participantIds != request.resource.data.participantIds) &&
-        // Prevent changing gameIds after tournament is started (games are locked)
-        !(resource.data.status != "upcoming" && 
-          request.resource.data.keys().hasAny(['gameIds']) && 
-          resource.data.gameIds != request.resource.data.gameIds) &&
-        // coveredGameIds: can grow freely, or shrink ONLY when reverting from completed→ongoing
-        // This allows legitimate match deletion/recompute while preventing arbitrary shrinking
-        (request.resource.data.keys().hasAny(['coveredGameIds']) ? 
-          (request.resource.data.coveredGameIds.size() >= resource.data.get('coveredGameIds', []).size()) ||
-          (request.resource.data.status == "ongoing" && resource.data.status == "completed") : true) &&
-        // history: can only grow (append-only), or shrink ONLY when reverting from completed→ongoing
-        (request.resource.data.keys().hasAny(['history']) ? 
-          (request.resource.data.history.size() >= resource.data.get('history', []).size()) ||
-          (request.resource.data.status == "ongoing" && resource.data.status == "completed") : true) &&
-        // status transitions: upcoming→ongoing, ongoing→completed, completed→ongoing (revert)
-        // Prevent arbitrary status changes
-        (!request.resource.data.keys().hasAny(['status']) ||
-          request.resource.data.status in ['upcoming', 'ongoing', 'completed']);
+      allow update: if isParticipant(resource.data)
+        // participantIds and createdBy are immutable (a field delete is rejected too)
+        && request.resource.data.participantIds == resource.data.participantIds
+        && request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null)
+        // gameIds are locked once the tournament has started
+        && (resource.data.status == 'upcoming' || request.resource.data.gameIds == resource.data.gameIds)
+        && request.resource.data.status in ['upcoming', 'ongoing', 'completed']
+        && tournamentStatusMoveOk(resource.data.status, request.resource.data.status)
+        // coveredGameIds is always a subset of gameIds
+        && request.resource.data.gameIds.toSet().hasAll(request.resource.data.get('coveredGameIds', []))
+        // coveredGameIds grows freely. It shrinks ONLY when the result is an ongoing tournament that
+        // was already started (ongoing->ongoing recompute after a match delete/edit, or
+        // completed->ongoing revert).
+        && (request.resource.data.get('coveredGameIds', []).size() >= resource.data.get('coveredGameIds', []).size()
+            || (resource.data.status in ['ongoing', 'completed'] && request.resource.data.status == 'ongoing'))
+        // history is append-only; it shrinks ONLY on the completed->ongoing revert
+        && (request.resource.data.get('history', []).size() >= resource.data.get('history', []).size()
+            || (resource.data.status == 'completed' && request.resource.data.status == 'ongoing'));
       allow delete: if isParticipant(resource.data);
     }
   }

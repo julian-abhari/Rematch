@@ -12,6 +12,9 @@ const {
 
 const fs = require("fs");
 const path = require("path");
+const firebase = require("firebase/compat/app");
+require("firebase/compat/firestore");
+const SERVER_TS = () => firebase.firestore.FieldValue.serverTimestamp();
 
 // Get the project root directory (parent of firebase-tests)
 const PROJECT_ROOT = path.dirname(path.dirname(__dirname));
@@ -69,13 +72,14 @@ describe("Games Firestore Rules", () => {
       const aliceCtx = testEnv.authenticatedContext(ALICE_UID);
 
       await expect(
-        aliceCtx.firestore().collection("games").doc("mario-kart-create-1").set({
+        aliceCtx.firestore().collection("games").doc("mario-kart-video").set({
+          id: "mario-kart-video",
           title: "Mario Kart",
           titleLower: "mario kart",
           kind: "video",
           mode: "versus",
           createdBy: ALICE_UID,
-          createdAt: Date.now(),
+          createdAt: SERVER_TS(),
         })
       ).resolves.not.toThrow();
     });
@@ -354,6 +358,118 @@ describe("Games Firestore Rules", () => {
         .get();
 
       expect(snapshot.docs.length).toBe(2);
+    });
+  });
+
+  // ---- fixr: games catalog + library validation (review_games_v2 Blocker 5) -------------
+  describe("Games catalog validation", () => {
+    const valid = (over = {}) => ({
+      id: "catan-board",
+      title: "Catan",
+      titleLower: "catan",
+      kind: "board",
+      mode: "versus",
+      createdBy: ALICE_UID,
+      createdAt: SERVER_TS(),
+      ...over,
+    });
+    const gameRef = (uid, id) => testEnv.authenticatedContext(uid).firestore().collection("games").doc(id);
+    const denied = (p) => expect(p).rejects.toThrow();
+
+    it("the exact document the app writes (getOrCreateGame, no cover yet) is accepted", async () => {
+      await expect(gameRef(ALICE_UID, "catan-board").set(valid())).resolves.not.toThrow();
+    });
+    it("a coop video game with an in-range title is accepted", async () => {
+      await expect(gameRef(ALICE_UID, "it-takes-two-video").set(valid({
+        id: "it-takes-two-video", title: "It Takes Two", titleLower: "it takes two", kind: "video", mode: "coop",
+      }))).resolves.not.toThrow();
+    });
+    it("rejects createdBy of someone else", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ createdBy: BOB_UID })));
+    });
+    it("rejects bad kind / bad mode", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ kind: "card" })));
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ mode: "solo" })));
+    });
+    it("rejects kind that does not match the id suffix (slug squatting with a wrong kind)", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ kind: "video" })));
+      await denied(gameRef(ALICE_UID, "catan").set(valid()));
+    });
+    it("rejects an empty, non-string or oversized title", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ title: "" })));
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ title: 42 })));
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ title: "x".repeat(81) })));
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ titleLower: "x".repeat(161) })));
+    });
+    it("accepts an 80-character title (boundary)", async () => {
+      const t = "a".repeat(80);
+      await expect(gameRef(ALICE_UID, "catan-board").set(valid({ title: t, titleLower: t }))).resolves.not.toThrow();
+    });
+    it("rejects a client-supplied createdAt (must be server time)", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ createdAt: new Date("2001-01-01") })));
+    });
+    it("rejects an id field that differs from the document id", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ id: "something-else-board" })));
+    });
+    it("rejects extra fields and a foreign coverPhotoPath", async () => {
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ isFeatured: true })));
+      await denied(gameRef(ALICE_UID, "catan-board").set(valid({ coverPhotoPath: "matches/m1/secret.jpg" })));
+    });
+    it("accepts the game's own cover path at create", async () => {
+      await expect(gameRef(ALICE_UID, "catan-board").set(valid({ coverPhotoPath: "games/catan-board/cover.jpg" }))).resolves.not.toThrow();
+    });
+    it("unauthenticated users cannot create", async () => {
+      await denied(testEnv.unauthenticatedContext().firestore().collection("games").doc("catan-board").set(valid()));
+    });
+
+    describe("updates", () => {
+      beforeEach(async () => {
+        await testEnv.withSecurityRulesDisabled(async (ctx) => {
+          await ctx.firestore().collection("games").doc("catan-board").set({
+            id: "catan-board", title: "Catan", titleLower: "catan", kind: "board", mode: "versus",
+            createdBy: ALICE_UID, createdAt: new Date(),
+          });
+        });
+      });
+      it("creator can set coverPhotoPath to the game's own cover object", async () => {
+        await expect(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" })).resolves.not.toThrow();
+      });
+      it("creator cannot point coverPhotoPath anywhere else", async () => {
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "matches/m1/private.jpg" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/other-game/cover.jpg" }));
+      });
+      it("creator cannot rename, change kind/mode or add fields", async () => {
+        await denied(gameRef(ALICE_UID, "catan-board").update({ title: "Hacked" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ mode: "coop" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ isFeatured: true }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg", title: "Hacked" }));
+      });
+      it("a non-creator cannot set the cover", async () => {
+        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" }));
+      });
+    });
+  });
+
+  describe("Library (users/{uid}/games) validation", () => {
+    const lib = (uid, id) => testEnv.authenticatedContext(uid).firestore().collection("users").doc(uid).collection("games").doc(id);
+    it("accepts the documents the app writes (addToLibrary and updateHouseRules)", async () => {
+      await expect(lib(ALICE_UID, "chess-board").set({ addedAt: SERVER_TS(), favorite: false, hidden: false })).resolves.not.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "No castling", addedAt: SERVER_TS(), favorite: false, hidden: false }, { merge: true })).resolves.not.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").update({ houseRules: firebase.firestore.FieldValue.delete() })).resolves.not.toThrow();
+    });
+    it("rejects unknown fields, wrong types and oversized house rules", async () => {
+      await expect(lib(ALICE_UID, "chess-board").set({ addedAt: SERVER_TS(), admin: true })).rejects.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").set({ favorite: "yes" })).rejects.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").set({ houseRules: 12345 })).rejects.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "x".repeat(5001) })).rejects.toThrow();
+      await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "x".repeat(5000) })).resolves.not.toThrow();
+    });
+    it("another user (even a friend) cannot read or write it", async () => {
+      await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "secret" })).resolves.not.toThrow();
+      const bobOnAlice = testEnv.authenticatedContext(BOB_UID).firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-board");
+      await expect(bobOnAlice.get()).rejects.toThrow();
+      await expect(bobOnAlice.set({ houseRules: "x" })).rejects.toThrow();
+      await expect(bobOnAlice.delete()).rejects.toThrow();
     });
   });
 });

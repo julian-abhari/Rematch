@@ -37,15 +37,23 @@ service firebase.storage {
     }
 
     // ==== games ====
-    // Cover photo: readable by any signed-in user; written once by the game's creator.
+    // Cover photo: readable by any signed-in user; written ONLY by the game's creator.
+    // The creator may re-upload (create + update) so a failed or interrupted first attempt, or a
+    // retry after `coverPhotoPath` could not be saved, never leaves the game without a cover.
+    // Nobody can delete a cover (catalog integrity, same as the games doc).
+    function isGameCreator(gameId) {
+      return signedIn()
+        && firestore.exists(gamePath(gameId))
+        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid;
+    }
+    function validCover() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
     match /games/{gameId}/cover.jpg {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && firestore.exists(gamePath(gameId))
-        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid
-        && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*');
-      allow update, delete: if false;
+      allow create, update: if isGameCreator(gameId) && validCover();
+      allow delete: if false;
     }
 
     // ==== matches ====

@@ -34,32 +34,22 @@ describe("Tournament Security Rules", () => {
     bobDb = testEnv.authenticatedContext("bob").firestore();
     charlieDb = testEnv.authenticatedContext("charlie").firestore();
 
-    // Set up user documents with friend relationships
-    await aliceDb.collection("users").doc("alice").set({
-      displayName: "Alice",
-      userTag: "alice_tag",
-      userTagLower: "alice_tag",
-      friendIds: ["bob"],  // Alice is friends with Bob
-      onboardingComplete: true,
-      createdAt: new Date(),
-    });
-
-    await bobDb.collection("users").doc("bob").set({
-      displayName: "Bob",
-      userTag: "bob_raptor",
-      userTagLower: "bob_raptor",
-      friendIds: ["alice"],  // Bob is friends with Alice
-      onboardingComplete: true,
-      createdAt: new Date(),
-    });
-
-    await charlieDb.collection("users").doc("charlie").set({
-      displayName: "Charlie",
-      userTag: "charlie_trex",
-      userTagLower: "charlie_trex",
-      friendIds: [],  // Charlie has no friends
-      onboardingComplete: true,
-      createdAt: new Date(),
+    // Set up user documents with friend relationships. Seeded with rules disabled: the shipped
+    // rules (correctly) refuse to create a user doc that already has friendIds.
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adb = ctx.firestore();
+      await adb.collection("users").doc("alice").set({
+        displayName: "Alice", userTag: "alice_tag", userTagLower: "alice_tag",
+        friendIds: ["bob"], onboardingComplete: true, createdAt: new Date(),
+      });
+      await adb.collection("users").doc("bob").set({
+        displayName: "Bob", userTag: "bob_raptor", userTagLower: "bob_raptor",
+        friendIds: ["alice"], onboardingComplete: true, createdAt: new Date(),
+      });
+      await adb.collection("users").doc("charlie").set({
+        displayName: "Charlie", userTag: "charlie_trex", userTagLower: "charlie_trex",
+        friendIds: [], onboardingComplete: true, createdAt: new Date(),
+      });
     });
   });
 
@@ -247,24 +237,24 @@ describe("Tournament Security Rules", () => {
       );
     });
 
-    it("should prevent coveredGameIds from shrinking (without status revert)", async () => {
+    it("should allow coveredGameIds to shrink ongoing→ongoing (a counted match was deleted)", async () => {
       const tournamentId = "test-tournament-6";
-      
+
       await aliceDb.collection("tournaments").doc(tournamentId).set({
         participantIds: ["alice", "bob"],
         title: "Game Night",
         gameIds: ["chess", "mario-kart"],
-        coveredGameIds: ["chess", "mario-kart"],  // Both covered
+        coveredGameIds: ["chess", "mario-kart"],
         status: "ongoing",
         createdBy: "alice",
         createdAt: new Date(),
       });
 
-      await assertFails(
+      await assertSucceeds(
         aliceDb.collection("tournaments").doc(tournamentId).update({
-          coveredGameIds: ["chess"]  // Shrinking without status revert - should fail
-        }),
-        "permission-denied"
+          coveredGameIds: ["chess"],
+          status: "ongoing",
+        })
       );
     });
 
@@ -656,6 +646,166 @@ describe("Tournament Security Rules", () => {
           createdAt: new Date(),
         })
       );
+    });
+  });
+
+  // ---- fixr: tournament update rule hardening --------------------------------------------
+  describe("Tournament update rules (coverage subset, immutability, legal status moves)", () => {
+    const base = () => ({
+      participantIds: ["alice", "bob"],
+      title: "Game Night",
+      gameIds: ["chess", "mario-kart", "catan"],
+      coveredGameIds: ["chess", "mario-kart"],
+      status: "ongoing",
+      round: 1,
+      history: [],
+      createdBy: "alice",
+      createdAt: new Date(),
+    });
+    const seed = async (id, over = {}) => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().collection("tournaments").doc(id).set({ ...base(), ...over });
+      });
+    };
+    const ref = (db, id) => db.collection("tournaments").doc(id);
+
+    // --- shrink (review_tourn_v2 Blocker 2) ---
+    it("ongoing→ongoing shrink by the OTHER participant (friend's match deleted) is allowed", async () => {
+      await seed("s1");
+      await assertSucceeds(ref(bobDb, "s1").update({ coveredGameIds: ["chess"] }));
+    });
+    it("ongoing→ongoing shrink to empty is allowed", async () => {
+      await seed("s2");
+      await assertSucceeds(ref(aliceDb, "s2").update({ coveredGameIds: [] }));
+    });
+    it("shrink while still UPCOMING is denied", async () => {
+      await seed("s3", { status: "upcoming" });
+      await assertFails(ref(aliceDb, "s3").update({ coveredGameIds: ["chess"] }), "permission-denied");
+    });
+    it("shrink while moving ongoing→completed is denied", async () => {
+      await seed("s4");
+      await assertFails(
+        ref(aliceDb, "s4").update({ coveredGameIds: ["chess"], status: "completed" }),
+        "permission-denied"
+      );
+    });
+    it("a stranger and a friend-non-participant still cannot shrink", async () => {
+      await seed("s5");
+      await assertFails(ref(charlieDb, "s5").update({ coveredGameIds: ["chess"] }), "permission-denied");
+    });
+
+    // --- subset ---
+    it("coveredGameIds must stay a subset of gameIds (add unknown game denied)", async () => {
+      await seed("c1");
+      await assertFails(
+        ref(aliceDb, "c1").update({ coveredGameIds: ["chess", "mario-kart", "not-in-tournament"] }),
+        "permission-denied"
+      );
+    });
+    it("coveredGameIds may grow to cover a listed game", async () => {
+      await seed("c2");
+      await assertSucceeds(ref(aliceDb, "c2").update({ coveredGameIds: ["chess", "mario-kart", "catan"] }));
+    });
+
+    // --- immutability ---
+    it("participantIds cannot be changed, extended or deleted", async () => {
+      await seed("i1");
+      await assertFails(ref(aliceDb, "i1").update({ participantIds: ["alice", "bob", "charlie"] }), "permission-denied");
+      await assertFails(ref(aliceDb, "i1").update({ participantIds: ["alice"] }), "permission-denied");
+      const { FieldValue } = require("firebase/compat/app").default.firestore;
+      await assertFails(ref(aliceDb, "i1").update({ participantIds: FieldValue.delete() }), "permission-denied");
+    });
+    it("createdBy cannot be changed (bob cannot take over alice's tournament)", async () => {
+      await seed("i2");
+      await assertFails(ref(bobDb, "i2").update({ createdBy: "bob" }), "permission-denied");
+    });
+    it("gameIds cannot change once ongoing, even by deleting the field", async () => {
+      await seed("i3");
+      await assertFails(ref(aliceDb, "i3").update({ gameIds: ["chess", "mario-kart"] }), "permission-denied");
+      await assertFails(ref(aliceDb, "i3").update({ gameIds: ["chess", "mario-kart", "catan", "extra"] }), "permission-denied");
+    });
+    it("gameIds may still change while upcoming (but coverage must stay a subset)", async () => {
+      await seed("i4", { status: "upcoming", coveredGameIds: [] });
+      await assertSucceeds(ref(aliceDb, "i4").update({ gameIds: ["chess", "catan"] }));
+    });
+
+    // --- status transitions ---
+    it("upcoming→ongoing, ongoing→completed, completed→ongoing are legal", async () => {
+      await seed("t1", { status: "upcoming", coveredGameIds: [] });
+      await assertSucceeds(ref(aliceDb, "t1").update({ status: "ongoing" }));
+      await assertSucceeds(ref(aliceDb, "t1").update({
+        status: "completed", coveredGameIds: ["chess", "mario-kart", "catan"],
+        history: [{ round: 1, completedAt: new Date(), winnerUids: ["alice"] }],
+      }));
+      await assertSucceeds(ref(aliceDb, "t1").update({
+        status: "ongoing", coveredGameIds: ["chess", "mario-kart"], history: [],
+      }));
+    });
+    it("completed→ongoing revert shrinking coverage AND history is allowed", async () => {
+      await seed("t2", {
+        status: "completed", coveredGameIds: ["chess", "mario-kart", "catan"],
+        history: [{ round: 1, completedAt: new Date(), winnerUids: ["alice"] }],
+      });
+      await assertSucceeds(ref(bobDb, "t2").update({
+        status: "ongoing", coveredGameIds: ["chess", "mario-kart"], history: [],
+      }));
+    });
+    it("completed→upcoming and ongoing→upcoming are denied; unknown status denied", async () => {
+      await seed("t3", { status: "completed", coveredGameIds: ["chess", "mario-kart", "catan"] });
+      await assertFails(ref(aliceDb, "t3").update({ status: "upcoming" }), "permission-denied");
+      await seed("t4");
+      await assertFails(ref(aliceDb, "t4").update({ status: "upcoming" }), "permission-denied");
+      await assertFails(ref(aliceDb, "t4").update({ status: "archived" }), "permission-denied");
+    });
+    it("completed→completed with a shrunk coverage is denied (must revert to ongoing)", async () => {
+      await seed("t5", { status: "completed", coveredGameIds: ["chess", "mario-kart", "catan"] });
+      await assertFails(ref(aliceDb, "t5").update({ coveredGameIds: ["chess"] }), "permission-denied");
+    });
+    it("history cannot shrink ongoing→ongoing", async () => {
+      await seed("t6", { history: [{ round: 1, completedAt: new Date(), winnerUids: ["alice"] }], round: 2 });
+      await assertFails(ref(aliceDb, "t6").update({ history: [] }), "permission-denied");
+    });
+
+    // --- re-arm of the next round (review_tourn_v2 item 10) ---
+    it("round N completes and the next round (_r2) is created by the completing participant", async () => {
+      await seed("r1", {
+        recurrence: "weekly", status: "ongoing", coveredGameIds: ["chess", "mario-kart"],
+      });
+      // Bob (not the creator) completes round 1 and creates round 2 in the same batch.
+      const batch = bobDb.batch();
+      batch.update(ref(bobDb, "r1"), {
+        status: "completed", coveredGameIds: ["chess", "mario-kart", "catan"],
+        history: [{ round: 1, completedAt: new Date(), winnerUids: ["bob"] }],
+      });
+      batch.set(ref(bobDb, "r1_r2"), {
+        ...base(), status: "upcoming", coveredGameIds: [], round: 2, recurrence: "weekly",
+        history: [{ round: 1, completedAt: new Date(), winnerUids: ["bob"] }],
+      });
+      await assertSucceeds(batch.commit());
+    });
+    it("re-writing an existing, still-upcoming _r2 with the same fresh state is allowed (idempotent re-arm)", async () => {
+      await seed("r2_r2", { status: "upcoming", coveredGameIds: [], round: 2, recurrence: "weekly" });
+      await assertSucceeds(ref(aliceDb, "r2_r2").set({
+        ...base(), status: "upcoming", coveredGameIds: [], round: 2, recurrence: "weekly",
+      }));
+    });
+    it("overwriting an in-progress _r2 with a fresh upcoming doc is DENIED (client must skip the write when _r2 exists)", async () => {
+      await seed("r3_r2", { status: "ongoing", coveredGameIds: ["chess"], round: 2, recurrence: "weekly" });
+      await assertFails(ref(aliceDb, "r3_r2").set({
+        ...base(), status: "upcoming", coveredGameIds: [], round: 2, recurrence: "weekly",
+      }), "permission-denied");
+      // and the progress is untouched
+      let snap;
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        snap = (await ctx.firestore().collection("tournaments").doc("r3_r2").get()).data();
+      });
+      expect(snap.coveredGameIds).toEqual(["chess"]);
+    });
+    it("the next round cannot be created with a non-friend as a participant", async () => {
+      await seed("r4", { recurrence: "weekly" });
+      await assertFails(ref(aliceDb, "r4_r2").set({
+        ...base(), participantIds: ["alice", "bob", "charlie"], status: "upcoming", coveredGameIds: [], round: 2,
+      }), "permission-denied");
     });
   });
 });

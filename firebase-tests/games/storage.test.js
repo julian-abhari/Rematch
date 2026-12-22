@@ -65,9 +65,19 @@ test("game cover: any signed-in user reads; cannot overwrite or delete; missing 
   await expect(put("alice", "games/nogame/cover.jpg")).rejects.toBeDefined();
 });
 
-// SKIPPED: the Storage emulator lets a second upload to an existing path through (rules say
-// `allow update, delete: if false`). Verify against real Firebase / a staging bucket before launch.
-test.skip("game cover cannot be overwritten", async () => {
+// Cover re-upload: the creator may overwrite (retry after a failed setCoverPath); nobody else can.
+test("game cover: creator can re-upload; others cannot overwrite; nobody can delete", async () => {
   await put("alice", "games/g1/cover.jpg");
-  await expect(put("alice", "games/g1/cover.jpg")).rejects.toBeDefined();
+  await put("alice", "games/g1/cover.jpg");
+  await expect(put("bob", "games/g1/cover.jpg")).rejects.toBeDefined();
+  await expect(env.authenticatedContext("bob").storage().ref("games/g1/cover.jpg").delete()).rejects.toBeDefined();
+  await expect(env.authenticatedContext("alice").storage().ref("games/g1/cover.jpg").delete()).rejects.toBeDefined();
+});
+test("game cover: non-image and >10MB covers denied, even for the creator", async () => {
+  await expect(putType("alice", "games/g1/cover.jpg", "application/pdf")).rejects.toBeDefined();
+  await expect(putType("alice", "games/g1/cover.jpg", "image/jpeg", Buffer.alloc(11 * 1024 * 1024))).rejects.toBeDefined();
+  await putType("alice", "games/g1/cover.jpg", "image/jpeg", Buffer.alloc(1024 * 1024));
+}, 30000);
+test("game cover: only games/{id}/cover.jpg is writable under games/", async () => {
+  await expect(put("alice", "games/g1/other.jpg")).rejects.toBeDefined();
 });
