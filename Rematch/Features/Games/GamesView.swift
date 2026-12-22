@@ -142,9 +142,22 @@ struct GamesView: View {
             }
             .task {
                 await loadMyGames()
+                #if DEBUG
+                applyDebugLaunchArguments()
+                #endif
             }
         }
     }
+
+    #if DEBUG
+    /// Simulator walkthrough helpers: `-debugOpenGame`, `-debugAddGame`, `-debugSearch <text>`.
+    private func applyDebugLaunchArguments() {
+        let args = CommandLine.arguments
+        if args.contains("-debugOpenGame") { selectedGame = myGames.first?.game }
+        if args.contains("-debugAddGame") { showingAddGame = true }
+        if let i = args.firstIndex(of: "-debugSearch"), i + 1 < args.count { searchText = args[i + 1] }
+    }
+    #endif
     
     private func addToLibrary(game: Game) {
         Task {

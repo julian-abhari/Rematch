@@ -2,168 +2,141 @@
 //  ImagePipeline.swift
 //  Rematch
 //
-//  Shared image pipeline with in-memory cache, disk cache, and downsampling
+//  Shared image pipeline: in-memory cache + disk cache + in-flight de-duplication.
+//  Images are downsampled with ImageIO (never decoded at full size) off the main thread.
+//  Bytes come from the injected StorageService, so views never touch Firebase directly and
+//  in-memory/preview mode works.
 //
 
 import Foundation
+import ImageIO
 import UIKit
-import FirebaseStorage
+import UniformTypeIdentifiers
 
-/// Image pipeline with caching and downsampling
-final class ImagePipeline {
-    static let shared = ImagePipeline()
-    
-    private let memoryCache: NSCache<NSString, UIImage>
-    private let diskCacheURL: URL
-    private let imageQueue = DispatchQueue(label: "com.rematch.imagepipeline", qos: .userInitiated)
-    private var inFlightTasks: [String: Task<UIImage, Error>] = [:]
-    
-    private init() {
-        memoryCache = NSCache<NSString, UIImage>()
-        memoryCache.countLimit = 100
-        memoryCache.totalCostLimit = 50 * 1024 * 1024 // 50MB
-        
-        let cachesURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        diskCacheURL = cachesURL.appendingPathComponent("ImagePipeline", isDirectory: true)
-        
-        // Create disk cache directory
-        try? FileManager.default.createDirectory(at: diskCacheURL, withIntermediateDirectories: true)
+/// ImageIO helpers (no UIKit decode of the full-size bitmap).
+enum ImageDownsampler {
+    /// Downsampled UIImage whose longest side is at most `maxPixel` pixels. EXIF orientation applied.
+    static func image(from data: Data, maxPixel: CGFloat) -> UIImage? {
+        let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else { return nil }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
-    
-    /// Download and cache image from storage path
-    func loadImage(from path: String, size: CGSize? = nil) async throws -> UIImage {
-        let cacheKey = "\(path)_\(size.map { "\($0.width)x\($0.height)" } ?? "full")" as NSString
-        
-        // Check memory cache first
-        if let cached = memoryCache.object(forKey: cacheKey) {
-            return cached
-        }
-        
-        // Check for in-flight task
-        if let task = inFlightTasks[cacheKey as String] {
-            return try await task.value
-        }
-        
-        // Create new download task
-        let task = Task<UIImage, Error> { [self] in
-            try await downloadAndProcessImage(path: path, size: size, cacheKey: cacheKey as String)
-        }
-        
-        inFlightTasks[cacheKey as String] = task
-        
-        defer {
-            inFlightTasks.removeValue(forKey: cacheKey as String)
-        }
-        
-        do {
-            let image = try await task.value
-            return image
-        } catch {
-            throw error
-        }
-    }
-    
-    private func downloadAndProcessImage(path: String, size: CGSize?, cacheKey: String) async throws -> UIImage {
-        // Check disk cache first
-        if let cached = loadFromDisk(cacheKey: cacheKey) {
-            memoryCache.setObject(cached, forKey: cacheKey as NSString)
-            return cached
-        }
-        
-        // Download from Firebase Storage
-        let storageRef = Storage.storage().reference().child(path)
-        
-        // Get download URL for efficient streaming
-        let downloadURL = try await storageRef.downloadURL()
-        
-        // Download image data
-        let (data, _) = try await URLSession.shared.data(from: downloadURL)
-        
-        // Process image (downsample if size specified)
-        let processedImage = try processImageData(data, targetSize: size)
-        
-        // Cache in memory and disk
-        memoryCache.setObject(processedImage, forKey: cacheKey as NSString)
-        saveToDisk(image: processedImage, cacheKey: cacheKey)
-        
-        return processedImage
-    }
-    
-    private func processImageData(_ data: Data, targetSize: CGSize?) throws -> UIImage {
-        guard let sourceImage = UIImage(data: data) else {
-            throw ImagePipelineError.invalidImageData
-        }
-        
-        guard let targetSize = targetSize else {
-            return sourceImage
-        }
-        
-        // Downsample using CGImageSource for efficiency
-        return downsampleImage(sourceImage, targetSize: targetSize)
-    }
-    
-    private func downsampleImage(_ image: UIImage, targetSize: CGSize) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0 // Use scale of 1 for cache (pixel dimensions)
-        
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        
-        return renderer.image { context in
-            image.draw(in: CGRect(origin: .zero, size: targetSize))
-        }
-    }
-    
-    private func loadFromDisk(cacheKey: String) -> UIImage? {
-        let fileURL = diskCacheURL.appendingPathComponent(cacheKey)
-        
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return nil
-        }
-        
-        guard let data = FileManager.default.contents(atPath: fileURL.path),
-              let image = UIImage(data: data) else {
-            return nil
-        }
-        
-        return image
-    }
-    
-    private func saveToDisk(image: UIImage, cacheKey: String) {
-        imageQueue.async { [self] in
-            guard let data = image.jpegData(compressionQuality: 0.8) else {
-                return
-            }
-            
-            let fileURL = diskCacheURL.appendingPathComponent(cacheKey)
-            
-            // Ignore errors - disk cache is optional
-            try? data.write(to: fileURL)
-        }
-    }
-    
-    /// Prefetch image (non-blocking, caches for later use)
-    func prefetchImage(from path: String, size: CGSize? = nil) {
-        Task {
-            _ = try? await loadImage(from: path, size: size)
-        }
-    }
-    
-    /// Clear memory cache
-    func clearMemoryCache() {
-        memoryCache.removeAllObjects()
-    }
-    
-    /// Clear disk cache
-    func clearDiskCache() {
-        try? FileManager.default.removeItem(at: diskCacheURL)
-        try? FileManager.default.createDirectory(at: diskCacheURL, withIntermediateDirectories: true)
+
+    /// Re-encodes as JPEG at a bounded size. Metadata (EXIF/GPS) is not copied.
+    static func jpegData(from data: Data, maxPixel: Int, quality: CGFloat) -> Data? {
+        guard let image = image(from: data, maxPixel: CGFloat(maxPixel)) else { return nil }
+        return image.jpegData(compressionQuality: quality)
     }
 }
 
 enum ImagePipelineError: LocalizedError {
+    case notConfigured
     case invalidImageData
-    
+
     var errorDescription: String? {
-        "Invalid image data"
+        switch self {
+        case .notConfigured: "Image loading is not ready yet"
+        case .invalidImageData: "Invalid image data"
+        }
+    }
+}
+
+final class ImagePipeline: @unchecked Sendable {
+    static let shared = ImagePipeline()
+
+    private let memoryCache = NSCache<NSString, UIImage>()
+    private let diskCacheURL: URL
+    private let lock = NSLock()
+    private var storage: StorageService?
+    private var inFlight: [String: Task<UIImage, Error>] = [:]
+
+    private init() {
+        memoryCache.countLimit = 150
+        memoryCache.totalCostLimit = 64 * 1024 * 1024
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        diskCacheURL = caches.appendingPathComponent("ImagePipeline", isDirectory: true)
+        try? FileManager.default.createDirectory(at: diskCacheURL, withIntermediateDirectories: true)
+    }
+
+    /// Set once by `AppEnvironment` so the pipeline reads bytes through the app's StorageService.
+    func configure(storage: StorageService) {
+        lock.lock(); defer { lock.unlock() }
+        self.storage = storage
+    }
+
+    /// Cached image whose longest side is at most `maxPixel` pixels.
+    func image(path: String, maxPixel: CGFloat = 800) async throws -> UIImage {
+        let key = "\(path)#\(Int(maxPixel))"
+        if let hit = memoryCache.object(forKey: key as NSString) { return hit }
+
+        lock.lock()
+        let existing = inFlight[key]
+        let service = storage
+        lock.unlock()
+        if let existing { return try await existing.value }
+
+        guard let service else { throw ImagePipelineError.notConfigured }
+        let task = Task<UIImage, Error> { [self] in
+            if let disk = loadFromDisk(key: key) {
+                memoryCache.setObject(disk, forKey: key as NSString, cost: Self.cost(disk))
+                return disk
+            }
+            let data = try await service.downloadData(path: path)
+            try Task.checkCancellation()
+            guard let image = ImageDownsampler.image(from: data, maxPixel: maxPixel) else {
+                throw ImagePipelineError.invalidImageData
+            }
+            memoryCache.setObject(image, forKey: key as NSString, cost: Self.cost(image))
+            saveToDisk(image, key: key)
+            return image
+        }
+        lock.lock(); inFlight[key] = task; lock.unlock()
+        defer { lock.lock(); inFlight[key] = nil; lock.unlock() }
+        return try await task.value
+    }
+
+    /// Compatibility shim for callers that think in points.
+    func loadImage(from path: String, size: CGSize? = nil) async throws -> UIImage {
+        let side = size.map { max($0.width, $0.height) } ?? 2048
+        return try await image(path: path, maxPixel: side)
+    }
+
+    func prefetchImage(from path: String, size: CGSize? = nil) {
+        Task(priority: .utility) { _ = try? await loadImage(from: path, size: size) }
+    }
+
+    func clearMemoryCache() { memoryCache.removeAllObjects() }
+
+    func clearDiskCache() {
+        try? FileManager.default.removeItem(at: diskCacheURL)
+        try? FileManager.default.createDirectory(at: diskCacheURL, withIntermediateDirectories: true)
+    }
+
+    // MARK: - Disk cache
+
+    private static func cost(_ image: UIImage) -> Int {
+        Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+    }
+
+    private func fileURL(_ key: String) -> URL {
+        let safe = key.map { $0.isLetter || $0.isNumber || $0 == "." ? String($0) : "_" }.joined()
+        return diskCacheURL.appendingPathComponent(safe + ".jpg")
+    }
+
+    private func loadFromDisk(key: String) -> UIImage? {
+        guard let data = try? Data(contentsOf: fileURL(key), options: .mappedIfSafe) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private func saveToDisk(_ image: UIImage, key: String) {
+        guard let data = image.jpegData(compressionQuality: 0.85) else { return }
+        try? data.write(to: fileURL(key), options: .atomic)
     }
 }

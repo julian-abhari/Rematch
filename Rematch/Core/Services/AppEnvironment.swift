@@ -46,5 +46,7 @@ final class AppEnvironment: ObservableObject {
             self.tournamentRepository = FirestoreTournamentRepository()
             self.storageService = FirebaseStorageService()
         }
+        // Views load images through the shared pipeline, which reads bytes via this StorageService.
+        ImagePipeline.shared.configure(storage: storageService)
     }
 }

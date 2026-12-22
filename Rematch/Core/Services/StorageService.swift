@@ -10,60 +10,77 @@ import FirebaseStorage
 import UIKit
 import AVFoundation
 
-/// Pending media awaiting upload (from PhotosPicker or camera)
-struct PendingMedia: Identifiable {
-    let id = UUID()
-    var url: URL
-    var type: MediaType
-    var thumbnail: UIImage?
-    
-    enum MediaType {
-        case photo
-        case video
-    }
-}
+/// Upload progress callback type (may be called from any thread)
+typealias UploadProgressHandler = @Sendable (Double) -> Void
 
-/// Upload progress callback type
-typealias UploadProgressHandler = (Double) -> Void
-
-/// Storage service protocol for media operations
+/// Storage service protocol for media operations. All paths are Storage PATHS (never download URLs).
 protocol StorageService {
-    /// Upload a photo (downscaled to ~2048px, JPEG 0.8 quality)
+    /// Upload a photo (downsampled to ~2048px, JPEG 0.8, EXIF/GPS stripped)
     func uploadPhoto(data: Data, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String
-    
-    /// Upload a video (capped at 60s, exported as 720p)
+
+    /// Upload a video (capped at 60s, exported as 720p). Returns the Storage path.
     func uploadVideo(url: URL, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String
-    
-    /// Generate thumbnail for video
+
+    /// Generate a JPEG thumbnail for a video
     func generateVideoThumbnail(url: URL) async throws -> Data
-    
+
     /// Upload game cover photo
     func uploadGameCover(image: UIImage, gameId: String) async throws -> String
-    
-    /// Upload match media (photo or video)
-    func uploadMatchMedia(url: URL, matchId: String) async throws -> (path: String, thumbPath: String?)
-    
-    /// Download image from storage
-    func downloadImage(path: String) async throws -> UIImage
-    
+
+    /// Upload match media (photo or video). Cancelling the calling Task cancels the upload.
+    func uploadMatchMedia(url: URL, matchId: String, progress: UploadProgressHandler?) async throws -> (path: String, thumbPath: String?)
+
+    /// Download raw bytes for a Storage path
+    func downloadData(path: String) async throws -> Data
+
+    /// Download a Storage path to a temp file (videos, sharing). The caller deletes it.
+    func downloadFile(path: String) async throws -> URL
+
     /// Delete media from storage
     func deleteMedia(path: String) async throws
 }
 
-/// Storage destination types
+extension StorageService {
+    func uploadMatchMedia(url: URL, matchId: String) async throws -> (path: String, thumbPath: String?) {
+        try await uploadMatchMedia(url: url, matchId: matchId, progress: nil)
+    }
+
+    func downloadImage(path: String) async throws -> UIImage {
+        let data = try await downloadData(path: path)
+        guard let image = UIImage(data: data) else { throw StorageError.invalidImageData }
+        return image
+    }
+
+    func downloadFile(path: String) async throws -> URL {
+        let data = try await downloadData(path: path)
+        let ext = (path as NSString).pathExtension
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext.isEmpty ? "dat" : ext)
+        try data.write(to: url)
+        return url
+    }
+
+    /// True for paths of video files.
+    static func isVideoPath(_ path: String) -> Bool { path.lowercased().hasSuffix(".mp4") }
+}
+
+/// Storage destination types. `fileId` is fixed at creation so `path` is stable.
 enum StorageDestination {
     case gameCover(gameId: String)
-    case matchMedia(matchId: String, mediaType: MediaType)
-    
+    case matchMedia(matchId: String, mediaType: MediaType, fileId: String = UUID().uuidString.lowercased())
+
     var path: String {
         switch self {
         case .gameCover(let gameId):
             return "games/\(gameId)/cover.jpg"
-        case .matchMedia(let matchId, _):
-            let mediaId = UUID().uuidString.lowercased()
-            return "matches/\(matchId)/\(mediaId)"
+        case .matchMedia(let matchId, let mediaType, let fileId):
+            return "matches/\(matchId)/\(fileId).\(mediaType.rawValue)"
         }
     }
+
+    /// Thumbnail path for a video destination
+    var thumbPath: String { path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg") }
 }
 
 /// Media type for storage
@@ -72,236 +89,215 @@ enum MediaType: String {
     case video = "mp4"
 }
 
+/// Holds a Firebase upload task so Swift concurrency cancellation can reach it.
+private final class UploadTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: FirebaseStorage.StorageUploadTask?
+    private var cancelled = false
+
+    func set(_ task: FirebaseStorage.StorageUploadTask) {
+        lock.lock(); defer { lock.unlock() }
+        self.task = task
+        if cancelled { task.cancel() }
+    }
+
+    func cancel() {
+        lock.lock(); defer { lock.unlock() }
+        cancelled = true
+        task?.cancel()
+    }
+}
+
 /// Firebase Storage implementation
 final class FirebaseStorageService: StorageService {
-    private let storage = Storage.storage()
-    
+    // Lazily resolved so nothing touches Firebase before FirebaseApp.configure()
+    private var storage: Storage { Storage.storage() }
+
+    // MARK: - Upload plumbing
+
+    private func perform(
+        progress: UploadProgressHandler?,
+        start: (@escaping (StorageMetadata?, Error?) -> Void) -> FirebaseStorage.StorageUploadTask
+    ) async throws {
+        let box = UploadTaskBox()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let task = start { _, error in
+                    if let error {
+                        if (error as NSError).code == StorageErrorCode.cancelled.rawValue {
+                            continuation.resume(throwing: CancellationError())
+                        } else {
+                            continuation.resume(throwing: StorageError.uploadFailed(error))
+                        }
+                    } else {
+                        continuation.resume()
+                    }
+                }
+                box.set(task)
+                if let progress {
+                    task.observe(.progress) { snapshot in
+                        let total = max(snapshot.progress?.totalUnitCount ?? 1, 1)
+                        progress(Double(snapshot.progress?.completedUnitCount ?? 0) / Double(total))
+                    }
+                }
+            }
+        } onCancel: {
+            box.cancel()
+        }
+    }
+
     // MARK: - Photo Upload
-    
+
     func uploadPhoto(data: Data, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String {
-        // Downscale to ~2048px max dimension
-        guard let image = UIImage(data: data) else {
+        // ImageIO downsample + re-encode (drops EXIF/GPS); never decodes the full-size bitmap
+        guard let jpeg = ImageDownsampler.jpegData(from: data, maxPixel: 2048, quality: 0.8) else {
             throw StorageError.invalidImageData
         }
-        
-        let downscaledData = try downscaleImage(image: image, maxSize: 2048, quality: 0.8)
-        
         let ref = storage.reference().child(destination.path)
-        
-        // B5 fix: Set explicit contentType BEFORE upload
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            let uploadTask = ref.putData(downscaledData, metadata: metadata) { metadata, error in
-                if let error = error {
-                    continuation.resume(throwing: StorageError.uploadFailed(error))
-                    return
-                }
-                
-                // B6 fix: Return Storage PATH, not download URL
-                continuation.resume(returning: ref.fullPath)
-            }
-            
-            // Add progress tracking if handler provided
-            if let progressHandler = progress {
-                uploadTask.observe(.progress) { snapshot in
-                    let progressValue = Double(snapshot.progress?.completedUnitCount ?? 0) /
-                                       Double(snapshot.progress?.totalUnitCount ?? 1)
-                    progressHandler(progressValue)
-                }
-            }
+        try await perform(progress: progress) { completion in
+            ref.putData(jpeg, metadata: metadata, completion: completion)
         }
+        return ref.fullPath
     }
-    
+
     // MARK: - Video Upload
-    
+
     func uploadVideo(url: URL, destination: StorageDestination, progress: UploadProgressHandler?) async throws -> String {
-        // B7 fix: Export video at 720p, cap at 60s
-        let exportUrl = try await exportVideo(url: url, preset: AVAssetExportPreset1280x720, size: CGSize(width: 1280, height: 720))
-        
-        // B7 fix: Use putFile for streaming upload instead of loading all data into memory
-        let ref = storage.reference().child(destination.path + ".mp4")
-        
-        // B5 fix: Set explicit contentType BEFORE upload
+        let exportUrl = try await exportVideo(url: url)
+        defer { try? FileManager.default.removeItem(at: exportUrl) }
+        try Task.checkCancellation()
+
+        let ref = storage.reference().child(destination.path)
         let metadata = StorageMetadata()
         metadata.contentType = "video/mp4"
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            let uploadTask = ref.putFile(from: exportUrl, metadata: metadata) { metadata, error in
-                if let error = error {
-                    continuation.resume(throwing: StorageError.uploadFailed(error))
-                    return
-                }
-                
-                // B6 fix: Return Storage PATH, not download URL
-                continuation.resume(returning: ref.fullPath)
-            }
-            
-            if let progressHandler = progress {
-                uploadTask.observe(.progress) { snapshot in
-                    let progressValue = Double(snapshot.progress?.completedUnitCount ?? 0) /
-                                       Double(snapshot.progress?.totalUnitCount ?? 1)
-                    progressHandler(progressValue)
-                }
-            }
+        try await perform(progress: progress) { completion in
+            ref.putFile(from: exportUrl, metadata: metadata, completion: completion)
         }
+        return ref.fullPath
     }
-    
+
     func generateVideoThumbnail(url: URL) async throws -> Data {
-        let asset = AVAsset(url: url)
-        let imageGenerator = AVAssetImageGenerator(asset: asset)
-        imageGenerator.appliesPreferredTrackTransform = true
-        
-        let time = CMTime(seconds: 1, preferredTimescale: 60)
-        
-        do {
-            let result = try await imageGenerator.image(at: time)
-            let uiImage = UIImage(cgImage: result.image)
-            guard let thumbnailData = uiImage.jpegData(compressionQuality: 0.7) else {
-                throw StorageError.thumbnailGenerationFailed(nil)
-            }
-            return thumbnailData
-        } catch {
-            throw StorageError.thumbnailGenerationFailed(error)
-        }
+        try await VideoThumbnail.jpegData(for: url)
     }
-    
+
     // MARK: - Game Cover Upload
-    
+
     func uploadGameCover(image: UIImage, gameId: String) async throws -> String {
-        let destination = StorageDestination.gameCover(gameId: gameId)
-        
-        guard let data = image.jpegData(compressionQuality: 0.8) else {
-            throw StorageError.invalidImageData
-        }
-        
-        return try await uploadPhoto(data: data, destination: destination, progress: nil)
+        guard let data = image.jpegData(compressionQuality: 0.9) else { throw StorageError.invalidImageData }
+        return try await uploadPhoto(data: data, destination: .gameCover(gameId: gameId), progress: nil)
     }
-    
+
     // MARK: - Match Media Upload
-    
-    func uploadMatchMedia(url: URL, matchId: String) async throws -> (path: String, thumbPath: String?) {
-        let fileExtension = url.pathExtension.lowercased()
-        let mediaType: MediaType = (fileExtension == "mp4" || fileExtension == "mov" || fileExtension == "m4v") ? .video : .photo
-        
-        let destination = StorageDestination.matchMedia(matchId: matchId, mediaType: mediaType)
-        
-        if mediaType == .video {
-            let path = try await uploadVideo(url: url, destination: destination, progress: nil)
-            // B5 fix: Generate thumbnail and upload to correct path (base path + "_thumb.jpg")
-            let thumbData = try await generateVideoThumbnail(url: url)
-            // B6 fix: Build thumb path from the returned storage path, not from a download URL
-            let thumbPath = path.replacingOccurrences(of: ".mp4", with: "_thumb.jpg")
-            let thumbRef = storage.reference().child(thumbPath)
-            
-            // B5 fix: Set explicit contentType for thumbnail
-            let thumbMetadata = StorageMetadata()
-            thumbMetadata.contentType = "image/jpeg"
-            
-            try await thumbRef.putData(thumbData, metadata: thumbMetadata)
+
+    func uploadMatchMedia(url: URL, matchId: String, progress: UploadProgressHandler?) async throws -> (path: String, thumbPath: String?) {
+        let ext = url.pathExtension.lowercased()
+        let isVideo = ["mp4", "mov", "m4v"].contains(ext)
+
+        if isVideo {
+            let destination = StorageDestination.matchMedia(matchId: matchId, mediaType: .video)
+            // Thumbnail first (small) so a video never lands without one; reserve 5% of progress for it.
+            let thumbData = try? await generateVideoThumbnail(url: url)
+            let path = try await uploadVideo(url: url, destination: destination, progress: progress.map { p in { p(0.05 + $0 * 0.95) } })
+            var thumbPath: String?
+            if let thumbData {
+                let tp = destination.thumbPath
+                let meta = StorageMetadata()
+                meta.contentType = "image/jpeg"
+                let ref = storage.reference().child(tp)
+                try await perform(progress: nil) { ref.putData(thumbData, metadata: meta, completion: $0) }
+                thumbPath = tp
+            }
             return (path, thumbPath)
         } else {
-            let data = try Data(contentsOf: url)
-            let path = try await uploadPhoto(data: data, destination: destination, progress: nil)
+            // Read file bytes off the main thread (we are in a nonisolated async context)
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let path = try await uploadPhoto(data: data, destination: .matchMedia(matchId: matchId, mediaType: .photo), progress: progress)
             return (path, nil)
         }
     }
-    
+
     // MARK: - Download
-    
-    func downloadImage(path: String) async throws -> UIImage {
-        let ref = storage.reference().child(path)
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            ref.getData(maxSize: 10 * 1024 * 1024) { data, error in
-                if let error = error {
-                    continuation.resume(throwing: StorageError.downloadFailed(error))
-                    return
-                }
-                
-                guard let imageData = data, let image = UIImage(data: imageData) else {
-                    continuation.resume(throwing: StorageError.invalidImageData)
-                    return
-                }
-                
-                continuation.resume(returning: image)
-            }
+
+    func downloadData(path: String) async throws -> Data {
+        do {
+            return try await storage.reference().child(path).data(maxSize: 120 * 1024 * 1024)
+        } catch {
+            throw StorageError.downloadFailed(error)
         }
     }
-    
-    // MARK: - Delete
-    
+
+    func downloadFile(path: String) async throws -> URL {
+        let ext = (path as NSString).pathExtension
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext.isEmpty ? "dat" : ext)
+        do {
+            _ = try await storage.reference().child(path).writeAsync(toFile: url)
+            return url
+        } catch {
+            throw StorageError.downloadFailed(error)
+        }
+    }
+
     func deleteMedia(path: String) async throws {
-        let ref = storage.reference().child(path)
-        try await ref.delete()
+        try await storage.reference().child(path).delete()
     }
-    
-    // MARK: - Private Helpers
-    
-    private func downscaleImage(image: UIImage, maxSize: Int, quality: CGFloat) throws -> Data {
-        let scale = image.size.width > image.size.height ? image.size.width / CGFloat(maxSize) : image.size.height / CGFloat(maxSize)
-        
-        guard scale < 1.0 else {
-            if let data = image.jpegData(compressionQuality: quality) {
-                return data
-            } else {
-                throw StorageError.imageProcessingFailed
-            }
-        }
-        
-        let newSize = CGSize(
-            width: image.size.width / scale,
-            height: image.size.height / scale
-        )
-        
-        UIGraphicsBeginImageContextWithOptions(newSize, false, 0.0)
-        image.draw(in: CGRect(origin: .zero, size: newSize))
-        
-        guard let resizedImage = UIGraphicsGetImageFromCurrentImageContext(),
-              let data = resizedImage.jpegData(compressionQuality: quality) else {
-            UIGraphicsEndImageContext()
-            throw StorageError.imageProcessingFailed
-        }
-        
-        UIGraphicsEndImageContext()
-        return data
-    }
-    
-    private func exportVideo(url: URL, preset: String, size: CGSize) async throws -> URL {
-        let asset = AVAsset(url: url)
-        
-        // B7 fix: Load duration asynchronously (non-blocking) and cap at 60s
+
+    // MARK: - Video export
+
+    private func exportVideo(url: URL) async throws -> URL {
+        let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
-        let cappedDuration = CMTime(seconds: min(duration.seconds, 60), preferredTimescale: duration.timescale)
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            // B7 fix: Use valid preset name (com.apple.quicktime-export is NOT valid)
-            let exportSession = AVAssetExportSession(asset: asset, presetName: preset)
-            
-            // Configure export settings
-            exportSession?.outputFileType = .mp4
-            exportSession?.shouldOptimizeForNetworkUse = true
-            
-            // B7 fix: Set time range to cap at 60 seconds
-            exportSession?.timeRange = CMTimeRange(start: .zero, duration: cappedDuration)
-            
-            let outputUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
-            exportSession?.outputURL = outputUrl
-            
-            exportSession?.exportAsynchronously {
-                switch exportSession?.status {
-                case .completed:
-                    // B7 fix: Clean up temp file after use (defer will handle this)
-                    continuation.resume(returning: outputUrl)
-                case .failed:
-                    continuation.resume(throwing: StorageError.videoExportFailed(exportSession?.error))
-                case .cancelled:
-                    continuation.resume(throwing: StorageError.videoExportCancelled)
-                default:
-                    continuation.resume(throwing: StorageError.unknown)
-                }
+        let capped = CMTime(seconds: min(duration.seconds, 60), preferredTimescale: 600)
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else {
+            throw StorageError.videoExportFailed(nil)
+        }
+        let outputUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        session.outputURL = outputUrl
+        session.outputFileType = .mp4
+        session.shouldOptimizeForNetworkUse = true
+        session.timeRange = CMTimeRange(start: .zero, duration: capped)
+        session.metadataItemFilter = .forSharing()
+
+        nonisolated(unsafe) let unsafeSession = session
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                unsafeSession.exportAsynchronously { c.resume() }
             }
+        } onCancel: {
+            unsafeSession.cancelExport()
+        }
+        switch session.status {
+        case .completed:
+            return outputUrl
+        case .cancelled:
+            try? FileManager.default.removeItem(at: outputUrl)
+            throw CancellationError()
+        default:
+            try? FileManager.default.removeItem(at: outputUrl)
+            throw StorageError.videoExportFailed(session.error)
+        }
+    }
+}
+
+/// Video thumbnail helper shared by the Firebase and in-memory services.
+enum VideoThumbnail {
+    static func jpegData(for url: URL) async throws -> Data {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 640, height: 640)
+        do {
+            let result = try await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600))
+            guard let data = UIImage(cgImage: result.image).jpegData(compressionQuality: 0.7) else {
+                throw StorageError.thumbnailGenerationFailed(nil)
+            }
+            return data
+        } catch let error as StorageError {
+            throw error
+        } catch {
+            throw StorageError.thumbnailGenerationFailed(error)
         }
     }
 }

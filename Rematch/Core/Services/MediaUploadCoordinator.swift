@@ -2,32 +2,36 @@
 //  MediaUploadCoordinator.swift
 //  Rematch
 //
-//  Upload orchestration for match media - uploads happen AFTER match doc exists
+//  Upload orchestration for match media. Uploads run only AFTER the match doc exists
+//  (Storage rules require it). Each item has its own Task so it can be cancelled and retried;
+//  the match id is remembered so Retry works without the caller.
 //
 
 import Foundation
-import UIKit
 import Combine
 
 /// Upload state for a single media item
-enum MediaUploadState {
+enum MediaUploadState: Equatable {
     case queued
     case uploading(progress: Double)
-    case failed(String)  // Use String for error description (Error is not Equatable)
+    case failed(String)
+    case cancelled
     case done(path: String, thumbPath: String?)
-    
-    static func == (lhs: MediaUploadState, rhs: MediaUploadState) -> Bool {
-        switch (lhs, rhs) {
-        case (.queued, .queued): return true
-        case (.uploading(let p1), .uploading(let p2)): return p1 == p2
-        case (.failed(let e1), .failed(let e2)): return e1 == e2
-        case (.done(let p1, let t1), .done(let p2, let t2)): return p1 == p2 && t1 == t2
-        default: return false
+
+    var isActive: Bool {
+        switch self {
+        case .queued, .uploading: true
+        default: false
+        }
+    }
+
+    var isRetryable: Bool {
+        switch self {
+        case .failed, .cancelled: true
+        default: false
         }
     }
 }
-
-extension MediaUploadState: Equatable {}
 
 /// Media item awaiting upload
 struct PendingUploadItem: Identifiable {
@@ -37,167 +41,142 @@ struct PendingUploadItem: Identifiable {
     var state: MediaUploadState = .queued
 }
 
-/// Coordinator for managing media uploads with retry and cancel support
+@MainActor
 final class MediaUploadCoordinator: ObservableObject {
-    private var uploadTasks: [UUID: StorageUploadTask] = [:]
-    
-    /// Queue of pending uploads
-    @Published var pendingItems: [PendingUploadItem] = []
-    
-    /// Active uploads with progress
-    var activeUploads: [(id: UUID, state: MediaUploadState)] {
-        pendingItems.compactMap { item in
-            guard case .uploading(let progress) = item.state else { return nil }
-            return (id: item.id, state: .uploading(progress: progress))
-        }
-    }
-    
-    /// Total progress across all uploads (0.0 to 1.0)
+    @Published private(set) var pendingItems: [PendingUploadItem] = []
+
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var matchId: String?
+    private var storage: StorageService?
+
+    /// Delete the temp copy of a file once it is uploaded (picker copies live in tmp).
+    var deletesSourceFilesWhenDone = true
+
+    // MARK: - Derived state
+
+    /// Total progress across all items (0...1)
     var overallProgress: Double {
-        guard !pendingItems.isEmpty else { return 1.0 }
-        
-        let uploadProgress = pendingItems.reduce(0.0) { total, item in
+        guard !pendingItems.isEmpty else { return 1 }
+        let sum = pendingItems.reduce(0.0) { total, item in
             switch item.state {
-            case .queued: return total + 0.0
-            case .uploading(let progress): return total + progress
-            case .failed: return total + 0.0
-            case .done: return total + 1.0
+            case .uploading(let p): total + p
+            case .done: total + 1
+            default: total
             }
         }
-        
-        return uploadProgress / Double(pendingItems.count)
+        return sum / Double(pendingItems.count)
     }
-    
-    /// Check if any uploads are in progress
-    var isUploading: Bool {
-        pendingItems.contains { item in
-            switch item.state {
-            case .queued, .uploading: return true
-            case .failed, .done: return false
-            }
-        }
-    }
-    
-    /// Check if all uploads are complete (done or failed)
-    var isComplete: Bool {
-        !isUploading
-    }
-    
-    /// Add items to the upload queue
+
+    var isUploading: Bool { pendingItems.contains { $0.state.isActive } }
+    var isComplete: Bool { !isUploading }
+    var hasFailures: Bool { pendingItems.contains { $0.state.isRetryable } }
+    var doneCount: Int { pendingItems.filter { if case .done = $0.state { true } else { false } }.count }
+
+    // MARK: - Queue
+
     func addItems(_ items: [PendingMediaItem]) {
-        for item in items {
-            pendingItems.append(PendingUploadItem(url: item.url, type: item.type))
-        }
+        for item in items { pendingItems.append(PendingUploadItem(url: item.url, type: item.type)) }
     }
-    
-    /// Start all queued uploads for a match (called AFTER match doc exists)
+
+    /// Start all queued uploads for a match (call AFTER the match doc exists). Returns when they settle.
     func startUploads(forMatchId matchId: String, storageService: StorageService) async {
-        let queuedItems = pendingItems.filter { $0.state == .queued }
-        
-        for item in queuedItems {
-            await uploadItem(item, matchId: matchId, storageService: storageService)
-        }
+        self.matchId = matchId
+        self.storage = storageService
+        let ids = pendingItems.filter { $0.state == .queued }.map(\.id)
+        for id in ids { launch(id) }
+        // Wait for everything launched so far to settle
+        let running = ids.compactMap { tasks[$0] }
+        for task in running { await task.value }
     }
-    
-    /// Upload a single item with progress tracking
-    private func uploadItem(_ item: PendingUploadItem, matchId: String, storageService: StorageService) async {
-        // Update state to uploading
-        updateState(item.id, .uploading(progress: 0.0))
-        
-        do {
-            let destination: StorageDestination = .matchMedia(
-                matchId: matchId,
-                mediaType: item.type == .video ? .video : .photo
-            )
-            let progressHandler: UploadProgressHandler = { [weak self] progress in
-                self?.updateState(item.id, .uploading(progress: progress))
-            }
-            let path: String
-            if item.type == .video {
-                path = try await storageService.uploadVideo(url: item.url, destination: destination, progress: progressHandler)
-            } else {
-                let data = try Data(contentsOf: item.url)
-                path = try await storageService.uploadPhoto(data: data, destination: destination, progress: progressHandler)
-            }
-            try Task.checkCancellation()
-            updateState(item.id, .done(path: path, thumbPath: nil))
-        } catch is CancellationError {
-            // Cancelled - keep as queued for retry
-            updateState(item.id, .queued)
-        } catch {
-            updateState(item.id, .failed(error.localizedDescription))
-        }
+
+    /// Retry one failed/cancelled item (match id is remembered).
+    func retry(_ id: UUID) {
+        guard let item = pendingItems.first(where: { $0.id == id }), item.state.isRetryable else { return }
+        setState(id, .queued)
+        launch(id)
     }
-    
-    /// Retry failed uploads
-    func retryFailed(storageService: StorageService) async {
-        let failedItems = pendingItems.filter { 
-            if case .failed = $0.state { return true }
-            return false
-        }
-        
-        for item in failedItems {
-            // Reset state to queued
-            updateState(item.id, .queued)
-        }
-        
-        // Re-process as new uploads (caller should provide matchId)
+
+    /// Retry every failed/cancelled item and wait for them to settle.
+    func retryFailed(storageService: StorageService? = nil) async {
+        if let storageService { storage = storageService }
+        let ids = pendingItems.filter { $0.state.isRetryable }.map(\.id)
+        for id in ids { retry(id) }
+        for task in ids.compactMap({ tasks[$0] }) { await task.value }
     }
-    
-    /// Cancel a specific upload
+
+    /// Cancel one item. Cancels the underlying Firebase task; the item can be retried.
     func cancelUpload(_ id: UUID) {
-        if let index = pendingItems.firstIndex(where: { $0.id == id }) {
-            // Mark as queued (can be retried) instead of failed
-            pendingItems[index].state = .queued
+        tasks[id]?.cancel()
+        if let item = pendingItems.first(where: { $0.id == id }), item.state.isActive {
+            setState(id, .cancelled)
         }
     }
-    
-    /// Cancel all uploads
+
     func cancelAll() {
-        for item in pendingItems {
-            guard case .uploading = item.state else { continue }
-            uploadTasks[item.id]?.cancel()
-        }
+        for item in pendingItems where item.state.isActive { cancelUpload(item.id) }
     }
-    
-    /// Get successful uploads as MediaItems
+
+    /// Remove an item that is not uploading.
+    func remove(_ id: UUID) {
+        guard let item = pendingItems.first(where: { $0.id == id }), !item.state.isActive else { return }
+        pendingItems.removeAll { $0.id == id }
+    }
+
     func getSuccessfulUploads() -> [MediaItem] {
         pendingItems.compactMap { item in
-            switch item.state {
-            case .done(let path, let thumbPath):
-                return MediaItem(
-                    type: item.type == .photo ? .photo : .video,
-                    path: path,
-                    thumbPath: thumbPath
-                )
-            default:
-                return nil
-            }
+            guard case .done(let path, let thumbPath) = item.state else { return nil }
+            return MediaItem(type: item.type == .photo ? .photo : .video, path: path, thumbPath: thumbPath)
         }
     }
-    
-    /// Clear completed uploads from queue
-    func clearCompleted() {
-        pendingItems = pendingItems.filter { item in
-            switch item.state {
-            case .queued, .uploading, .failed: return true
-            case .done: return false
-            }
-        }
-    }
-    
-    private func updateState(_ id: UUID, _ state: MediaUploadState) {
-        if let index = pendingItems.firstIndex(where: { $0.id == id }) {
-            pendingItems[index].state = state
-        }
-    }
-}
 
-/// Wrapper for storage upload task with cancel support
-final class StorageUploadTask {
-    var isCancelled = false
-    
-    func cancel() {
-        isCancelled = true
+    func clearCompleted() {
+        pendingItems.removeAll { if case .done = $0.state { true } else { false } }
+    }
+
+    // MARK: - Internals
+
+    private func launch(_ id: UUID) {
+        guard tasks[id] == nil, let matchId, let storage,
+              let item = pendingItems.first(where: { $0.id == id }) else { return }
+        setState(id, .uploading(progress: 0))
+        tasks[id] = Task { [weak self] in
+            let result: Result<(path: String, thumbPath: String?), Error>
+            do {
+                let handler: UploadProgressHandler = { progress in
+                    Task { @MainActor [weak self] in self?.progressed(id, progress) }
+                }
+                result = .success(try await storage.uploadMatchMedia(url: item.url, matchId: matchId, progress: handler))
+            } catch {
+                result = .failure(error)
+            }
+            self?.finished(id, result)
+        }
+    }
+
+    private func progressed(_ id: UUID, _ value: Double) {
+        // Ignore late progress after cancel/fail/done
+        guard case .uploading = pendingItems.first(where: { $0.id == id })?.state else { return }
+        setState(id, .uploading(progress: min(max(value, 0), 1)))
+    }
+
+    private func finished(_ id: UUID, _ result: Result<(path: String, thumbPath: String?), Error>) {
+        tasks[id] = nil
+        switch result {
+        case .success(let uploaded):
+            setState(id, .done(path: uploaded.path, thumbPath: uploaded.thumbPath))
+            if deletesSourceFilesWhenDone, let item = pendingItems.first(where: { $0.id == id }) {
+                try? FileManager.default.removeItem(at: item.url)
+            }
+        case .failure(let error):
+            if error is CancellationError || (error as? StorageError).map({ if case .videoExportCancelled = $0 { true } else { false } }) == true {
+                setState(id, .cancelled)
+            } else {
+                setState(id, .failed(error.localizedDescription))
+            }
+        }
+    }
+
+    private func setState(_ id: UUID, _ state: MediaUploadState) {
+        if let index = pendingItems.firstIndex(where: { $0.id == id }) { pendingItems[index].state = state }
     }
 }
