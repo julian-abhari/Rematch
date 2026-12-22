@@ -149,3 +149,52 @@ struct FriendsFeedSection: View {
         currentUserId: "user1"
     ))
 }
+
+/// Self-contained friends feed card for the Home tab. Only needs the `AppEnvironment`
+/// (no HomeView-private types). Drop it into any `VStack`/`ScrollView`:
+///
+///     FriendsFeedCard(environment: environment, reloadTrigger: reloadToken)
+///
+/// Bump `reloadToken` (e.g. from `.refreshable`) to reload.
+struct FriendsFeedCard: View {
+    @StateObject private var viewModel: FriendsFeedSectionViewModel
+    let reloadTrigger: Int
+    
+    init(environment: AppEnvironment, reloadTrigger: Int = 0) {
+        _viewModel = StateObject(wrappedValue: FriendsFeedSectionViewModel(environment: environment))
+        self.reloadTrigger = reloadTrigger
+    }
+    
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Friends")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            
+            if viewModel.isLoading && viewModel.entries.isEmpty {
+                ProgressView("Loading friend activity…")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+            } else if viewModel.errorMessage != nil {
+                VStack(spacing: 8) {
+                    Label("Couldn't load friend activity", systemImage: "wifi.exclamationmark")
+                        .foregroundStyle(.secondary)
+                    Button("Retry") { Task { await viewModel.load() } }
+                        .buttonStyle(.bordered)
+                        .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            } else if viewModel.entries.isEmpty {
+                Text("No friend activity yet. When your friends log matches, they show up here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(viewModel.entries.prefix(5)) { entry in
+                    FriendMatchRow(entry: entry)
+                }
+            }
+        }
+        .task(id: reloadTrigger) { await viewModel.load() }
+    }
+}

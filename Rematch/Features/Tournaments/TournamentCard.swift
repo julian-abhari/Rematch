@@ -10,29 +10,26 @@ import SwiftUI
 struct TournamentCard: View {
     let tournament: Tournament
     var showsChevron = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tournament.title).font(.headline)
+                    statusBadge
+                    gamesText
+                    recurrenceLabel
+                }
+            } else {
                 HStack(alignment: .firstTextBaseline) {
                     Text(tournament.title).font(.headline)
                     Spacer(minLength: 8)
                     statusBadge
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(tournament.title).font(.headline)
-                    statusBadge
-                }
-            }
-            
-            ViewThatFits(in: .horizontal) {
                 HStack {
                     gamesText
                     Spacer()
-                    recurrenceLabel
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    gamesText
                     recurrenceLabel
                 }
             }
@@ -51,7 +48,7 @@ struct TournamentCard: View {
             }
         }
         .padding(16)
-        .padding(.trailing, showsChevron ? 20 : 0)
+        .padding(.trailing, showsChevron ? 22 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
             if showsChevron {
@@ -83,12 +80,16 @@ struct TournamentCard: View {
     }
     
     private var statusBadge: some View {
-        Label(statusName, systemImage: statusSymbol)
+        HStack(spacing: 6) {
+            Image(systemName: statusSymbol)
+            Text(statusName)
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(statusColor)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .background(statusColor.opacity(0.15), in: Capsule())
+            .fixedSize()
     }
     
     private var statusName: String {

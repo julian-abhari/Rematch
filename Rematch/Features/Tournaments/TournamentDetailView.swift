@@ -12,6 +12,7 @@ struct TournamentDetailView: View {
     @ObservedObject var viewModel: TournamentDetailViewModel
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     
     @State private var logTarget: LogTarget?
     @State private var startTick = 0
@@ -153,17 +154,30 @@ struct TournamentDetailView: View {
     private var progressSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)")
-                        .font(.title.bold())
-                        .contentTransition(.numericText())
-                    Text("games played")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if tournament.recurrence != .none {
-                        Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                let counts = Text("\(tournament.coveredGameIds.count)/\(tournament.gameIds.count)")
+                    .font(.title.bold())
+                    .contentTransition(.numericText())
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 4) {
+                        counts
+                        Text("games played").foregroundStyle(.secondary)
+                        if tournament.recurrence != .none {
+                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline) {
+                        counts
+                        Text("games played").foregroundStyle(.secondary)
+                        Spacer()
+                        if tournament.recurrence != .none {
+                            Label("Round \(tournament.round)", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                        }
                     }
                 }
                 TournamentProgressBar(
