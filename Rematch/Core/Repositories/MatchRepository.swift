@@ -9,8 +9,9 @@ import Foundation
 
 /// Repository for match operations
 protocol MatchRepository {
-    /// Create a new match
-    func createMatch(_ match: Match) async throws
+    /// Create a new match. Returns the created match's id (media uploads need it).
+    @discardableResult
+    func createMatch(_ match: Match) async throws -> String
     
     /// Get a match by ID
     func getMatch(id: String) async throws -> Match?

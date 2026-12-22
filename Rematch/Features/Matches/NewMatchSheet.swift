@@ -8,6 +8,7 @@
 
 import SwiftUI
 import Foundation
+import PhotosUI
 
 struct NewMatchSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -41,6 +42,12 @@ struct NewMatchSheet: View {
     @State private var newGameTitle = ""
     @State private var isSaving = false
     @State private var savedCount = 0
+    // Media: picked now, uploaded only after the match doc exists
+    @StateObject private var mediaDraft = MatchMediaDraft()
+    @StateObject private var uploads = MediaUploadCoordinator()
+    @State private var pickerSelection: [PhotosPickerItem] = []
+    /// Set once the match doc exists (create or edit). Drives the upload/retry phase.
+    @State private var savedMatch: Match?
 
     init(
         environment: AppEnvironment,
@@ -73,6 +80,7 @@ struct NewMatchSheet: View {
                 resultSection
                 if mode == .versus && selectedFriend != nil { scoreSection }
                 detailsSection
+                mediaSection
                 if let errorMessage {
                     Section {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
@@ -85,21 +93,25 @@ struct NewMatchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(savedMatch == nil ? "Cancel" : "Done") {
+                        if savedMatch == nil { mediaDraft.discardFiles() }
+                        dismiss()
+                    }
+                    .disabled(isSaving)
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
-                    Task { await saveMatch() }
+                    Task { await primaryAction() }
                 } label: {
-                    if isSaving { ProgressView() } else { Text(editingMatch == nil ? "Save Match" : "Update Match") }
+                    if isSaving { ProgressView() } else { Text(primaryTitle) }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.vertical, Spacing.sm.rawValue)
-                .disabled(!canSave)
+                .disabled(savedMatch == nil ? !canSave : isSaving)
                 .background(.bar)
                 .accessibilityHint(selectedFriend == nil ? "Pick an opponent first" : "")
             }
@@ -274,7 +286,105 @@ struct NewMatchSheet: View {
         }
     }
 
+    private var primaryTitle: String {
+        if savedMatch != nil { return uploads.hasFailures ? "Retry failed uploads" : "Done" }
+        return editingMatch == nil ? "Save Match" : "Update Match"
+    }
+
+    private var mediaSection: some View {
+        Section {
+            if savedMatch == nil {
+                PhotosPicker(selection: $pickerSelection, maxSelectionCount: max(1, MatchMediaDraft.maxItems - mediaDraft.drafts.count),
+                             matching: .any(of: [.images, .videos])) {
+                    Label(mediaDraft.drafts.isEmpty ? "Add photos or videos" : "Add more", systemImage: "photo.on.rectangle.angled")
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .disabled(!mediaDraft.canAddMore || mediaDraft.isLoading)
+                .onChange(of: pickerSelection) { _, items in
+                    guard !items.isEmpty else { return }
+                    Task {
+                        await mediaDraft.load(items)
+                        pickerSelection = []
+                    }
+                }
+            }
+            if mediaDraft.isLoading {
+                HStack { ProgressView(); Text("Loading…").foregroundStyle(.secondary) }
+            }
+            if let loadError = mediaDraft.loadError {
+                Label(loadError, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+            }
+            if !uploads.pendingItems.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Spacing.md.rawValue) {
+                        ForEach(uploads.pendingItems) { item in
+                            MediaTile(thumbnail: mediaDraft.thumbnail(for: item.url), isVideo: item.type == .video,
+                                      state: item.state, onRetry: { uploads.retry(item.id) })
+                        }
+                    }
+                    .padding(.vertical, Spacing.xs.rawValue)
+                }
+                if uploads.isUploading {
+                    ProgressView(value: uploads.overallProgress) { Text("Uploading media…").font(.footnote) }
+                } else if uploads.hasFailures {
+                    Label("Match saved. Some media didn't upload. Retry or tap Done to skip them.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            } else if !mediaDraft.drafts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Spacing.md.rawValue) {
+                        ForEach(mediaDraft.drafts) { draft in
+                            MediaTile(thumbnail: draft.thumbnail, isVideo: draft.type == .video,
+                                      onRemove: { withAnimation(.snappy) { mediaDraft.remove(draft.id) }; Haptics.selection() })
+                        }
+                    }
+                    .padding(.vertical, Spacing.xs.rawValue)
+                }
+            }
+        } header: {
+            Text("Media")
+        } footer: {
+            if savedMatch == nil { Text("Up to \(MatchMediaDraft.maxItems). Uploaded after the match is saved.") }
+        }
+    }
+
     // MARK: Data
+
+    private func primaryAction() async {
+        if savedMatch != nil {
+            if uploads.hasFailures {
+                isSaving = true
+                await uploads.retryFailed(storageService: environment.storageService)
+                await attachUploadedMedia()
+                isSaving = false
+                if !uploads.hasFailures { await finishAfterSave() }
+            } else {
+                dismiss()
+            }
+        } else {
+            await saveMatch()
+        }
+    }
+
+    private func finishAfterSave() async {
+        savedCount += 1
+        NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+        try? await Task.sleep(for: .milliseconds(250))
+        dismiss()
+    }
+
+    /// Attach every successfully uploaded item to the saved match (idempotent).
+    private func attachUploadedMedia() async {
+        guard var match = savedMatch else { return }
+        let uploaded = uploads.getSuccessfulUploads()
+        guard !uploaded.isEmpty else { return }
+        match.media = (editingMatch?.media ?? []) + uploaded
+        do {
+            try await environment.matchRepository.updateMatch(match)
+        } catch {
+            errorMessage = "Match saved, but attaching media failed: \(error.localizedDescription)"
+        }
+    }
 
     private func load() async {
         isLoading = true
@@ -381,6 +491,8 @@ struct NewMatchSheet: View {
         let now = Date()
 
         do {
+            var savedId: String
+            var base: Match
             if var existing = editingMatch {
                 existing.participantIds = participantIds
                 existing.participants = participants
@@ -392,6 +504,8 @@ struct NewMatchSheet: View {
                 existing.playedAt = playedAt
                 existing.updatedAt = now
                 try await environment.matchRepository.updateMatch(existing)
+                savedId = existing.id
+                base = existing
             } else {
                 let match = Match(
                     id: "", // repository assigns an auto id
@@ -410,12 +524,21 @@ struct NewMatchSheet: View {
                     createdAt: now,
                     updatedAt: now
                 )
-                try await environment.matchRepository.createMatch(match)
+                savedId = try await environment.matchRepository.createMatch(match)
+                base = match
+                base.id = savedId
             }
-            savedCount += 1
+            savedMatch = base
             NotificationCenter.default.post(name: .matchesDidChange, object: nil)
-            try? await Task.sleep(for: .milliseconds(250))
-            dismiss()
+
+            // Media goes up only now that the match doc exists
+            if !mediaDraft.drafts.isEmpty {
+                uploads.addItems(mediaDraft.takeItems())
+                await uploads.startUploads(forMatchId: savedId, storageService: environment.storageService)
+                await attachUploadedMedia()
+                if uploads.hasFailures { Haptics.error(); return }
+            }
+            await finishAfterSave()
         } catch {
             Haptics.error()
             errorMessage = "Couldn't save: \(error.localizedDescription)"

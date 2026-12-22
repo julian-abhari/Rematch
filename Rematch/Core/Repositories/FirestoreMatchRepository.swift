@@ -37,7 +37,8 @@ final class FirestoreMatchRepository: MatchRepository {
     
     // MARK: - Create
     
-    func createMatch(_ match: Match) async throws {
+    @discardableResult
+    func createMatch(_ match: Match) async throws -> String {
         var data = encodeMatch(match)
         data["createdAt"] = FieldValue.serverTimestamp()
         data["updatedAt"] = FieldValue.serverTimestamp()
@@ -46,7 +47,10 @@ final class FirestoreMatchRepository: MatchRepository {
         try await docRef.setData(data)
 
         // Recompute any tournament this match belongs to (query outside the transaction)
-        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: match, isDelete: false)
+        var created = match
+        created.id = docRef.documentID
+        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: created, isDelete: false)
+        return docRef.documentID
     }
     
     // MARK: - Read

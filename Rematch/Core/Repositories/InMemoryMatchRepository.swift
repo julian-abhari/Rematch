@@ -127,12 +127,14 @@ final class InMemoryMatchRepository: MatchRepository {
         matches[catanMatch.id] = catanMatch
     }
     
-    func createMatch(_ match: Match) async throws {
+    @discardableResult
+    func createMatch(_ match: Match) async throws -> String {
         // Generate auto ID if empty (matching Firestore behavior)
         var stored = match
         if stored.id.isEmpty { stored.id = "match_\(UUID().uuidString)" }
         matches[stored.id] = stored
         await onMatchSaved?(stored)
+        return stored.id
     }
     
     func getMatch(id: String) async throws -> Match? {
