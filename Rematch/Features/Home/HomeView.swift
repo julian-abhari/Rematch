@@ -11,6 +11,7 @@ struct HomeView: View {
     let environment: AppEnvironment
     @Binding var showNewMatchSheet: Bool
     @State private var feedReload = 0
+    @State private var showFriends = false
     @State private var recentMatches: [Match] = []
     @State private var friends: [User] = []
     @State private var me: User?
@@ -123,6 +124,9 @@ struct HomeView: View {
             }
             .background(Color(.systemGroupedBackground))
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showFriends, onDismiss: { Task { await loadContent() } }) {
+                NavigationStack { FriendsView(environment: environment, embedded: true) }
+            }
             .refreshable {
                 feedReload += 1
                 await loadContent()
@@ -250,7 +254,11 @@ struct HomeView: View {
                 ContentUnavailableView {
                     Label("No rival yet", systemImage: "person.2")
                 } description: {
-                    Text("Add a friend from Me > Friends, then log your first match.")
+                    Text("Add a friend, then log your first match.")
+                } actions: {
+                    Button("Find friends") { showFriends = true }
+                        .buttonStyle(.borderedProminent)
+                        .frame(minHeight: 44)
                 }
                 .frame(maxWidth: .infinity)
                 .cardStyle()
