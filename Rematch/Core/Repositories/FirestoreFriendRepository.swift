@@ -96,6 +96,20 @@ final class FirestoreFriendRepository: FriendRepository {
         }
     }
     
+    /// Pending requests the user sent. Two equality filters only (no composite index) and the read
+    /// rule already allows `fromUid == me`; sorted client-side.
+    func getOutgoingRequests(uid: String) async throws -> [FriendRequest] {
+        let snapshot = try await db.collection("friendRequests")
+            .whereField("fromUid", isEqualTo: uid)
+            .whereField("status", isEqualTo: "pending")
+            .getDocuments()
+        return snapshot.documents.compactMap { doc -> FriendRequest? in
+            guard var request = try? doc.data(as: FriendRequest.self) else { return nil }
+            request.id = doc.documentID
+            return request
+        }.sorted { $0.createdAt > $1.createdAt }
+    }
+    
     /// Accept a friend request (M1) - accepter writes to their own friendIds
     func acceptFriendRequest(requestId: String) async throws {
         let requestDoc = try await db.collection("friendRequests").document(requestId).getDocument()

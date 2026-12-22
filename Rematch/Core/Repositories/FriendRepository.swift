@@ -15,6 +15,9 @@ protocol FriendRepository {
     /// Get pending friend requests for a user
     func getPendingRequests(uid: String) async throws -> [FriendRequest]
     
+    /// Friend requests the user sent that are still pending (newest first).
+    func getOutgoingRequests(uid: String) async throws -> [FriendRequest]
+    
     /// Accept a friend request (updates both users' friendIds)
     func acceptFriendRequest(requestId: String) async throws
     

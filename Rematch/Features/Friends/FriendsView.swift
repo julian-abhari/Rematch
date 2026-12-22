@@ -22,6 +22,9 @@ struct FriendsView: View {
     @State private var processingRequestIds: Set<String> = []
     
     @State private var pendingRequests: [FriendRequest] = []
+    @State private var outgoingRequests: [FriendRequest] = []
+    @State private var recipients: [String: User] = [:]
+    @State private var unfriendTarget: User?
     @State private var friendsList: [User] = []
     @State private var isLoadingFriends = true
     
@@ -59,13 +62,16 @@ struct FriendsView: View {
                 case .requests:
                     RequestsTab(
                         pendingRequests: pendingRequests,
+                        outgoing: outgoingRequests,
                         senders: senders,
+                        recipients: recipients,
                         processing: processingRequestIds,
                         onAccept: { id in Task { await acceptRequest(id) } },
                         onDecline: { id in Task { await declineRequest(id) } }
                     )
                 case .friends:
-                    FriendsListTab(friendsList: friendsList, isLoading: isLoadingFriends && friendsList.isEmpty)
+                    FriendsListTab(friendsList: friendsList, isLoading: isLoadingFriends && friendsList.isEmpty,
+                                   onUnfriend: { friend in unfriendTarget = friend })
                 }
             }
             .background(Color(.systemGroupedBackground))
@@ -75,6 +81,17 @@ struct FriendsView: View {
             }
             .refreshable { await refreshAll() }
             .sensoryFeedback(.error, trigger: errorMessage) { _, new in new != nil }
+            .confirmationDialog(
+                "Remove \(unfriendTarget?.displayName ?? "friend")?",
+                isPresented: Binding(get: { unfriendTarget != nil }, set: { if !$0 { unfriendTarget = nil } }),
+                titleVisibility: .visible,
+                presenting: unfriendTarget
+            ) { friend in
+                Button("Remove Friend", role: .destructive) { Task { await unfriend(friend) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { friend in
+                Text("You and \(friend.displayName) will no longer see each other's matches. Your match history stays. You can add each other again later.")
+            }
         }
     }
     
@@ -107,9 +124,46 @@ struct FriendsView: View {
     /// Throws so the result card can show the failure; marks the user as requested on success.
     private func addFriend(_ user: User) async throws {
         guard let myUid = environment.authProvider.currentUserUid else { return }
-        try await environment.friendRepository.sendFriendRequest(fromUid: myUid, toUserTag: user.userTag)
+        do {
+            try await environment.friendRepository.sendFriendRequest(fromUid: myUid, toUserTag: user.userTag)
+        } catch FriendRepositoryError.requestAlreadyExists {
+            // Already asked (or inside the re-send cooldown): the honest state is "Requested", not an error.
+            sentRequestUids.insert(user.id)
+            await refreshOutgoing()
+            return
+        } catch FriendRequestError.requestAlreadyExists {
+            sentRequestUids.insert(user.id)
+            await refreshOutgoing()
+            return
+        }
         sentRequestUids.insert(user.id)
         Haptics.success()
+        await refreshOutgoing()
+    }
+
+    private func unfriend(_ friend: User) async {
+        guard let myUid = environment.authProvider.currentUserUid else { return }
+        do {
+            try await environment.friendRepository.unfriend(uid: myUid, friendUid: friend.id)
+            withAnimation(.snappy) { friendsList.removeAll { $0.id == friend.id } }
+            sentRequestUids.remove(friend.id)
+            Haptics.success()
+            NotificationCenter.default.post(name: .matchesDidChange, object: nil)
+            await refreshAll()
+        } catch {
+            Haptics.error()
+            errorMessage = "Couldn't remove \(friend.displayName). Check your connection and try again."
+        }
+    }
+
+    private func refreshOutgoing() async {
+        guard let uid = environment.authProvider.currentUserUid,
+              let list = try? await environment.friendRepository.getOutgoingRequests(uid: uid) else { return }
+        outgoingRequests = list
+        sentRequestUids.formUnion(list.map(\.toUid))
+        for req in list where recipients[req.toUid] == nil {
+            recipients[req.toUid] = try? await environment.userRepository.getUser(uid: req.toUid)
+        }
     }
 
     private func acceptRequest(_ requestId: String) async {
@@ -164,11 +218,16 @@ struct FriendsView: View {
         do {
             pendingRequests = try await environment.friendRepository.getPendingRequests(uid: uid)
             friendsList = try await environment.friendRepository.getFriends(uid: uid)
+            outgoingRequests = (try? await environment.friendRepository.getOutgoingRequests(uid: uid)) ?? outgoingRequests
+            sentRequestUids.formUnion(outgoingRequests.map(\.toUid))
         } catch {
             errorMessage = "Couldn't load friends: \(error.localizedDescription)"
         }
         for req in pendingRequests where senders[req.fromUid] == nil {
             senders[req.fromUid] = try? await environment.userRepository.getUser(uid: req.fromUid)
+        }
+        for req in outgoingRequests where recipients[req.toUid] == nil {
+            recipients[req.toUid] = try? await environment.userRepository.getUser(uid: req.toUid)
         }
     }
 }
@@ -339,14 +398,16 @@ struct SearchResultCard: View {
 
 struct RequestsTab: View {
     let pendingRequests: [FriendRequest]
+    var outgoing: [FriendRequest] = []
     let senders: [String: User]
+    var recipients: [String: User] = [:]
     let processing: Set<String>
     let onAccept: (String) -> Void
     let onDecline: (String) -> Void
     
     var body: some View {
         ScrollView {
-            if pendingRequests.isEmpty {
+            if pendingRequests.isEmpty && outgoing.isEmpty {
                 EmptyStateView(
                     title: "No pending requests",
                     message: "When friends send you requests, they'll appear here!",
@@ -354,16 +415,56 @@ struct RequestsTab: View {
                     onAction: nil
                 )
             } else {
-                LazyVStack(spacing: Spacing.md.rawValue) { ForEach(pendingRequests, id: \.id) { request in
-                    FriendRequestCard(request: request, sender: senders[request.fromUid], isProcessing: processing.contains(request.id), onAccept: {
-                        onAccept(request.id)
-                    }, onDecline: {
-                        onDecline(request.id)
-                    })
-                } }
+                LazyVStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+                    if !pendingRequests.isEmpty {
+                        Text("Received").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(pendingRequests, id: \.id) { request in
+                        FriendRequestCard(request: request, sender: senders[request.fromUid], isProcessing: processing.contains(request.id), onAccept: {
+                            onAccept(request.id)
+                        }, onDecline: {
+                            onDecline(request.id)
+                        })
+                    }
+                    if !outgoing.isEmpty {
+                        Text("Sent").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                            .padding(.top, pendingRequests.isEmpty ? 0 : Spacing.md.rawValue)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(outgoing, id: \.id) { request in
+                            OutgoingRequestCard(request: request, recipient: recipients[request.toUid])
+                        }
+                    }
+                }
                 .padding(.horizontal, Spacing.lg.rawValue)
             }
         }
+    }
+}
+
+// MARK: - Outgoing Request Card
+
+struct OutgoingRequestCard: View {
+    let request: FriendRequest
+    let recipient: User?
+
+    var body: some View {
+        HStack(spacing: Spacing.md.rawValue) {
+            AvatarView(config: recipient?.avatar ?? AvatarConfig(), size: 44, name: recipient?.displayName ?? "Someone", id: request.toUid)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(recipient?.displayName ?? "Someone").font(.subheadline.weight(.medium))
+                if let tag = recipient?.userTag { Text("@\(tag)").font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            Label("Requested", systemImage: "clock")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .padding(Spacing.lg.rawValue)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Request sent to \(recipient?.displayName ?? "someone"), waiting for a response")
     }
 }
 
@@ -430,27 +531,43 @@ struct FriendRequestCard: View {
 struct FriendsListTab: View {
     let friendsList: [User]
     let isLoading: Bool
+    var onUnfriend: (User) -> Void = { _ in }
     
     var body: some View {
-        ScrollView {
-            if isLoading {
-                ProgressView("Loading friends...")
-                    .padding(.vertical, 40)
-            } else if friendsList.isEmpty {
+        if isLoading {
+            ScrollView { ProgressView("Loading friends...").padding(.vertical, 40) }
+        } else if friendsList.isEmpty {
+            ScrollView {
                 EmptyStateView(
                     title: "No friends yet",
                     message: "Add a friend by their user-tag to start playing together!",
                     actionLabel: nil,
                     onAction: nil
                 )
-            } else {
-                LazyVStack(spacing: Spacing.md.rawValue) {
-                    ForEach(friendsList, id: \.id) { friend in
-                        FriendCard(friend: friend)
-                    }
-                }
-                .padding(.horizontal, Spacing.lg.rawValue)
             }
+        } else {
+            // List (not ScrollView) so rows get native swipe actions.
+            List {
+                ForEach(friendsList, id: \.id) { friend in
+                    FriendCard(friend: friend)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: Spacing.xs.rawValue, leading: Spacing.lg.rawValue, bottom: Spacing.xs.rawValue, trailing: Spacing.lg.rawValue))
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { onUnfriend(friend) } label: {
+                                Label("Remove", systemImage: "person.badge.minus")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) { onUnfriend(friend) } label: {
+                                Label("Remove Friend", systemImage: "person.badge.minus")
+                            }
+                        }
+                        .accessibilityAction(named: "Remove friend") { onUnfriend(friend) }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 }

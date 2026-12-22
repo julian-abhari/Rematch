@@ -155,6 +155,10 @@ final class InMemoryFriendRepository: FriendRepository {
         friendRequests.values.filter { $0.toUid == uid && $0.status == .pending }
     }
     
+    func getOutgoingRequests(uid: String) async throws -> [FriendRequest] {
+        friendRequests.values.filter { $0.fromUid == uid && $0.status == .pending }.sorted { $0.createdAt > $1.createdAt }
+    }
+    
     func acceptFriendRequest(requestId: String) async throws {
         guard var request = friendRequests[requestId] else {
             throw FriendRequestError.requestNotFound

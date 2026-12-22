@@ -365,6 +365,9 @@ struct HouseRulesSection: View {
     @Binding var houseRules: String
     let onSave: (String) async -> Bool
 
+    /// Matches the Firestore rule on users/{uid}/games.houseRules.
+    static let maxLength = 5000
+
     @State private var isEditing = false
     @State private var draft = ""
     @State private var isSaving = false
@@ -385,9 +388,19 @@ struct HouseRulesSection: View {
                 TextField("e.g. No trading in the first 3 turns", text: $draft, axis: .vertical)
                     .lineLimit(3...10)
                     .focused($focused)
+                    .onChange(of: draft) { _, new in
+                        // The rules reject house rules over 5000 characters: cap at the source.
+                        if new.count > Self.maxLength { draft = String(new.prefix(Self.maxLength)) }
+                    }
                     .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
                     .padding(GamesTheme.spacingMD)
                     .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: GamesTheme.radiusMD, style: .continuous))
+                if draft.count >= Self.maxLength - 500 {
+                    Text("\(draft.count)/\(Self.maxLength)")
+                        .font(.caption).foregroundStyle(draft.count >= Self.maxLength ? GamesTheme.error : .secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .accessibilityLabel("\(draft.count) of \(Self.maxLength) characters")
+                }
                 if failed {
                     Label("Couldn't save. Check your connection and try again.", systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(GamesTheme.error)
