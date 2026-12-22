@@ -27,9 +27,9 @@ struct DemoMatchView: View {
     var body: some View {
         ZStack {
             StepScaffold(
-                title: saved ? "That's a match." : "Try a match",
-                subtitle: saved ? "Every result lands on your feed and your rivalry record. This one was just practice, so nothing was saved."
-                                : "Here's how logging a result feels. Pick the game, tap the winner."
+                title: saved ? "Match logged" : "Try a match",
+                subtitle: saved ? "This one was practice, so nothing was saved."
+                                : "Pick the game, tap the winner."
             ) {
                 if saved { resultCard.transition(.scale(scale: 0.92).combined(with: .opacity)) } else { form }
             } actions: {
@@ -66,11 +66,11 @@ struct DemoMatchView: View {
                         ForEach(games, id: \.self) { g in
                             Button { game = g } label: {
                                 Text(g)
-                                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                                    .font(.subheadline.weight(.semibold))
                                     .padding(.horizontal, 16).frame(minHeight: 44)
                                     .foregroundStyle(game == g ? .white : .primary)
                                     .background(
-                                        Capsule(style: .continuous).fill(game == g ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(Color.primary.opacity(0.07)))
+                                        Capsule(style: .continuous).fill(game == g ? AnyShapeStyle(Brand.violet) : AnyShapeStyle(Color(.tertiarySystemFill)))
                                     )
                             }
                             .buttonStyle(.plain)
@@ -88,13 +88,11 @@ struct DemoMatchView: View {
             }
         }
         .padding(20)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.background.opacity(0.8)))
-        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: Brand.violet.opacity(0.12), radius: 24, y: 10)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func sectionLabel(_ text: String) -> some View {
-        Text(text).font(.system(.footnote, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
             .textCase(.uppercase).tracking(0.6)
     }
 
@@ -109,23 +107,22 @@ struct DemoMatchView: View {
                     if selected {
                         Image(systemName: "crown.fill")
                             .font(.caption.weight(.bold)).foregroundStyle(.white)
-                            .padding(6).background(Brand.warm, in: Circle())
+                            .padding(6).background(Brand.violet, in: Circle())
                             .offset(x: 8, y: -8)
                             .transition(.scale.combined(with: .opacity))
                     }
                 }
                 Text(name)
-                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(2).multilineTextAlignment(.center)
                     .foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16).padding(.horizontal, 8)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(selected ? Brand.violet.opacity(0.14) : Color.primary.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(selected ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(Color.clear), lineWidth: 2))
-            .scaleEffect(selected ? 1.03 : 1)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Brand.violet.opacity(0.12) : Color(.tertiarySystemFill)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(selected ? Brand.violet : Color.clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(name)\(selected ? ", winner" : "")")
@@ -140,31 +137,29 @@ struct DemoMatchView: View {
         return VStack(spacing: 18) {
             HStack {
                 Label(game, systemImage: "gamecontroller.fill")
-                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                 Spacer()
-                Text("Just now").font(.system(.footnote, design: .rounded)).opacity(0.8)
+                Text("Just now").font(.footnote).opacity(0.8)
             }
             HStack(spacing: 16) {
                 InitialsAvatar(name: winnerName, size: 72, ring: true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(winnerName == "You" ? "You win" : "\(winnerName) wins")
-                        .font(.system(.title2, design: .rounded).weight(.heavy))
+                        .font(.title2.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("over \(loserName)")
-                        .font(.system(.subheadline, design: .rounded)).opacity(0.85)
+                        .font(.subheadline).opacity(0.85)
                 }
                 Spacer(minLength: 0)
             }
             Label("Practice run, not saved", systemImage: "checkmark.circle")
-                .font(.system(.caption, design: .rounded).weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(.white.opacity(0.2), in: Capsule())
         }
         .foregroundStyle(.white)
-        .padding(22)
-        .background(LinearGradient(colors: [Brand.violet, Brand.magenta, Brand.orange], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: Brand.magenta.opacity(0.4), radius: 28, y: 14)
+        .padding(20)
+        .background(Brand.accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func save() {

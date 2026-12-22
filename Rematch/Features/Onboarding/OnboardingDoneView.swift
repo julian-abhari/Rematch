@@ -23,24 +23,21 @@ struct OnboardingDoneView: View {
                 Spacer(minLength: 24)
                 VStack(spacing: 28) {
                     ZStack {
-                        Circle().fill(Brand.accent).frame(width: 132, height: 132)
-                            .shadow(color: Brand.violet.opacity(0.5), radius: 30, y: 14)
-                        Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 132, height: 132)
+                        Circle().fill(Brand.accent).frame(width: 112, height: 112)
                         Image(systemName: "checkmark")
-                            .font(.system(size: 56, weight: .bold, design: .rounded))
+                            .font(.system(size: 48, weight: .bold))
                             .foregroundStyle(.white)
                             .symbolEffect(.bounce, value: appeared)
                     }
-                    .scaleEffect(appeared ? 1 : 0.5)
                     .opacity(appeared ? 1 : 0)
 
                     VStack(spacing: 10) {
                         Text(firstName.isEmpty ? "You're in." : "You're in, \(firstName).")
-                            .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                            .font(.largeTitle.weight(.bold))
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
-                        Text("Log your first match, start a tournament, or just see what your friends are up to.")
-                            .font(.system(.body, design: .rounded))
+                        Text("Your account is ready.")
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }

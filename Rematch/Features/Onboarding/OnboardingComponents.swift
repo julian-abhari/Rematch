@@ -50,12 +50,12 @@ struct StepScaffold<Content: View, Actions: View>: View {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(title)
-                        .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                        .font(.largeTitle.weight(.bold))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(.body, design: .rounded))
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -74,34 +74,28 @@ struct StepScaffold<Content: View, Actions: View>: View {
     }
 }
 
-/// Rounded filled text-field chrome with a gradient focus ring and optional error state.
+/// Native-feeling text field: grouped-row fill, hairline border, accent border when focused.
 struct FieldChrome: ViewModifier {
     var focused: Bool
     var invalid = false
-    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content
-            .font(.system(.body, design: .rounded))
-            .padding(.horizontal, 18)
-            .frame(minHeight: 56)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.white)
-            )
+            .font(.body)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(border, lineWidth: focused || invalid ? 2 : 1)
             )
-            .shadow(color: focused ? Brand.violet.opacity(0.25) : .black.opacity(scheme == .dark ? 0 : 0.05), radius: focused ? 14 : 8, y: 4)
-            .animation(.easeOut(duration: 0.2), value: focused)
-            .animation(.easeOut(duration: 0.2), value: invalid)
+            .animation(.easeOut(duration: 0.15), value: focused)
     }
 
-    private var border: AnyShapeStyle {
-        if invalid { return AnyShapeStyle(Color.red.opacity(0.8)) }
-        if focused { return AnyShapeStyle(Brand.accent) }
-        return AnyShapeStyle(Color.primary.opacity(0.10))
+    private var border: Color {
+        if invalid { return Brand.error }
+        if focused { return Brand.violet }
+        return Color(.separator)
     }
 }
 
@@ -114,36 +108,15 @@ extension View {
 /// Small inline message under a field (error / hint).
 struct InlineMessage: View {
     let text: String
-    var tint: Color = .red
+    var tint: Color = Brand.error
     var icon = "exclamationmark.circle.fill"
 
     var body: some View {
         Label(text, systemImage: icon)
-            .font(.system(.footnote, design: .rounded).weight(.medium))
+            .font(.footnote)
             .foregroundStyle(tint)
             .fixedSize(horizontal: false, vertical: true)
             .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-}
-
-/// Secondary action on a calm background (outlined pill).
-struct OutlinePillStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(.headline, design: .rounded).weight(.semibold))
-            .foregroundStyle(.primary)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .lineLimit(2)
-            .minimumScaleFactor(0.75)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: PillButtonStyle.height)
-            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.05)))
-            .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
-            .opacity(isEnabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -151,7 +124,7 @@ struct OutlinePillStyle: ButtonStyle {
 struct TextLinkStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+            .font(.subheadline.weight(.semibold))
             .foregroundStyle(.secondary)
             .frame(minHeight: 44)
             .opacity(configuration.isPressed ? 0.5 : 1)

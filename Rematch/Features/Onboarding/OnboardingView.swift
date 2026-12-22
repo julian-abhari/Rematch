@@ -54,8 +54,11 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            GradientBackground(style: step == .welcome ? .hero : .calm)
-                .animation(.easeInOut(duration: 0.5), value: step == .welcome)
+            if step == .welcome {
+                Color(.systemGroupedBackground).ignoresSafeArea()
+            } else {
+                GradientBackground()
+            }
 
             VStack(spacing: 0) {
                 if step != .welcome && step != .done {

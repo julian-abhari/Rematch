@@ -41,7 +41,7 @@ struct AuthStepView: View {
     var body: some View {
         StepScaffold(
             title: isSignUp ? "Create your account" : "Welcome back",
-            subtitle: isSignUp ? "Takes about a minute. No spam, ever." : "Sign in to pick up where you left off."
+            subtitle: isSignUp ? "Use Apple or your email." : "Sign in to pick up where you left off."
         ) {
             content
         } actions: {
@@ -78,23 +78,22 @@ struct AuthStepView: View {
                                   onCompletion: handleAppleSignInCompletion)
                 .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
                 .frame(height: PillButtonStyle.height)
-                .clipShape(Capsule(style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 12, y: 6)
+                .clipShape(RoundedRectangle(cornerRadius: PillButtonStyle.radius, style: .continuous))
                 .disabled(isLoading)
 
             if !showEmailForm {
                 HStack(spacing: 12) {
                     Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                    Text("or").font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
+                    Text("or").font(.footnote).foregroundStyle(.secondary)
                     Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
                 }
                 Button {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { showEmailForm = true }
                     focus = .email
                 } label: {
-                    Label("Continue with email", systemImage: "envelope.fill")
+                    Label("Continue with email", systemImage: "envelope")
                 }
-                .buttonStyle(OutlinePillStyle())
+                .buttonStyle(.pill(.secondary))
             } else {
                 emailForm.transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -109,7 +108,7 @@ struct AuthStepView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                Text("or use email").font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
+                Text("or use email").font(.footnote).foregroundStyle(.secondary)
                 Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
             }
 
@@ -136,10 +135,10 @@ struct AuthStepView: View {
                     .onSubmit { if canSubmit { Task { await handleEmailAuth() } } }
                     .fieldChrome(focused: focus == .password, invalid: passwordTouched && !passwordValid && !password.isEmpty)
                 if isSignUp && !password.isEmpty && !passwordValid {
-                    InlineMessage(text: "At least 6 characters.", tint: .orange, icon: "info.circle.fill")
+                    InlineMessage(text: "At least 6 characters.", tint: .secondary, icon: "info.circle.fill")
                 } else if isSignUp {
                     Text("At least 6 characters.")
-                        .font(.system(.footnote, design: .rounded))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }

@@ -33,9 +33,9 @@ struct DemoTournamentView: View {
     var body: some View {
         ZStack {
             StepScaffold(
-                title: completed ? "Champion crowned." : "Try a tournament",
-                subtitle: completed ? "Brackets and round robins run themselves: just log each game as it's played. Again, nothing here was saved."
-                                    : (started ? "Tap each game to play it out. Wins tick the checklist." : "Bundle a few games into one night and track who comes out on top.")
+                title: completed ? "Champion" : "Try a tournament",
+                subtitle: completed ? "Nothing here was saved."
+                                    : (started ? "Tap each game to play it out." : "Bundle a few games into one night.")
             ) {
                 card
             } actions: {
@@ -68,10 +68,10 @@ struct DemoTournamentView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Label("Game Night", systemImage: "trophy.fill")
-                    .font(.system(.title3, design: .rounded).weight(.heavy))
+                    .font(.title3.weight(.bold))
                 Spacer()
                 Text(status)
-                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .font(.caption.weight(.bold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(.white.opacity(0.2), in: Capsule())
                     .contentTransition(.interpolate)
@@ -94,7 +94,7 @@ struct DemoTournamentView: View {
                 }
                 .frame(height: 8)
                 Text("\(doneCount) of \(games.count) games played")
-                    .font(.system(.caption, design: .rounded).weight(.semibold)).opacity(0.9)
+                    .font(.caption.weight(.semibold)).opacity(0.9)
             }
 
             VStack(spacing: 8) {
@@ -105,23 +105,20 @@ struct DemoTournamentView: View {
                 HStack(spacing: 12) {
                     InitialsAvatar(name: champion, size: 44, ring: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Champion").font(.system(.caption, design: .rounded).weight(.semibold)).opacity(0.85)
-                        Text(champion).font(.system(.headline, design: .rounded).weight(.heavy))
+                        Text("Champion").font(.caption.weight(.semibold)).opacity(0.85)
+                        Text(champion).font(.headline)
                     }
                     Spacer()
                     Image(systemName: "trophy.fill").font(.title2)
                 }
                 .padding(14)
-                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
         }
         .foregroundStyle(.white)
-        .padding(22)
-        .background(LinearGradient(colors: completed ? [Brand.magenta, Brand.orange] : [Brand.violet, Brand.magenta],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: Brand.violet.opacity(0.4), radius: 28, y: 14)
+        .padding(20)
+        .background(Brand.accent, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(.easeInOut(duration: 0.4), value: completed)
     }
 
@@ -141,18 +138,17 @@ struct DemoTournamentView: View {
                     .font(.title3)
                     .contentTransition(.symbolEffect(.replace))
                 Text(g.wrappedValue.id)
-                    .font(.system(.body, design: .rounded).weight(.semibold))
+                    .font(.body.weight(.semibold))
                 Spacer()
                 if let w = g.wrappedValue.winner {
                     Text(w == me ? "You won" : "\(rival.split(separator: " ").first ?? "") won")
-                        .font(.system(.caption, design: .rounded).weight(.bold)).opacity(0.9)
+                        .font(.caption.weight(.bold)).opacity(0.9)
                 } else if started {
-                    Text("Tap to play").font(.system(.caption, design: .rounded)).opacity(0.75)
+                    Text("Tap to play").font(.caption).opacity(0.75)
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 52)
-            .background(.white.opacity(done ? 0.28 : 0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .opacity(started || done ? 1 : 0.65)
+            .background(.white.opacity(done ? 0.28 : 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!started)

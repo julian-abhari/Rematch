@@ -31,14 +31,14 @@ struct AddFriendStepView: View {
 
     private var inviteText: String {
         let tag = myTag.isEmpty ? "" : " My tag is @\(myTag)."
-        return "Join me on Rematch. Settle it, keep score, run it back.\(tag)"
+        return "Join me on Rematch.\(tag)"
     }
 
     var body: some View {
-        StepScaffold(title: "Add a friend", subtitle: "Rivalries need two. Search for a friend by their tag.") {
+        StepScaffold(title: "Add a friend", subtitle: "Search for a friend by their tag.") {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 4) {
-                    Text("@").font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
+                    Text("@").font(.body.weight(.semibold)).foregroundStyle(.secondary)
                     TextField("their_tag", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -62,9 +62,9 @@ struct AddFriendStepView: View {
                     resultCard(found).transition(.scale(scale: 0.95).combined(with: .opacity))
                 } else if searched {
                     VStack(alignment: .leading, spacing: 8) {
-                        InlineMessage(text: "No one with that tag yet.", tint: .orange, icon: "person.fill.questionmark")
+                        InlineMessage(text: "No one with that tag yet.", tint: .secondary, icon: "person.fill.questionmark")
                         Text("Not on Rematch yet? Send them an invite instead.")
-                            .font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
 
@@ -73,10 +73,10 @@ struct AddFriendStepView: View {
                 ShareLink(item: inviteText) {
                     Label("Invite a friend by message", systemImage: "square.and.arrow.up")
                 }
-                .buttonStyle(OutlinePillStyle())
+                .buttonStyle(.pill(.secondary))
 
                 Text("You can do this any time in Me → Friends.")
-                    .font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: found?.id)
             .animation(.snappy, value: sent)
@@ -84,7 +84,7 @@ struct AddFriendStepView: View {
             if sent {
                 Button(action: onNext) { Text("Continue") }.buttonStyle(.pill)
             } else {
-                Button(action: onNext) { Text("Skip for now") }.buttonStyle(OutlinePillStyle())
+                Button(action: onNext) { Text("Skip for now") }.buttonStyle(.pill(.secondary))
             }
         }
         .sensoryFeedback(.success, trigger: successTick)
@@ -100,30 +100,28 @@ struct AddFriendStepView: View {
         HStack(spacing: 14) {
             InitialsAvatar(name: user.displayName, size: 52)
             VStack(alignment: .leading, spacing: 2) {
-                Text(user.displayName).font(.system(.headline, design: .rounded))
-                Text("@\(user.userTag)").font(.system(.subheadline, design: .rounded)).foregroundStyle(.secondary)
+                Text(user.displayName).font(.headline)
+                Text("@\(user.userTag)").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if sent {
                 Label("Sent", systemImage: "checkmark")
-                    .font(.system(.subheadline, design: .rounded).weight(.bold))
-                    .foregroundStyle(Brand.mint)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Brand.success)
             } else {
                 Button { Task { await send(to: user) } } label: {
                     PillLabel(title: "Add", loading: isSending)
-                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 20).frame(minHeight: 44)
-                        .background(Brand.accent, in: Capsule())
+                        .background(Brand.violet, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(isSending)
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.background.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func search() async {
