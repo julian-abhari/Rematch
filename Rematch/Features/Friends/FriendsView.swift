@@ -30,7 +30,7 @@ struct FriendsView: View {
                     Text(pendingRequests.isEmpty ? "Requests" : "Requests (\(pendingRequests.count))").tag(FriendsTab.requests)
                     Text("Add").tag(FriendsTab.search)
                 }
-                .pickerStyle(.segmented)
+                .adaptiveSegmentedStyle()
                 .padding(.horizontal, Spacing.lg.rawValue)
 
                 if let errorMessage {

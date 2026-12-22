@@ -28,7 +28,7 @@ struct TournamentsView: View {
                     Text("Active").tag(1)
                     Text("Completed").tag(2)
                 }
-                .pickerStyle(.segmented)
+                .adaptiveSegmentedStyle()
                 .padding(.horizontal)
                 
                 .padding(.vertical, 8)

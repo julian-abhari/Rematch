@@ -173,7 +173,7 @@ struct GamesView: View {
         Picker("Filter", selection: $filter.animation(.snappy)) {
             ForEach(GameFilter.allCases) { Text($0.rawValue).tag($0) }
         }
-        .pickerStyle(.segmented)
+        .adaptiveSegmentedStyle()
         .onChange(of: filter) { filterTrigger += 1 }
     }
 

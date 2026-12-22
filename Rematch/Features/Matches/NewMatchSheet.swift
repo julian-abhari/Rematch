@@ -240,7 +240,7 @@ struct NewMatchSheet: View {
                 Text("Versus").tag(GameMode.versus)
                 Text("Co-op").tag(GameMode.coop)
             }
-            .pickerStyle(.segmented)
+            .adaptiveSegmentedStyle()
         }
     }
 
@@ -252,7 +252,7 @@ struct NewMatchSheet: View {
                     Text("Win").tag(MatchResult.Kind.win)
                     Text("Draw").tag(MatchResult.Kind.draw)
                 }
-                .pickerStyle(.segmented)
+                .adaptiveSegmentedStyle()
 
                 if resultType == .win {
                     if let friend = selectedFriend {
@@ -272,7 +272,7 @@ struct NewMatchSheet: View {
                     Text("We lost").tag(MatchResult.Kind.coopLoss)
                     Text("Progress").tag(MatchResult.Kind.progress)
                 }
-                .pickerStyle(.segmented)
+                .adaptiveSegmentedStyle()
 
                 if resultType == .progress {
                     VStack(alignment: .leading, spacing: Spacing.sm.rawValue) {
