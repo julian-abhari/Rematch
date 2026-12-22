@@ -234,24 +234,9 @@ struct AuthStepView: View {
         defer { isLoading = false }
 
         do {
-            let result = try await Auth.auth().signIn(with: credential)
-
-            // Apple only sends fullName on first sign-in
-            if let name = fullName, let givenName = name.givenName,
-               !givenName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let displayName = "\(givenName) \(name.familyName ?? "")".trimmingCharacters(in: .whitespacesAndNewlines)
-                suggestedName = displayName
-                guard let user = Auth.auth().currentUser else {
-                    throw AuthError.unknown(NSError(domain: "Auth", code: -1, userInfo: [NSLocalizedDescriptionKey: "No user after sign-in"]))
-                }
-                let profileChangeRequest = user.createProfileChangeRequest()
-                profileChangeRequest.displayName = displayName
-                try await profileChangeRequest.commitChanges()
-            } else if let existing = result.user.displayName, !existing.isEmpty {
-                suggestedName = existing
-            }
-
-            await finishAuth(uid: result.user.uid, checkExisting: true)
+            let result = try await environment.authProvider.signInWithApple(credential: credential, fullName: fullName)
+            if let name = result.suggestedName { suggestedName = name }
+            await finishAuth(uid: result.uid, checkExisting: true)
         } catch let authError as AuthError {
             if case .unknown(let nsError) = authError, (nsError as NSError).code == 1002 { return }
             fail(authError.errorDescription ?? "Apple sign-in failed")

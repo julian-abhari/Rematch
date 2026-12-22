@@ -23,7 +23,11 @@ struct RematchApp: App {
 struct RootView: View {
     @EnvironmentObject var environment: AppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    
+    /// Cold-launch gate: a signed-in user is neither sent to onboarding nor to Home until we know
+    /// whether their profile is complete. Later sign-ins (during onboarding) never show this.
+    private enum Gate { case checking, ready, offline }
+    @State private var gate: Gate = .checking
+
     var body: some View {
         Group {
             #if DEBUG
@@ -44,7 +48,11 @@ struct RootView: View {
     @ViewBuilder private var authGate: some View {
         Group {
             // Auth flow: signed out -> Onboarding; signed in but onboarding incomplete -> resume; else -> tabs
-            if !environment.isSignedIn || environment.needsOnboarding {
+            if environment.isSignedIn && gate == .checking {
+                LaunchLoadingView()
+            } else if environment.isSignedIn && gate == .offline {
+                OfflineGateView { Task { await resolveOnboardingState() } }
+            } else if !environment.isSignedIn || environment.needsOnboarding {
                 OnboardingView(environment: environment)
             } else {
                 #if DEBUG
@@ -53,10 +61,10 @@ struct RootView: View {
                 } else if DebugLaunch.value(for: "-openTab") == "tournaments" {
                     TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
                 } else {
-                    TabNavigationView()
+                    TabNavigationView(environment: environment)
                 }
                 #else
-                TabNavigationView()
+                TabNavigationView(environment: environment)
                 #endif
             }
         }
@@ -73,13 +81,57 @@ struct RootView: View {
         .transaction { t in
             if reduceMotion { t.animation = nil }
         }
-        .task(id: environment.isSignedIn) {
-            guard environment.isSignedIn, let uid = environment.authProvider.currentUserUid else {
-                environment.needsOnboarding = true
-                return
-            }
-            let user = try? await environment.userRepository.getUser(uid: uid)
-            environment.needsOnboarding = !(user?.onboardingComplete ?? false)
+        .task(id: environment.isSignedIn) { await resolveOnboardingState() }
+    }
+
+    /// Only a definite "no profile" answer sends a signed-in user to onboarding. Any other
+    /// failure (offline, timeout) keeps the previous state, or shows a retry screen on cold launch.
+    private func resolveOnboardingState() async {
+        guard environment.isSignedIn, let uid = environment.authProvider.currentUserUid else {
+            environment.needsOnboarding = true
+            gate = .ready
+            return
+        }
+        do {
+            let user = try await environment.userRepository.getUser(uid: uid)
+            environment.needsOnboarding = !user.onboardingComplete
+            gate = .ready
+            if user.onboardingComplete { await syncFriendRequests(uid: uid) }
+        } catch UserRepositoryError.notFound {
+            environment.needsOnboarding = true
+            gate = .ready
+        } catch {
+            if gate == .checking { gate = .offline }
+        }
+    }
+
+    /// Pull accepted friend requests into friendIds so new friends show up without opening Me > Friends.
+    private func syncFriendRequests(uid: String) async {
+        try? await environment.friendRepository.mirrorFriendRequests(uid: uid)
+    }
+}
+
+/// Shown for the split second between launch and knowing whether the user finished onboarding.
+private struct LaunchLoadingView: View {
+    var body: some View {
+        ZStack {
+            Color(.systemBackground).ignoresSafeArea()
+            ProgressView().controlSize(.large)
+        }
+        .accessibilityLabel("Loading")
+    }
+}
+
+/// Cold launch with no way to read the profile: never guess "new user".
+private struct OfflineGateView: View {
+    let retry: () -> Void
+    var body: some View {
+        ContentUnavailableView {
+            Label("Can't reach Rematch", systemImage: "wifi.slash")
+        } description: {
+            Text("Check your connection and try again.")
+        } actions: {
+            Button("Try Again", action: retry).buttonStyle(.borderedProminent)
         }
     }
 }
@@ -87,10 +139,16 @@ struct RootView: View {
 /// Main tab navigation shell
 struct TabNavigationView: View {
     @EnvironmentObject var environment: AppEnvironment
+    /// Owned once for the life of the shell (an inline view model would be rebuilt on every re-render).
+    @StateObject private var tournamentsVM: TournamentsViewModel
     @State private var showNewMatchSheet = false
     @State private var selection = 0
     @State private var debugRoute: DebugRoute?
-    
+
+    init(environment: AppEnvironment) {
+        _tournamentsVM = StateObject(wrappedValue: TournamentsViewModel(repository: environment.tournamentRepository))
+    }
+
     var body: some View {
         TabView(selection: $selection) {
             HomeView(environment: environment, showNewMatchSheet: $showNewMatchSheet)
@@ -112,7 +170,7 @@ struct TabNavigationView: View {
                 }
                 .tag(2)
             
-            TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
+            TournamentsView(viewModel: tournamentsVM)
                 .tabItem {
                     Label("Tournaments", systemImage: "trophy")
                 }

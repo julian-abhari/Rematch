@@ -38,8 +38,6 @@ struct NewMatchSheet: View {
     @State private var selectedGameId: String?
     @State private var selectedGameTitle: String?
     @State private var errorMessage: String?
-    @State private var showNewGameAlert = false
-    @State private var newGameTitle = ""
     @State private var isSaving = false
     @State private var savedCount = 0
     // Media: picked now, uploaded only after the match doc exists
@@ -49,6 +47,7 @@ struct NewMatchSheet: View {
     /// Set once the match doc exists (create or edit). Drives the upload/retry phase.
     @State private var savedMatch: Match?
     @State private var tournamentTitle: String?
+    @State private var showGamePicker = false
 
     init(
         environment: AppEnvironment,
@@ -69,8 +68,18 @@ struct NewMatchSheet: View {
     }
 
     private var selectedFriend: User? { friends.first { $0.id == selectedFriendId } }
-    private var hasGame: Bool { editingMatch != nil || selectedGameTitle != nil }
-    private var canSave: Bool { selectedFriend != nil && hasGame && !isSaving }
+    /// Editing is limited to two-player matches: participants are immutable in the rules, and
+    /// rewriting a larger match from a 1v1 form would drop players.
+    private var editUnsupported: Bool { (editingMatch?.participantIds.count ?? 2) != 2 }
+    private var canSave: Bool { selectedFriend != nil && !isSaving && !editUnsupported }
+    /// Why Save is disabled (shown under the button, not just for VoiceOver).
+    private var disabledReason: String? {
+        guard savedMatch == nil, !isSaving, !canSave else { return nil }
+        if editUnsupported { return "Matches with more than two players can't be edited yet. Delete and re-log it instead." }
+        if isLoading { return "Loading…" }
+        if friends.isEmpty { return "Add a friend first (Me > Friends) to log a match." }
+        return "Pick who you played to save."
+    }
 
     var body: some View {
         NavigationStack {
@@ -113,7 +122,7 @@ struct NewMatchSheet: View {
                 Button {
                     Task { await primaryAction() }
                 } label: {
-                    if isSaving { ProgressView() } else { Text(primaryTitle) }
+                    Group { if isSaving { ProgressView() } else { Text(primaryTitle) } }.frame(maxWidth: .infinity, minHeight: 28)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -121,17 +130,24 @@ struct NewMatchSheet: View {
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.vertical, Spacing.sm.rawValue)
                 .disabled(savedMatch == nil ? !canSave : isSaving)
+                .accessibilityHint(disabledReason ?? "")
+                .frame(maxWidth: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let reason = disabledReason {
+                        Text(reason)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, Spacing.lg.rawValue)
+                            .padding(.bottom, Spacing.sm.rawValue)
+                    }
+                }
                 .background(.bar)
-                .accessibilityHint(selectedFriend == nil ? "Pick an opponent first" : "")
             }
+            .interactiveDismissDisabled(isSaving || (savedMatch != nil && uploads.isUploading))
+            .onDisappear { if savedMatch == nil { mediaDraft.discardFiles() } }
+            .sheet(isPresented: $showGamePicker) { gamePickerSheet }
             .sensoryFeedback(.success, trigger: savedCount)
-            .alert("New game", isPresented: $showNewGameAlert) {
-                TextField("Game title", text: $newGameTitle)
-                Button("Add") { Task { await addNewGame() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("It will be added to your games.")
-            }
             .task {
                 await load()
                 #if DEBUG
@@ -146,12 +162,9 @@ struct NewMatchSheet: View {
                 }
                 #endif
             }
-            .onChange(of: mode) { _, newMode in
-                withAnimation(.snappy) {
-                    resultType = newMode == .versus ? .win : .coopWin
-                    if newMode == .versus && winnerUid == nil { winnerUid = myUid }
-                }
-            }
+            // Auto-pick the winner when scores differ so scores and winner can't contradict
+            .onChange(of: scoreMe) { _, _ in syncWinnerToScores() }
+            .onChange(of: scoreFriend) { _, _ in syncWinnerToScores() }
         }
     }
 
@@ -163,6 +176,17 @@ struct NewMatchSheet: View {
                 HStack { ProgressView(); Text("Loading friends…").foregroundStyle(.secondary) }
             } else if friends.isEmpty {
                 ContentUnavailableView("No friends yet", systemImage: "person.2", description: Text("Add a friend from Me > Friends to log a match."))
+            } else if editingMatch != nil, let friend = selectedFriend {
+                // Participants are immutable once a match exists
+                HStack(spacing: Spacing.md.rawValue) {
+                    AvatarView(config: friend.avatar, expression: .neutral, size: 40, name: friend.displayName, id: friend.id)
+                    Text(friend.displayName).font(.headline)
+                    Spacer()
+                    Image(systemName: "lock.fill").font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Opponent \(friend.displayName), can't be changed when editing")
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: Spacing.md.rawValue) {
@@ -213,30 +237,57 @@ struct NewMatchSheet: View {
                 .frame(minHeight: 44)
                 .accessibilityLabel("Game \(selectedGameTitle ?? ""), locked by tournament")
             } else {
-            Menu {
-                ForEach(games) { game in
-                    Button(game.title) { selectedGameId = game.id; selectedGameTitle = game.title; Haptics.selection() }
-                }
-                Divider()
-                Button { newGameTitle = ""; showNewGameAlert = true } label: {
-                    Label("Add new game…", systemImage: "plus")
-                }
-            } label: {
+            Button { showGamePicker = true } label: {
                 HStack {
-                    Label(selectedGameTitle ?? "Choose a game", systemImage: "gamecontroller")
+                    Label(selectedGameTitle ?? "Casual match (no game)", systemImage: "gamecontroller")
                         .foregroundStyle(selectedGameTitle == nil ? Color.secondary : Color.accentColor)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 44)
             }
+            .accessibilityHint("Search your games or add a new one")
             }
         }
     }
 
+    private var gamePickerSheet: some View {
+        MatchGamePickerSheet(
+            games: games,
+            environment: environment,
+            selectedId: selectedGameId,
+            onPick: { game in
+                withAnimation(.snappy) {
+                    if let game {
+                        selectedGameId = game.id; selectedGameTitle = game.title
+                        if game.mode != mode && editingMatch == nil { setMode(game.mode) }
+                    } else {
+                        selectedGameId = nil; selectedGameTitle = nil
+                    }
+                }
+                Haptics.selection()
+            },
+            onAdd: { title, kind in await addNewGame(title: title, kind: kind) }
+        )
+        .presentationDetents([.large])
+    }
+
+    /// User-initiated mode change (also used when a game decides the mode). Resets the outcome.
+    private func setMode(_ newMode: GameMode) {
+        guard newMode != mode else { return }
+        mode = newMode
+        resultType = newMode == .versus ? .win : .coopWin
+        if newMode == .versus && winnerUid == nil { winnerUid = myUid }
+    }
+
+    private func syncWinnerToScores() {
+        guard useScores, mode == .versus, resultType == .win, scoreMe != scoreFriend, let friend = selectedFriend else { return }
+        winnerUid = scoreMe > scoreFriend ? myUid : friend.id
+    }
+
     private var modeSection: some View {
         Section {
-            Picker("Mode", selection: $mode) {
+            Picker("Mode", selection: Binding(get: { mode }, set: { newMode in withAnimation(.snappy) { setMode(newMode) } })) {
                 Text("Versus").tag(GameMode.versus)
                 Text("Co-op").tag(GameMode.coop)
             }
@@ -473,6 +524,7 @@ struct NewMatchSheet: View {
             let recent = (try? await environment.matchRepository.getMatches(for: myUid)) ?? []
             // Always have a game: prefill > last played > first in library
             if selectedGameTitle == nil {
+                // Default to the last played game for speed; the user can switch to "Casual match".
                 if let last = recent.sorted(by: { $0.playedAt > $1.playedAt }).first(where: { $0.gameTitle != nil }) {
                     selectedGameId = last.gameId
                     selectedGameTitle = last.gameTitle
@@ -492,18 +544,23 @@ struct NewMatchSheet: View {
         isLoading = false
     }
 
-    private func addNewGame() async {
-        let title = newGameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
+    private func addNewGame(title raw: String, kind: GameKind) async -> Bool {
+        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
         do {
             let game = try await environment.gameRepository.getOrCreateGame(
-                title: title, kind: .video, mode: mode, createdBy: myUid)
+                title: title, kind: kind, mode: mode, createdBy: myUid)
             try? await environment.gameRepository.addToLibrary(uid: myUid, gameId: game.id)
             if !games.contains(where: { $0.id == game.id }) { games.append(game) }
-            withAnimation(.snappy) { selectedGameId = game.id; selectedGameTitle = game.title }
+            withAnimation(.snappy) {
+                selectedGameId = game.id; selectedGameTitle = game.title
+                if editingMatch == nil { setMode(game.mode) }
+            }
             Haptics.selection()
+            return true
         } catch {
             errorMessage = "Couldn't add game: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -542,8 +599,10 @@ struct NewMatchSheet: View {
             var savedId: String
             var base: Match
             if var existing = editingMatch {
-                existing.participantIds = participantIds
-                existing.participants = participants
+                // participantIds are immutable: keep them as-is (2-player edits only)
+                existing.participants = existing.participantIds.map { uid in
+                    Participant(uid: uid, score: (mode == .versus && useScores) ? Double(uid == myUid ? scoreMe : scoreFriend) : nil)
+                }
                 existing.gameId = selectedGameId
                 existing.gameTitle = selectedGameTitle
                 existing.mode = mode

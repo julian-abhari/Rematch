@@ -28,6 +28,13 @@ private final class ListenerBox: @unchecked Sendable {
     }
 }
 
+/// Lets exactly one of several racing callbacks win.
+private final class OnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+    func fire() -> Bool { lock.lock(); defer { lock.unlock() }; if fired { return false }; fired = true; return true }
+}
+
 /// Firestore implementation of MatchRepository
 final class FirestoreMatchRepository: MatchRepository {
     private let db = Firestore.firestore()
@@ -44,13 +51,51 @@ final class FirestoreMatchRepository: MatchRepository {
         data["updatedAt"] = FieldValue.serverTimestamp()
         // Auto-generated document id (never document(""))
         let docRef = db.collection("matches").document()
-        try await docRef.setData(data)
+        // Offline-first: the local cache applies the write immediately; the server ack may
+        // take arbitrarily long. A rejection (rules) still surfaces if it arrives quickly.
+        try await commit { done in docRef.setData(data, completion: done) }
 
-        // Recompute any tournament this match belongs to (query outside the transaction)
+        // Recompute any tournament this match belongs to. Non-fatal: the match already exists,
+        // so throwing here would make a retry create a duplicate.
         var created = match
         created.id = docRef.documentID
-        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: created, isDelete: false)
+        await recomputeTournament(for: created, isDelete: false)
         return docRef.documentID
+    }
+
+    // MARK: - Write helpers
+
+    /// Starts a Firestore write and waits briefly for the server's answer. If the ack does not
+    /// arrive in time (offline / slow network) the write stays queued in the local cache and
+    /// this returns normally. If the server rejects the write quickly, the error is thrown.
+    private func commit(timeout: TimeInterval = 2.0, _ start: @escaping (@escaping (Error?) -> Void) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let gate = OnceGate()
+            start { error in
+                if let error { if gate.fire() { cont.resume(throwing: error) } }
+                else if gate.fire() { cont.resume() }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if gate.fire() { cont.resume() }
+            }
+        }
+    }
+
+    /// Best-effort tournament recompute: never throws, never blocks the caller for long.
+    private func recomputeTournament(for match: Match, isDelete: Bool) async {
+        guard match.tournamentId != nil else { return }
+        let coordinator = tournamentMatchCoordinator
+        let work = Task {
+            do { _ = try await coordinator.updateTournamentOnMatchChange(match: match, isDelete: isDelete) }
+            catch { print("Tournament recompute failed (non-fatal) for match \(match.id): \(error)") }
+        }
+        // Don't hang the main loop when offline: give it a few seconds, then let it finish in the background.
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await work.value }
+            group.addTask { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+            _ = await group.next()
+            group.cancelAll()
+        }
     }
     
     // MARK: - Read
@@ -168,42 +213,51 @@ final class FirestoreMatchRepository: MatchRepository {
         updates.removeValue(forKey: "participantIds")
         updates["updatedAt"] = FieldValue.serverTimestamp()
         
-        try await docRef.updateData(updates)
+        try await commit { done in docRef.updateData(updates, completion: done) }
 
-        try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: match, isDelete: false)
+        await recomputeTournament(for: match, isDelete: false)
     }
     
     // MARK: - Delete
     
     func deleteMatch(id: String) async throws {
-        // First fetch the match to get tournament info before deleting
-        guard let match = try await getMatch(id: id) else {
-            throw NSError(domain: "MatchRepository", code: 404, userInfo: [NSLocalizedDescriptionKey: "Match not found"])
+        // Fetch the full doc first so tournamentId + tournamentRound survive the delete.
+        // If the fetch fails (e.g. offline with a cold cache) the delete is still queued; a
+        // missing doc is the only case treated as "not found".
+        var existing: Match?
+        do {
+            existing = try await getMatch(id: id)
+            if existing == nil {
+                throw NSError(domain: "MatchRepository", code: 404, userInfo: [NSLocalizedDescriptionKey: "Match not found"])
+            }
+        } catch let e as NSError where e.domain == "MatchRepository" {
+            throw e
+        } catch {
+            print("deleteMatch: could not read match before delete (continuing): \(error)")
         }
-        
-        let tournamentId = match.tournamentId
-        let gameId = match.gameId
-        
-        // Delete the match document
-        try await db.collection("matches").document(id).delete()
-        
-        // Wire tournament update on match deletion (Priority #1 from handoff)
-        if let tid = tournamentId, let gid = gameId {
-            // Create a minimal match for the coordinator (it will fetch all matches anyway)
+
+        let ref = db.collection("matches").document(id)
+        try await commit { done in ref.delete(completion: done) }
+
+        // The coordinator recomputes from the remaining matches; it only needs the tournament
+        // coordinates. Non-fatal: the doc is already gone.
+        if let match = existing, let tid = match.tournamentId, let round = match.tournamentRound {
             let deletedMatch = Match(
                 id: id,
                 participantIds: match.participantIds,
                 participants: [],
-                gameId: gid,
+                gameId: match.gameId ?? "",
                 mode: match.mode,
                 result: MatchResult(type: .win, winnerUids: nil, progressPercent: nil, progressLabel: nil),
+                tournamentId: tid,
+                tournamentRound: round,
                 createdBy: match.createdBy,
                 createdAt: match.createdAt
             )
-            try await tournamentMatchCoordinator.updateTournamentOnMatchChange(match: deletedMatch, isDelete: true)
+            await recomputeTournament(for: deletedMatch, isDelete: true)
         }
     }
-    
+
     // MARK: - Observe
     
     func observeMatches(for uid: String) -> AsyncStream<[Match]> {

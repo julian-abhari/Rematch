@@ -6,7 +6,7 @@
 //
 
 import SwiftUI
-import FirebaseAuth
+import AuthenticationServices
 
 struct ProfileView: View {
     let environment: AppEnvironment
@@ -16,11 +16,13 @@ struct ProfileView: View {
     @State private var showDeleteConfirm = false
     @State private var errorMessage: String?
     @State private var copied = false
+    @State private var showReauth = false
+    @State private var isDeleting = false
     
     var body: some View {
         NavigationStack {
             List {
-                if isLoading {
+                if user == nil && isLoading {
                     ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
                 } else if let user {
                     Section {
@@ -36,6 +38,11 @@ struct ProfileView: View {
                                     .frame(minHeight: 44)
                             }
                             .accessibilityLabel("Copy user tag \(user.userTag)")
+                            ShareLink(item: "Add me on Rematch: @\(user.userTag)") {
+                                Label("Share my tag", systemImage: "square.and.arrow.up")
+                                    .font(.subheadline)
+                                    .frame(minHeight: 44)
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
@@ -63,8 +70,9 @@ struct ProfileView: View {
                                 .frame(minHeight: 44)
                         }
                         Button(role: .destructive) { showDeleteConfirm = true } label: {
-                            Label("Delete Account", systemImage: "trash").frame(minHeight: 44)
+                            Label(isDeleting ? "Deleting…" : "Delete Account", systemImage: "trash").frame(minHeight: 44)
                         }
+                        .disabled(isDeleting)
                     }
                 } else {
                     ContentUnavailableView("Not signed in", systemImage: "person.crop.circle.badge.exclamationmark",
@@ -72,16 +80,23 @@ struct ProfileView: View {
                 }
             }
             .navigationTitle("Me")
-            .refreshable { loadUser() }
-            .onAppear {
-                loadUser()
+            .refreshable { await loadUser() }
+            .task {
+                await loadUser()
                 #if DEBUG
                 if DebugLaunch.has("-deleteAccount") {
-                    Task { try? await Task.sleep(for: .seconds(2)); await handleDeleteAccount() }
+                    try? await Task.sleep(for: .seconds(2)); await handleDeleteAccount()
                 }
                 #endif
             }
-            .confirmationDialog("Sign Out", isPresented: $showSignOutConfirm) {
+            .sheet(isPresented: $showReauth) {
+                ReauthSheet(environment: environment) {
+                    showReauth = false
+                    Task { await handleDeleteAccount() }
+                }
+                .presentationDetents([.medium])
+            }
+            .confirmationDialog("Sign Out", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) { Task { await handleSignOut() } }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -97,28 +112,24 @@ struct ProfileView: View {
         }
     }
     
-    private func loadUser() {
-        isLoading = true
-        errorMessage = nil
-        
+    /// Keeps the current profile on screen while refreshing (no spinner flicker on tab appear/pull),
+    /// and awaits the work so `.refreshable` shows its spinner for the real duration.
+    private func loadUser() async {
         guard let uid = environment.authProvider.currentUserUid else {
             user = nil
             isLoading = false
             return
         }
-        
-        Task {
-            do {
-                user = try await environment.userRepository.getUser(uid: uid)
-            } catch {
-                errorMessage = "Failed to load profile"
-                user = nil
-            }
-            
-            isLoading = false
+        if user == nil { isLoading = true }
+        defer { isLoading = false }
+        do {
+            user = try await environment.userRepository.getUser(uid: uid)
+            errorMessage = nil
+        } catch {
+            if user == nil { errorMessage = "Couldn't load your profile. Pull to retry." }
         }
     }
-    
+
     private func handleSignOut() async {
         do {
             try environment.authProvider.signOut()
@@ -128,30 +139,35 @@ struct ProfileView: View {
         }
     }
     
-    /// Order matters: Firestore rules need an authenticated user, so cleanup must happen BEFORE the
-    /// auth user is deleted. To avoid losing data when Firebase demands a recent login, check that
-    /// first and abort before touching anything.
+    /// Order matters: Firestore rules need an authenticated user, so cleanup happens BEFORE the
+    /// auth user is deleted. Firebase demands a recent sign-in for deletion, so when ours is stale
+    /// we re-authenticate first (Apple or password) and only then touch any data.
     private func handleDeleteAccount() async {
-        guard let uid = environment.authProvider.currentUserUid else { return }
+        guard let uid = environment.authProvider.currentUserUid, !isDeleting else { return }
         errorMessage = nil
 
         guard environment.authProvider.hasRecentSignIn else {
-            Haptics.error()
-            errorMessage = AuthError.requiresRecentLogin.errorDescription
+            showReauth = true
             return
         }
 
+        isDeleting = true
+        defer { isDeleting = false }
         do {
-            // 1. Firestore cleanup (user document + user-tag lock) while still authenticated
-            try await environment.userRepository.deleteUser(uid: uid)
+            // 1. Firestore cleanup (user document + user-tag lock) while still authenticated.
+            //    A missing profile doc must not block deleting the sign-in itself.
+            do { try await environment.userRepository.deleteUser(uid: uid) }
+            catch UserRepositoryError.notFound { /* nothing to clean up */ }
             // 2. Delete the auth user
             try await environment.authProvider.deleteCurrentUser()
             // 3. Route to onboarding
             try? environment.authProvider.signOut()
             environment.refreshAuth()
+        } catch AuthError.requiresRecentLogin {
+            showReauth = true
         } catch {
             Haptics.error()
-            errorMessage = "Failed to delete account: \(error.localizedDescription)"
+            errorMessage = "Couldn't delete your account: \(error.localizedDescription)"
         }
     }
 
@@ -167,35 +183,102 @@ struct ProfileView: View {
     }
 }
 
-// MARK: - Profile Menu Item
+// MARK: - Re-authentication (before account deletion)
 
-struct ProfileMenuItem: View {
-    let icon: String
-    let title: String
-    var color: Color = .secondary
-    let action: () -> Void
-    
+struct ReauthSheet: View {
+    let environment: AppEnvironment
+    let onReauthenticated: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var errorMessage: String?
+    @State private var isWorking = false
+    @State private var appleNonce: String?
+
+    private var method: SignInMethod { environment.authProvider.primarySignInMethod }
+
     var body: some View {
-        Button(action: action) {
-            HStack {
-                Image(systemName: icon)
-                    .foregroundColor(color)
-                    .frame(width: 30)
-                
-                Text(title)
-                    .font(.body)
-                
-                Spacer()
-                
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+        NavigationStack {
+            VStack(alignment: .leading, spacing: Spacing.lg.rawValue) {
+                Text("For your security, confirm it's you before we delete your account.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+
+                if method == .apple {
+                    SignInWithAppleButton(.continue) { request in
+                        let nonce = environment.authProvider.generateNonce()
+                        appleNonce = nonce
+                        request.requestedScopes = []
+                        request.nonce = environment.authProvider.hashNonce(nonce)
+                    } onCompletion: { result in
+                        handleApple(result)
+                    }
+                    .frame(height: 50)
+                } else {
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .padding(.horizontal, Spacing.md.rawValue)
+                        .frame(minHeight: 48)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous))
+                    Button {
+                        Task { await reauthWithPassword() }
+                    } label: {
+                        Group { if isWorking { ProgressView() } else { Text("Confirm") } }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(password.isEmpty || isWorking)
+                }
+
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.red)
+                }
+                Spacer(minLength: 0)
             }
-            .padding()
-            .background(Color.secondary.opacity(0.05))
-            .cornerRadius(10)
+            .padding(Spacing.lg.rawValue)
+            .navigationTitle("Confirm it's you")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .accessibilityLabel(title)
+    }
+
+    private func reauthWithPassword() async {
+        isWorking = true; errorMessage = nil
+        defer { isWorking = false }
+        do {
+            try await environment.authProvider.reauthenticate(password: password)
+            onReauthenticated()
+        } catch let e as AuthError {
+            errorMessage = e.errorDescription
+            Haptics.error()
+        } catch {
+            errorMessage = "Couldn't confirm. Please try again."
+            Haptics.error()
+        }
+    }
+
+    private func handleApple(_ result: Result<ASAuthorization, Error>) {
+        switch result {
+        case .success(let auth):
+            guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8),
+                  let nonce = appleNonce else { errorMessage = "Couldn't read the Apple credential."; return }
+            let credential = environment.authProvider.createAppleCredential(idToken: token, rawNonce: nonce)
+            Task {
+                isWorking = true; defer { isWorking = false }
+                do {
+                    try await environment.authProvider.reauthenticate(appleCredential: credential)
+                    onReauthenticated()
+                } catch let e as AuthError {
+                    errorMessage = e.errorDescription; Haptics.error()
+                } catch {
+                    errorMessage = "Couldn't confirm. Please try again."; Haptics.error()
+                }
+            }
+        case .failure(let error):
+            if (error as? ASAuthorizationError)?.code == .canceled { return }
+            errorMessage = "Apple sign-in failed. Please try again."
+        }
     }
 }
 
