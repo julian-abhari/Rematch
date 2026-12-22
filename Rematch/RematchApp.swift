@@ -22,6 +22,7 @@ struct RematchApp: App {
 /// Root view with auth gate
 struct RootView: View {
     @EnvironmentObject var environment: AppEnvironment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     var body: some View {
         Group {
@@ -31,6 +32,19 @@ struct RootView: View {
             } else {
                 TabNavigationView()
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            #if DEBUG
+            if DebugLaunch.has("-showA11y") {
+                Text("RM:\(reduceMotion ? "on" : "off") VO:\(UIAccessibility.isVoiceOverRunning ? "on" : "off")")
+                    .font(.caption2.monospaced()).padding(4).background(.yellow).foregroundStyle(.black)
+                    .padding(.top, 50)
+            }
+            #endif
+        }
+        // Respect Reduce Motion app-wide: drop implicit/explicit animations from every transaction
+        .transaction { t in
+            if reduceMotion { t.animation = nil }
         }
         .task(id: environment.isSignedIn) {
             guard environment.isSignedIn, let uid = environment.authProvider.currentUserUid else {
