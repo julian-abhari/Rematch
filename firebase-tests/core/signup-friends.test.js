@@ -421,6 +421,23 @@ describe("unfriend (review_auth_v2 Should-fix 2)", () => {
   });
 });
 
+describe("outgoing requests query (FirestoreFriendRepository.getOutgoingRequests)", () => {
+  beforeEach(async () => {
+    await seedUser("alice");
+    await seedUser("bob");
+    await seedUser("carol");
+    await sendFriendRequestClient("alice", "bob");
+    await sendFriendRequestClient("carol", "bob");
+  });
+  it("sender lists exactly their own pending requests (fromUid == me && status == pending)", async () => {
+    const snap = await as("alice").collection("friendRequests").where("fromUid", "==", "alice").where("status", "==", "pending").get();
+    expect(snap.docs.map((d) => d.id)).toEqual(["alice_bob"]);
+  });
+  it("NEGATIVE: listing someone else's outgoing requests is denied", async () => {
+    await expect(as("alice").collection("friendRequests").where("fromUid", "==", "carol").where("status", "==", "pending").get()).rejects.toThrow(/for 'list'|PERMISSION_DENIED|permission/i);
+  });
+});
+
 describe("matches: participantIds is unconditionally immutable", () => {
   it("an update that deletes participantIds is denied; normal edits pass", async () => {
     await seedUser("alice");
