@@ -42,7 +42,7 @@ struct FriendsView: View {
 
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.red)
+                        .font(.footnote).foregroundStyle(Brand.heart)
                         .padding(.horizontal, Spacing.lg.rawValue)
                 }
 
@@ -291,7 +291,7 @@ struct SearchTab: View {
                 if let error = searchError {
                     Label(error, systemImage: "wifi.exclamationmark")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Brand.heart)
                         .padding(.horizontal, Spacing.lg.rawValue)
                 }
 
@@ -366,7 +366,7 @@ struct SearchResultCard: View {
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Brand.heart)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -385,7 +385,7 @@ struct SearchResultCard: View {
                 .accessibilityLabel("Add \(user.displayName) as friend")
             case .requested:
                 Label("Requested", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Brand.forest)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .accessibilityLabel("Friend request sent to \(user.displayName)")
             case .friends:
@@ -526,7 +526,7 @@ struct FriendRequestCard: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.green)
+                .tint(Brand.forest)
                 .disabled(isProcessing)
                 .accessibilityLabel("Accept friend request from \(senderName)")
 

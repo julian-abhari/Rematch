@@ -81,7 +81,7 @@ struct MatchesView: View {
                     filterBar
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(Brand.heart)
                     }
                     content
                 }

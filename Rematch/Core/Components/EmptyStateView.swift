@@ -48,13 +48,9 @@ struct EmptyStateView: View {
             if let actionLabel = actionLabel, let onAction = onAction {
                 Button(action: onAction) {
                     Text(actionLabel)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 12)
-                        .background(Color.accentColor)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .accessibilityHint("Taps to create new content")
             }
         }

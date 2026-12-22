@@ -39,60 +39,56 @@ struct ProfileStepView: View {
     private var canContinue: Bool { !trimmedName.isEmpty && tagState == .available && !isLoading }
 
     var body: some View {
-        StepScaffold(title: "Claim your tag", subtitle: "Friends find you by your tag. Pick something people will remember.") {
-            VStack(alignment: .leading, spacing: 24) {
+        StepScaffold(title: "Claim Your Tag", subtitle: "Friends find you by your tag. Pick something people will remember.") {
+            Section {
                 HStack {
                     Spacer()
-                    InitialsAvatar(name: trimmedName.isEmpty ? "?" : trimmedName, size: 88, ring: true)
+                    InitialsAvatar(name: trimmedName.isEmpty ? "?" : trimmedName, size: 80)
                         .animation(.snappy, value: trimmedName)
                     Spacer()
                 }
+                .listRowBackground(Color.clear)
+            }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    fieldLabel("Display name")
-                    TextField("What should friends call you?", text: $displayName)
-                        .textContentType(.name)
-                        .textInputAutocapitalization(.words)
-                        .submitLabel(.next)
-                        .focused($focus, equals: .name)
-                        .onSubmit { focus = .tag }
-                        .onChange(of: displayName) { _, v in if v.count > 30 { displayName = String(v.prefix(30)) } }
-                        .fieldChrome(focused: focus == .name)
+            Section("Display Name") {
+                TextField("What should friends call you?", text: $displayName)
+                    .textContentType(.name)
+                    .textInputAutocapitalization(.words)
+                    .submitLabel(.next)
+                    .focused($focus, equals: .name)
+                    .onSubmit { focus = .tag }
+                    .onChange(of: displayName) { _, v in if v.count > 30 { displayName = String(v.prefix(30)) } }
+            }
+
+            Section {
+                HStack(spacing: 4) {
+                    Text("@").foregroundStyle(.secondary)
+                    TextField("your_tag", text: $userTag)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($focus, equals: .tag)
+                        .onChange(of: userTag) { _, v in
+                            let lowered = v.lowercased()
+                            if lowered != v { userTag = lowered }
+                            claimError = nil
+                        }
+                    statusIcon
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    fieldLabel("User tag")
-                    HStack(spacing: 4) {
-                        Text("@").font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
-                        TextField("your_tag", text: $userTag)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .focused($focus, equals: .tag)
-                            .onChange(of: userTag) { _, v in
-                                let lowered = v.lowercased()
-                                if lowered != v { userTag = lowered }
-                                claimError = nil
-                            }
-                        statusIcon
-                    }
-                    .fieldChrome(focused: focus == .tag, invalid: isInvalidState)
-
-                    TagStatusBanner(state: tagState)
-                        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: tagState)
-
+            } header: {
+                Text("User Tag")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    TagStatusLabel(state: tagState)
                     Text("3–20 characters: letters, numbers, dots and underscores.")
-                        .font(.system(.footnote, design: .rounded))
-                        .foregroundStyle(.secondary)
+                    if let claimError { InlineMessage(text: claimError) }
                 }
-
-                if let claimError { InlineMessage(text: claimError) }
             }
         } actions: {
             Button { Task { await claimTag() } } label: {
-                PillLabel(title: "Continue", loading: isLoading)
+                ActionLabel("Continue", loading: isLoading)
             }
-            .buttonStyle(.pill)
+            .primaryAction()
             .disabled(!canContinue)
         }
         .task(id: normalizedTag) { await checkAvailability() }
@@ -108,24 +104,13 @@ struct ProfileStepView: View {
         .sensoryFeedback(.selection, trigger: tagState)
     }
 
-    private func fieldLabel(_ text: String) -> some View {
-        Text(text).font(.system(.footnote, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
-            .textCase(.uppercase).tracking(0.6)
-    }
-
-    private var isInvalidState: Bool {
-        switch tagState { case .invalid, .taken, .failed: true; default: false }
-    }
-
     @ViewBuilder private var statusIcon: some View {
         switch tagState {
-        case .checking: ProgressView().transition(.scale.combined(with: .opacity))
+        case .checking: ProgressView()
         case .available:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Brand.mint).font(.title3)
-                .transition(.scale.combined(with: .opacity))
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Brand.forest)
         case .taken, .invalid, .failed:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).font(.title3)
-                .transition(.scale.combined(with: .opacity))
+            Image(systemName: "xmark.circle.fill").foregroundStyle(Brand.heart)
         case .idle: EmptyView()
         }
     }
@@ -196,47 +181,26 @@ struct ProfileStepView: View {
     }
 }
 
-// MARK: - Live availability banner
+// MARK: - Live availability status
 
-/// Big animated status under the tag field: checking / available / taken / invalid.
-private struct TagStatusBanner: View {
+/// Status under the tag field: checking / available / taken / invalid.
+private struct TagStatusLabel: View {
     let state: ProfileStepView.TagState
 
     var body: some View {
-        Group {
-            switch state {
-            case .idle:
-                EmptyView()
-            case .checking:
-                banner(icon: "ellipsis", text: "Checking availability…", color: .secondary, fill: Color.primary.opacity(0.06), pulse: true)
-            case .available:
-                banner(icon: "checkmark.seal.fill", text: "It's yours. Nobody has it yet.", color: Brand.availableText,
-                    fill: Brand.mint.opacity(0.18))
-            case .taken:
-                banner(icon: "person.fill.xmark", text: "Already taken. Try another.", color: .red, fill: Color.red.opacity(0.12))
-            case .invalid(let why):
-                banner(icon: "exclamationmark.triangle.fill", text: why, color: .orange, fill: Color.orange.opacity(0.14))
-            case .failed(let why):
-                banner(icon: "wifi.exclamationmark", text: why, color: .red, fill: Color.red.opacity(0.12))
-            }
+        switch state {
+        case .idle:
+            EmptyView()
+        case .checking:
+            Label("Checking availability…", systemImage: "ellipsis").foregroundStyle(.secondary)
+        case .available:
+            Label("It's yours. Nobody has it yet.", systemImage: "checkmark.seal.fill").foregroundStyle(Brand.forest)
+        case .taken:
+            Label("Already taken. Try another.", systemImage: "person.fill.xmark").foregroundStyle(Brand.heart)
+        case .invalid(let why):
+            Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.warning)
+        case .failed(let why):
+            Label(why, systemImage: "wifi.exclamationmark").foregroundStyle(Brand.heart)
         }
-        .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
-    }
-
-    private func banner(icon: String, text: String, color: Color, fill: Color, pulse: Bool = false) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(.title3, design: .rounded).weight(.semibold))
-                .symbolEffect(.pulse, isActive: pulse)
-            Text(text)
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }

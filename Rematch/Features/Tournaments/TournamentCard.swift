@@ -37,7 +37,7 @@ struct TournamentCard: View {
             TournamentProgressBar(
                 covered: tournament.coveredGameIds.count,
                 total: tournament.gameIds.count,
-                tint: tournament.status == .completed ? .green : .accentColor
+                tint: tournament.status == .completed ? Brand.gold : Color.accentColor
             )
             
             // Completed tournaments (incl. unscheduled Quick Matches) show when they finished.
@@ -116,9 +116,9 @@ struct TournamentCard: View {
     
     private var statusColor: Color {
         switch tournament.status {
-        case .upcoming: .orange
-        case .ongoing: .blue
-        case .completed: .green
+        case .upcoming: Brand.shield
+        case .ongoing: Brand.forest
+        case .completed: Brand.goldText
         }
     }
     

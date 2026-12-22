@@ -40,24 +40,26 @@ struct AuthStepView: View {
 
     var body: some View {
         StepScaffold(
-            title: isSignUp ? "Create your account" : "Welcome back",
-            subtitle: isSignUp ? "Takes about a minute. No spam, ever." : "Sign in to pick up where you left off."
+            title: isSignUp ? "Create Your Account" : "Welcome Back",
+            subtitle: isSignUp ? "Takes about a minute." : "Sign in to pick up where you left off."
         ) {
             content
         } actions: {
             if showEmailForm {
                 Button { Task { await handleEmailAuth() } } label: {
-                    PillLabel(title: isSignUp ? "Create account" : "Sign in", loading: isLoading)
+                    ActionLabel(isSignUp ? "Create Account" : "Sign In", loading: isLoading)
                 }
-                .buttonStyle(.pill)
+                .primaryAction()
                 .disabled(!canSubmit)
             }
             Button {
                 withAnimation(.snappy) { mode = isSignUp ? .signIn : .signUp; errorMessage = nil }
             } label: {
                 Text(isSignUp ? "Already have an account? **Sign in**" : "New here? **Create an account**")
+                    .frame(minHeight: 44)
             }
-            .buttonStyle(TextLinkStyle())
+            .buttonStyle(.borderless)
+            .font(.subheadline)
         }
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)
@@ -71,85 +73,75 @@ struct AuthStepView: View {
 
     // MARK: Content
 
-    private var content: some View {
-        VStack(spacing: 16) {
+    @ViewBuilder private var content: some View {
+        Section {
             SignInWithAppleButton(isSignUp ? .signUp : .signIn,
                                   onRequest: handleAppleSignInRequest,
                                   onCompletion: handleAppleSignInCompletion)
                 .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
-                .frame(height: PillButtonStyle.height)
-                .clipShape(Capsule(style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 12, y: 6)
+                .frame(height: 50)
                 .disabled(isLoading)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+        } footer: {
+            if let errorMessage, !showEmailForm { InlineMessage(text: errorMessage) }
+        }
 
-            if !showEmailForm {
-                HStack(spacing: 12) {
-                    Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                    Text("or").font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
-                    Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                }
+        if !showEmailForm {
+            Section {
                 Button {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { showEmailForm = true }
+                    withAnimation(.snappy) { showEmailForm = true }
                     focus = .email
                 } label: {
-                    Label("Continue with email", systemImage: "envelope.fill")
+                    Label("Continue with Email", systemImage: "envelope")
                 }
-                .buttonStyle(OutlinePillStyle())
-            } else {
-                emailForm.transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-
-            if let errorMessage, !showEmailForm {
-                InlineMessage(text: errorMessage)
-            }
+        } else {
+            emailForm
         }
     }
 
-    private var emailForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
-                Text("or use email").font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
-                Rectangle().fill(.primary.opacity(0.12)).frame(height: 1)
+    @ViewBuilder private var emailForm: some View {
+        Section {
+            TextField("Email", text: $email)
+                .keyboardType(.emailAddress)
+                .textContentType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+                .focused($focus, equals: .email)
+                .onSubmit { focus = .password }
+        } header: {
+            Text("Email")
+        } footer: {
+            if emailTouched && !emailValid && !email.isEmpty {
+                InlineMessage(text: "Enter a valid email address.")
             }
-
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Email", text: $email)
-                    .keyboardType(.emailAddress)
-                    .textContentType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.next)
-                    .focused($focus, equals: .email)
-                    .onSubmit { focus = .password }
-                    .fieldChrome(focused: focus == .email, invalid: emailTouched && !emailValid && !email.isEmpty)
-                if emailTouched && !emailValid && !email.isEmpty {
-                    InlineMessage(text: "Enter a valid email address.")
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SecureField("Password", text: $password)
-                    .textContentType(isSignUp ? .newPassword : .password)
-                    .submitLabel(.go)
-                    .focused($focus, equals: .password)
-                    .onSubmit { if canSubmit { Task { await handleEmailAuth() } } }
-                    .fieldChrome(focused: focus == .password, invalid: passwordTouched && !passwordValid && !password.isEmpty)
-                if isSignUp && !password.isEmpty && !passwordValid {
-                    InlineMessage(text: "At least 6 characters.", tint: .orange, icon: "info.circle.fill")
-                } else if isSignUp {
-                    Text("At least 6 characters.")
-                        .font(.system(.footnote, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if let errorMessage { InlineMessage(text: errorMessage) }
         }
-        .animation(.snappy, value: errorMessage)
         .onChange(of: focus) { old, _ in
             if old == .email { emailTouched = true }
             if old == .password { passwordTouched = true }
+        }
+
+        Section {
+            SecureField("Password", text: $password)
+                .textContentType(isSignUp ? .newPassword : .password)
+                .submitLabel(.go)
+                .focused($focus, equals: .password)
+                .onSubmit { if canSubmit { Task { await handleEmailAuth() } } }
+        } header: {
+            Text("Password")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if isSignUp {
+                    if !password.isEmpty && !passwordValid {
+                        InlineMessage(text: "At least 6 characters.", tint: Brand.warning, icon: "info.circle.fill")
+                    } else {
+                        Text("At least 6 characters.")
+                    }
+                }
+                if let errorMessage { InlineMessage(text: errorMessage) }
+            }
         }
     }
 

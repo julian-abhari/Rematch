@@ -87,7 +87,7 @@ struct TournamentGamePickerView: View {
                         viewModel.removeGame(game)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(.red)
+                            .foregroundStyle(Brand.heart)
                     }
                 }
             }

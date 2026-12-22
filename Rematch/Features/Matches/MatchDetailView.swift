@@ -94,7 +94,7 @@ struct MatchDetailView: View {
                 }
                 if let errorMessage {
                     Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.red)
+                        .font(.footnote).foregroundStyle(Brand.heart)
                 }
             }
             .padding(Spacing.lg.rawValue)
@@ -149,7 +149,7 @@ struct MatchDetailView: View {
                 heroSide(left)
                 if match.mode == .versus, let a = score(left), let b = score(right) {
                     Text("\(Int(a)) – \(Int(b))")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .font(.largeTitle.bold())
                         .minimumScaleFactor(0.6)
                         .accessibilityLabel("\(Int(a)) to \(Int(b))")
                 } else {
@@ -174,9 +174,9 @@ struct MatchDetailView: View {
 
     private var heroTint: Color {
         switch match.result.type {
-        case .win: winnerUid == myUid ? .green : .red
-        case .coopWin: .green
-        case .coopLoss: .red
+        case .win: winnerUid == myUid ? Brand.forest : Brand.heart
+        case .coopWin: Brand.forest
+        case .coopLoss: Brand.heart
         default: .accentColor
         }
     }

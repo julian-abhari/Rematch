@@ -23,7 +23,7 @@ struct ConfettiView: View {
     }
     
     private let pieces: [Piece] = {
-        let colors: [Color] = [.green, .orange, .pink, .blue, .yellow, .purple]
+        let colors: [Color] = [Brand.forest, Brand.gold, Brand.shield, Brand.heart, Brand.gold, Brand.forest]
         return (0..<44).map { i in
             Piece(id: i,
                   x: CGFloat.random(in: 0...1),

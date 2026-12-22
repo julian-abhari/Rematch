@@ -82,7 +82,7 @@ struct HomeView: View {
                 .padding(.horizontal, Spacing.lg.rawValue)
                 .padding(.bottom, Spacing.xl.rawValue)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Brand.parchment)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showFriends, onDismiss: { Task { await loadContent() } }) {
                 NavigationStack { FriendsView(environment: environment, embedded: true) }
@@ -99,7 +99,6 @@ struct HomeView: View {
                         .padding(.horizontal, Spacing.lg.rawValue)
                         .frame(minHeight: 44)
                         .background(.regularMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                         .padding(.top, Spacing.sm.rawValue)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .accessibilityAddTraits(.isStaticText)
@@ -145,7 +144,7 @@ struct HomeView: View {
 
     private func errorBanner(_ message: String) -> some View {
         HStack(spacing: Spacing.md.rawValue) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Brand.warning)
             Text(message).font(.footnote)
             Spacer()
             Button("Retry") { Task { await loadContent() } }
@@ -275,7 +274,7 @@ struct HomeView: View {
         VStack(spacing: Spacing.lg.rawValue) {
             HStack(spacing: Spacing.md.rawValue) {
                 Circle().frame(width: 64, height: 64)
-                Text("0 – 0").font(.system(size: scoreSize, weight: .bold, design: .rounded)).frame(maxWidth: .infinity)
+                Text("0 – 0").font(.system(size: scoreSize, weight: .bold)).frame(maxWidth: .infinity)
                 Circle().frame(width: 64, height: 64)
             }
             RoundedRectangle(cornerRadius: Radius.md.rawValue).frame(height: 50)
@@ -296,7 +295,7 @@ struct HomeView: View {
                            expression: streak > 0 ? .smug : (streak < 0 ? .shocked : .neutral))
                 VStack(spacing: Spacing.sm.rawValue) {
                     Text("\(record.player1Wins) – \(record.player2Wins)")
-                        .font(.system(size: scoreSize, weight: .bold, design: .rounded))
+                        .font(.system(size: scoreSize, weight: .bold))
                         .monospacedDigit()
                         .minimumScaleFactor(0.5)
                         .contentTransition(.numericText())
@@ -338,12 +337,7 @@ struct HomeView: View {
         .padding(Spacing.lg.rawValue)
         .background(
             RoundedRectangle(cornerRadius: Radius.xl.rawValue, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [Color.accentColor.opacity(0.22), Color.accentColor.opacity(0.06)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing))
-                .background(
-                    RoundedRectangle(cornerRadius: Radius.xl.rawValue, style: .continuous)
-                        .fill(Color(.secondarySystemGroupedBackground)))
+                .fill(Color(.secondarySystemGroupedBackground))
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel("You versus \(rival.displayName): \(record.player1Wins) wins, \(record.player2Wins) losses\(record.draws > 0 ? ", \(record.draws) draws" : "")")
@@ -363,7 +357,7 @@ struct HomeView: View {
         let title: String
         let symbol: String
         let tint: Color
-        if streak > 0 { title = "Win streak \(streak)"; symbol = "flame.fill"; tint = .orange }
+        if streak > 0 { title = "Win streak \(streak)"; symbol = "flame.fill"; tint = Brand.gold }
         else if streak < 0 { title = "Lost \(-streak) in a row"; symbol = "arrow.down.right"; tint = .secondary }
         else { title = "No streak"; symbol = "equal"; tint = .secondary }
         return HStack(spacing: Spacing.md.rawValue) {
@@ -463,7 +457,7 @@ struct MatchRow: View {
                         .font(.headline)
                     Text(matchResultText)
                         .font(.subheadline)
-                        .foregroundStyle(didIWin ? Color.green : Color.secondary)
+                        .foregroundStyle(didIWin ? Brand.forest : Color.secondary)
                     if let desc = match.description, !desc.isEmpty {
                         Text(desc)
                             .font(.caption)

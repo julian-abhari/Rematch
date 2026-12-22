@@ -2,7 +2,7 @@
 //  OnboardingDoneView.swift
 //  Rematch
 //
-//  Final step: celebratory hand-off to Home.
+//  Final step: hand-off to Home.
 //
 
 import SwiftUI
@@ -19,46 +19,42 @@ struct OnboardingDoneView: View {
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                Spacer(minLength: 24)
-                VStack(spacing: 28) {
-                    ZStack {
-                        Circle().fill(Brand.accent).frame(width: 132, height: 132)
-                            .shadow(color: Brand.violet.opacity(0.5), radius: 30, y: 14)
-                        Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1).frame(width: 132, height: 132)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 56, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .symbolEffect(.bounce, value: appeared)
-                    }
-                    .scaleEffect(appeared ? 1 : 0.5)
-                    .opacity(appeared ? 1 : 0)
-
-                    VStack(spacing: 10) {
-                        Text(firstName.isEmpty ? "You're in." : "You're in, \(firstName).")
-                            .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+            ScrollView {
+                VStack(spacing: 20) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 80))
+                        .foregroundStyle(Brand.forest)
+                        .symbolEffect(.bounce, value: appeared)
+                        .accessibilityHidden(true)
+                    VStack(spacing: 8) {
+                        Text(firstName.isEmpty ? "You're All Set" : "You're All Set, \(firstName)")
+                            .font(.largeTitle.bold())
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
-                        Text("Log your first match, start a tournament, or just see what your friends are up to.")
-                            .font(.system(.body, design: .rounded))
+                        Text("Log your first match, start a tournament, or see what your friends are up to.")
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 16)
                 }
                 .padding(.horizontal, 24)
-                Spacer()
-                Button(action: onFinish) { Text("Go to Home") }
-                    .buttonStyle(.pill)
-                    .padding(.horizontal, 24).padding(.bottom, 12)
-                    .opacity(appeared ? 1 : 0)
+                .padding(.top, 96)
+                .frame(maxWidth: .infinity)
+                .opacity(appeared ? 1 : 0)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button(action: onFinish) { ActionLabel("Go to Home") }
+                    .primaryAction()
+                    .padding(.horizontal, 24).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
             }
             if showConfetti { ConfettiView().ignoresSafeArea() }
         }
         .sensoryFeedback(.success, trigger: appeared)
         .onAppear {
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.7).delay(0.1)) { appeared = true }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) { appeared = true }
             if !reduceMotion { showConfetti = true }
         }
     }

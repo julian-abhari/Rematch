@@ -35,10 +35,10 @@ struct AddFriendStepView: View {
     }
 
     var body: some View {
-        StepScaffold(title: "Add a friend", subtitle: "Rivalries need two. Search for a friend by their tag.") {
-            VStack(alignment: .leading, spacing: 20) {
+        StepScaffold(title: "Add a Friend", subtitle: "Rivalries need two. Search for a friend by their tag.") {
+            Section {
                 HStack(spacing: 4) {
-                    Text("@").font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.secondary)
+                    Text("@").foregroundStyle(.secondary)
                     TextField("their_tag", text: $query)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -49,44 +49,44 @@ struct AddFriendStepView: View {
                     if isSearching { ProgressView() }
                     else {
                         Button { Task { await search() } } label: {
-                            Image(systemName: "magnifyingglass").font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                            Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
                         }
+                        .buttonStyle(.borderless)
                         .disabled(cleanQuery.count < 3)
                         .accessibilityLabel("Search")
                     }
                 }
-                .fieldChrome(focused: focused)
-
-                if let found {
-                    resultCard(found).transition(.scale(scale: 0.95).combined(with: .opacity))
-                } else if searched {
-                    VStack(alignment: .leading, spacing: 8) {
-                        InlineMessage(text: "No one with that tag yet.", tint: .orange, icon: "person.fill.questionmark")
+            } header: {
+                Text("Their Tag")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if searched && found == nil {
+                        InlineMessage(text: "No one with that tag yet.", tint: Brand.warning, icon: "person.fill.questionmark")
                         Text("Not on Rematch yet? Send them an invite instead.")
-                            .font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
                     }
+                    if let errorMessage { InlineMessage(text: errorMessage) }
                 }
-
-                if let errorMessage { InlineMessage(text: errorMessage) }
-
-                ShareLink(item: inviteText) {
-                    Label("Invite a friend by message", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(OutlinePillStyle())
-
-                Text("You can do this any time in Me → Friends.")
-                    .font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary)
             }
-            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: found?.id)
-            .animation(.snappy, value: sent)
+
+            if let found {
+                Section { resultRow(found) }
+            }
+
+            Section {
+                ShareLink(item: inviteText) {
+                    Label("Invite a Friend by Message", systemImage: "square.and.arrow.up")
+                }
+            } footer: {
+                Text("You can do this any time in Me → Friends.")
+            }
         } actions: {
             if sent {
-                Button(action: onNext) { Text("Continue") }.buttonStyle(.pill)
+                Button(action: onNext) { ActionLabel("Continue") }.primaryAction()
             } else {
-                Button(action: onNext) { Text("Skip for now") }.buttonStyle(OutlinePillStyle())
+                Button(action: onNext) { ActionLabel("Skip for Now") }.secondaryAction()
             }
         }
+        .animation(.snappy, value: found?.id)
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)
         .onAppear {
@@ -96,34 +96,27 @@ struct AddFriendStepView: View {
         }
     }
 
-    private func resultCard(_ user: User) -> some View {
-        HStack(spacing: 14) {
-            InitialsAvatar(name: user.displayName, size: 52)
+    private func resultRow(_ user: User) -> some View {
+        HStack(spacing: 12) {
+            InitialsAvatar(name: user.displayName, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(user.displayName).font(.system(.headline, design: .rounded))
-                Text("@\(user.userTag)").font(.system(.subheadline, design: .rounded)).foregroundStyle(.secondary)
+                Text(user.displayName).font(.headline)
+                Text("@\(user.userTag)").font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
             if sent {
                 Label("Sent", systemImage: "checkmark")
-                    .font(.system(.subheadline, design: .rounded).weight(.bold))
-                    .foregroundStyle(Brand.mint)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Brand.forest)
             } else {
                 Button { Task { await send(to: user) } } label: {
-                    PillLabel(title: "Add", loading: isSending)
-                        .font(.system(.subheadline, design: .rounded).weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 20).frame(minHeight: 44)
-                        .background(Brand.accent, in: Capsule())
+                    ActionLabel("Add", loading: isSending)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
                 .disabled(isSending)
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.background.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
     }
 
     private func search() async {
