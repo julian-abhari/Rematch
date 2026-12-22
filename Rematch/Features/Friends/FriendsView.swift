@@ -17,6 +17,9 @@ struct FriendsView: View {
     @State private var searchedUser: User?
     @State private var isSearching = false
     @State private var searchError: String?
+    @State private var hasSearched = false
+    @State private var sentRequestUids: Set<String> = []
+    @State private var processingRequestIds: Set<String> = []
     
     @State private var pendingRequests: [FriendRequest] = []
     @State private var friendsList: [User] = []
@@ -43,21 +46,26 @@ struct FriendsView: View {
                 case .search:
                     SearchTab(
                         searchQuery: $searchQuery,
-                        searchedUser: $searchedUser,
+                        searchedUser: searchedUser,
                         isSearching: isSearching,
+                        hasSearched: hasSearched,
                         searchError: searchError,
-                        environment: environment,
-                        onSearch: { await searchUser() }
+                        myUid: environment.authProvider.currentUserUid,
+                        friendIds: Set(friendsList.map(\.id)),
+                        sentUids: sentRequestUids,
+                        onSearch: { await searchUser() },
+                        onAddFriend: { user in try await addFriend(user) }
                     )
                 case .requests:
                     RequestsTab(
                         pendingRequests: pendingRequests,
                         senders: senders,
+                        processing: processingRequestIds,
                         onAccept: { id in Task { await acceptRequest(id) } },
                         onDecline: { id in Task { await declineRequest(id) } }
                     )
                 case .friends:
-                    FriendsListTab(friendsList: friendsList, isLoading: isLoadingFriends)
+                    FriendsListTab(friendsList: friendsList, isLoading: isLoadingFriends && friendsList.isEmpty)
                 }
             }
             .background(Color(.systemGroupedBackground))
@@ -65,29 +73,48 @@ struct FriendsView: View {
             .onAppear {
                 loadFriendsData()
             }
+            .refreshable { await refreshAll() }
+            .sensoryFeedback(.error, trigger: errorMessage) { _, new in new != nil }
         }
     }
     
+    /// "@Tag", " tag " and "tag" all mean the same thing (the app copies tags as "@tag").
+    static func normalizedTag(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.hasPrefix("@") { t.removeFirst() }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     private func searchUser() async {
-        guard !searchQuery.trimmingCharacters(in: .whitespaces).isEmpty else {
-            searchedUser = nil
+        let tag = Self.normalizedTag(searchQuery)
+        guard !tag.isEmpty else {
+            searchedUser = nil; hasSearched = false; searchError = nil
             return
         }
-        
         isSearching = true
         searchError = nil
-        
+        defer { isSearching = false }
         do {
-            searchedUser = try await environment.userRepository.getUserByTag(searchQuery)
+            searchedUser = try await environment.userRepository.getUserByTag(tag)
+            hasSearched = true
         } catch {
-            searchError = "User not found: \(searchQuery)"
             searchedUser = nil
+            hasSearched = false
+            searchError = "Couldn't search right now. Check your connection and try again."
         }
-        
-        isSearching = false
     }
-    
+
+    /// Throws so the result card can show the failure; marks the user as requested on success.
+    private func addFriend(_ user: User) async throws {
+        guard let myUid = environment.authProvider.currentUserUid else { return }
+        try await environment.friendRepository.sendFriendRequest(fromUid: myUid, toUserTag: user.userTag)
+        sentRequestUids.insert(user.id)
+        Haptics.success()
+    }
+
     private func acceptRequest(_ requestId: String) async {
+        guard processingRequestIds.insert(requestId).inserted else { return }
+        defer { processingRequestIds.remove(requestId) }
         do {
             try await environment.friendRepository.acceptFriendRequest(requestId: requestId)
             // Refresh pending requests
@@ -100,6 +127,8 @@ struct FriendsView: View {
     }
     
     private func declineRequest(_ requestId: String) async {
+        guard processingRequestIds.insert(requestId).inserted else { return }
+        defer { processingRequestIds.remove(requestId) }
         do {
             try await environment.friendRepository.declineFriendRequest(requestId: requestId)
             // Refresh pending requests
@@ -128,7 +157,7 @@ struct FriendsView: View {
     private func refreshAll() async {
         guard let uid = environment.authProvider.currentUserUid else { return }
         errorMessage = nil
-        isLoadingFriends = true
+        isLoadingFriends = friendsList.isEmpty
         defer { isLoadingFriends = false }
         // Sync accepted requests where we were the requester (best effort)
         try? await environment.friendRepository.mirrorFriendRequests(uid: uid)
@@ -148,141 +177,161 @@ struct FriendsView: View {
 
 struct SearchTab: View {
     @Binding var searchQuery: String
-    @Binding var searchedUser: User?
-    @State var isSearching: Bool
-    @State var searchError: String?
-    let environment: AppEnvironment
+    let searchedUser: User?
+    let isSearching: Bool
+    let hasSearched: Bool
+    let searchError: String?
+    let myUid: String?
+    let friendIds: Set<String>
+    let sentUids: Set<String>
     let onSearch: () async -> Void
-    
+    let onAddFriend: (User) async throws -> Void
+
+    @FocusState private var fieldFocused: Bool
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
-                // Search input
-                HStack {
-                    TextField("Search by user-tag", text: $searchQuery)
-                        .autocapitalization(.none)
-                        .textFieldStyle(RoundedBorderTextFieldStyle())
-                    
+            VStack(spacing: Spacing.lg.rawValue) {
+                HStack(spacing: Spacing.sm.rawValue) {
+                    Image(systemName: "at").foregroundStyle(.secondary)
+                    TextField("Friend's user-tag", text: $searchQuery)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($fieldFocused)
+                        .onSubmit { Task { await onSearch() } }
                     if isSearching {
                         ProgressView()
-                            .scaleEffect(0.8)
                     } else if !searchQuery.isEmpty {
                         Button {
                             Task { await onSearch() }
                         } label: {
                             Image(systemName: "magnifyingglass")
-                                .foregroundColor(.accentColor)
+                                .frame(minWidth: 44, minHeight: 44)
                         }
+                        .accessibilityLabel("Search")
                     }
                 }
-                .padding(.horizontal)
-                
+                .padding(.horizontal, Spacing.md.rawValue)
+                .frame(minHeight: 48)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Radius.md.rawValue, style: .continuous))
+                .padding(.horizontal, Spacing.lg.rawValue)
+
                 if let error = searchError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding(.horizontal)
+                    Label(error, systemImage: "wifi.exclamationmark")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, Spacing.lg.rawValue)
                 }
-                
+
                 if let user = searchedUser {
-                    SearchResultCard(user: user, onAddFriend: {
-                        Task { await addFriend(user) }
-                    })
-                } else if !searchQuery.isEmpty && !isSearching && searchError == nil {
+                    SearchResultCard(user: user, status: status(for: user), onAddFriend: { try await onAddFriend(user) })
+                        .padding(.horizontal, Spacing.lg.rawValue)
+                } else if hasSearched && !isSearching && searchError == nil {
                     EmptyStateView(
-                        title: "No results",
-                        message: "Try a different user-tag",
+                        title: "No one with that tag",
+                        message: "Check the spelling. Tags look like @name and aren't case sensitive.",
                         actionLabel: nil,
                         onAction: nil
                     )
+                } else if searchQuery.isEmpty {
+                    Text("Ask your friend for their user-tag (Me tab) and enter it here.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, Spacing.xl.rawValue)
                 }
             }
-            .padding(.vertical)
+            .padding(.vertical, Spacing.lg.rawValue)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
-    
-    private func addFriend(_ user: User) async {
-        guard let myUid = environment.authProvider.currentUserUid else { return }
-        
-        do {
-            try await environment.friendRepository.sendFriendRequest(fromUid: myUid, toUserTag: user.userTag)
-            searchedUser = nil
-            searchQuery = ""
-        } catch let error as FriendRepositoryError {
-            // Show appropriate error message
-            print("Error sending friend request: \(error)")
-        } catch {
-            print("Unexpected error: \(error)")
-        }
+
+    private func status(for user: User) -> SearchResultCard.Status {
+        if user.id == myUid { return .you }
+        if friendIds.contains(user.id) { return .friends }
+        if sentUids.contains(user.id) { return .requested }
+        return .canAdd
     }
 }
 
 // MARK: - Search Result Card
 
 struct SearchResultCard: View {
+    enum Status { case canAdd, requested, friends, you }
+
     let user: User
-    let onAddFriend: () async -> Void
-    
+    let status: Status
+    let onAddFriend: () async throws -> Void
+
     @State private var isAdding = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
+        VStack(spacing: Spacing.md.rawValue) {
+            HStack(spacing: Spacing.md.rawValue) {
                 AvatarView(config: user.avatar, size: 50, name: user.displayName, id: user.id)
-                
-                VStack(alignment: .leading) {
-                    Text(user.displayName)
-                        .font(.headline)
-                    
-                    Text("@\(user.userTag)")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(user.displayName).font(.headline)
+                    Text("@\(user.userTag)").font(.subheadline).foregroundStyle(.secondary)
                 }
-                
-                Spacer()
+                Spacer(minLength: 0)
             }
-            
-            if let error = errorMessage {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(.red)
+            .accessibilityElement(children: .combine)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            
-            Button(action: {
-                Task { await handleAddFriend() }
-            }) {
-                Text("Add Friend")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 10)
-                    .background(Color.accentColor)
-                    .cornerRadius(8)
+
+            switch status {
+            case .canAdd:
+                Button {
+                    Task { await handleAddFriend() }
+                } label: {
+                    Group {
+                        if isAdding { ProgressView() } else { Label("Add Friend", systemImage: "person.badge.plus") }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isAdding)
+                .accessibilityLabel("Add \(user.displayName) as friend")
+            case .requested:
+                Label("Requested", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityLabel("Friend request sent to \(user.displayName)")
+            case .friends:
+                Label("Already friends", systemImage: "person.2.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            case .you:
+                Label("This is you", systemImage: "person.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .disabled(isAdding)
-            .accessibilityLabel("Add \(user.displayName) as friend")
         }
-        .padding()
-        .background(Color.secondary.opacity(0.05))
-        .cornerRadius(12)
-        .padding(.horizontal)
+        .padding(Spacing.lg.rawValue)
+        .cardStyle()
+        .animation(.snappy, value: status)
     }
-    
+
     private func handleAddFriend() async {
         isAdding = true
         errorMessage = nil
-        
+        defer { isAdding = false }
         do {
             try await onAddFriend()
         } catch let error as FriendRepositoryError {
-            errorMessage = error.errorDescription ?? "Failed to add friend"
+            errorMessage = error.errorDescription ?? "Couldn't send the request."
+            Haptics.error()
         } catch {
-            errorMessage = "Failed to add friend"
+            errorMessage = "Couldn't send the request. Check your connection and try again."
+            Haptics.error()
         }
-        
-        isAdding = false
     }
 }
 
@@ -291,6 +340,7 @@ struct SearchResultCard: View {
 struct RequestsTab: View {
     let pendingRequests: [FriendRequest]
     let senders: [String: User]
+    let processing: Set<String>
     let onAccept: (String) -> Void
     let onDecline: (String) -> Void
     
@@ -305,7 +355,7 @@ struct RequestsTab: View {
                 )
             } else {
                 LazyVStack(spacing: Spacing.md.rawValue) { ForEach(pendingRequests, id: \.id) { request in
-                    FriendRequestCard(request: request, senderName: senders[request.fromUid]?.displayName ?? "Someone", onAccept: {
+                    FriendRequestCard(request: request, sender: senders[request.fromUid], isProcessing: processing.contains(request.id), onAccept: {
                         onAccept(request.id)
                     }, onDecline: {
                         onDecline(request.id)
@@ -321,21 +371,29 @@ struct RequestsTab: View {
 
 struct FriendRequestCard: View {
     let request: FriendRequest
-    let senderName: String
+    let sender: User?
+    let isProcessing: Bool
     let onAccept: () -> Void
     let onDecline: () -> Void
-    
-    @State private var isProcessing = false
-    
+
+    private var senderName: String { sender?.displayName ?? "Someone" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
-            VStack(alignment: .leading, spacing: Spacing.xs.rawValue) {
-                Text("\(senderName) wants to be friends")
-                    .font(.subheadline.weight(.medium))
-                Text("Requested \(formatDate(request.createdAt))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: Spacing.md.rawValue) {
+                AvatarView(config: sender?.avatar ?? AvatarConfig(), size: 44, name: senderName, id: request.fromUid)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(senderName) wants to be friends")
+                        .font(.subheadline.weight(.medium))
+                    if let tag = sender?.userTag {
+                        Text("@\(tag)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("Requested \(formatDate(request.createdAt))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .accessibilityElement(children: .combine)
             HStack(spacing: Spacing.md.rawValue) {
                 Button(action: onAccept) {
                     Label("Accept", systemImage: "checkmark")
@@ -418,9 +476,10 @@ struct FriendCard: View {
             
             Spacer()
         }
-        .padding()
-        .background(Color.secondary.opacity(0.05))
-        .cornerRadius(12)
+        .padding(Spacing.lg.rawValue)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+        .accessibilityElement(children: .combine)
         .accessibilityLabel("Friend: \(friend.displayName), @\(friend.userTag)")
     }
 }
