@@ -11,3 +11,18 @@ State at 425dc5e on branch julian-abhari/integration: matches (F), games (G) and
 6. Unit/emulator: run `bash Tools/run-engine-tests.sh` and the emulator suite once at the end (serial; own ports).
 Out of scope: rules loosening (never), real Firebase.
 Wrap up at ~65% context; list verified vs not verified, with exact result lines.
+
+---
+## I1 report
+Note: this file had no "UPDATE from orchestrator" section and named no review; I worked from the numbered gap list above plus the orchestrator mail "Merge T5 latest first".
+
+**Done (each committed, xcodebuild run before each commit):**
+- Merged `julian-abhari/t-tournaments` (T5, 1642613). One conflict (`AppEnvironment.swift`): kept ours.
+- Gap 1: NewMatchSheet "Media" section (PhotosPicker images+videos, max 6, thumbnails, remove, `MatchMediaDraft.swift`). `MatchRepository.createMatch` now returns the new id (`@discardableResult`, Firestore + in-memory). Flow: create match -> `MediaUploadCoordinator.startUploads(forMatchId:)` -> attach `getSuccessfulUploads()` via `updateMatch`. Failures keep the sheet open with per-tile Retry + "Retry failed uploads"; Done skips them. Edit mode appends to existing media.
+- Gap 2: `FriendsFeedCard` mounted in HomeView; old `friendsFeedSection`, `friendsFeedMatches`, `HomeFriendMatchRow` removed. Screenshot shows ONE "Friends" feed.
+- Gap 3: `GamesTheme` spacing/radius now alias `Spacing`/`Radius`; its card background matches `cardStyle()`; TournamentCard radius 18 -> `Radius.lg`.
+- Gap 4: already single `DebugLaunch`; nothing to do.
+
+**Verified by running:** `** BUILD SUCCEEDED **` (last build after the theme commit); `Tools/run-engine-tests.sh` -> 39 total, all passed; emulator `Tests: 3 skipped, 83 passed, 86 total` (4 suites, ports 8481/9491/9591). Screenshots (light, in `/private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_i1/`): Home, New Match top, Games, Tournaments.
+
+**NOT verified:** the Media section itself was never seen on screen or exercised (no UI scripting available; the PhotosPicker needs taps); upload progress/retry UI is code-only. Dark mode and accessibility-extra-large walks not done. No onboarding -> game detail -> tournament create/detail -> Me walkthrough. The Games screenshot after the `cardBackground` change looked fine, but I did not check game detail. Several simulators were booted at once and the shared one was flaky, so some screenshots were retaken.
