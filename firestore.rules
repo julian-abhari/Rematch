@@ -200,20 +200,53 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == uid;
     }
 
-    // Matches - participants and their friends can read, participants can write
-    match /matches/{id} {
-      allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
+    /// visibleTo (denormalized feed audience) on a match being written: a list that contains EVERY
+    /// participant, and whose extra elements are all friends of the writer (friendIds read at write time).
+    function visibleToOk(v, ids) {
+      return v is list
+          && v.hasAll(ids)
+          && signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid))
+          && v.removeAll(ids).hasOnly(get(/databases/$(db)/documents/users/$(request.auth.uid)).data.friendIds);
+    }
 
-      // Create requires createdBy == auth.uid and valid participantIds
+    /// A match of a tournament is readable by every participant of that tournament (3+ player
+    /// tournaments: C must see the A-vs-B matches to recompute coverage). tournamentId is bound by the
+    /// query's equality filter, so list queries `where tournamentId == X` are provable.
+    function isTournamentParticipantOfMatch(d) {
+      return signedIn()
+          && d.get('tournamentId', null) is string
+          && exists(/databases/$(db)/documents/tournaments/$(d.tournamentId))
+          && request.auth.uid in get(/databases/$(db)/documents/tournaments/$(d.tournamentId)).data.get('participantIds', []);
+    }
+
+    // Matches - participants, the denormalized friends audience (visibleTo), friends of participants
+    // (single-document get only) and fellow tournament participants can read; participants can write.
+    // Reading a NON-EXISTENT match is allowed (resource == null): it only reveals "this id is free"
+    // and lets transactions / deletes handle an already-deleted match.
+    // KNOWN LIMITATION: visibleTo is a snapshot taken at write time. A friend removed from friendIds
+    // later stays in visibleTo of old matches and keeps seeing them in the feed; a friend added later
+    // does not see older matches. (App is unreleased; no migration or cleanup is attempted.)
+    match /matches/{id} {
+      allow read: if signedIn() && (resource == null
+        || isParticipant(resource.data)
+        || request.auth.uid in resource.data.get('visibleTo', [])
+        || hasFriendAccess(resource.data)
+        || isTournamentParticipantOfMatch(resource.data));
+
+      // Create requires createdBy == auth.uid, valid participantIds and a valid visibleTo audience
       allow create: if isRequestParticipant() &&
         request.resource.data.createdBy == request.auth.uid &&
-        canAddParticipants(request.resource.data.participantIds);
+        canAddParticipants(request.resource.data.participantIds) &&
+        visibleToOk(request.resource.data.get('visibleTo', null), request.resource.data.participantIds);
 
       // Update: participantIds and createdBy are immutable. The check is unconditional: the
       // resulting document must still carry the same participantIds (a field delete is rejected).
+      // visibleTo stays unchanged, or is recomputed under the create constraint (participants kept).
       allow update: if isParticipant(resource.data) &&
         request.resource.data.createdBy == resource.data.createdBy &&
-        request.resource.data.participantIds == resource.data.participantIds;
+        request.resource.data.participantIds == resource.data.participantIds &&
+        (request.resource.data.get('visibleTo', null) == resource.data.get('visibleTo', null)
+          || visibleToOk(request.resource.data.get('visibleTo', null), resource.data.participantIds));
 
       allow delete: if isParticipant(resource.data);
     }
@@ -229,8 +262,9 @@ service cloud.firestore {
     }
 
     // Tournaments - participants and their friends can read, participants can write
+    // Reading a non-existent tournament (e.g. the next recurring round `<id>_r2`) is allowed.
     match /tournaments/{id} {
-      allow read: if isParticipant(resource.data) || hasFriendAccess(resource.data);
+      allow read: if signedIn() && (resource == null || isParticipant(resource.data) || hasFriendAccess(resource.data));
       allow create: if isRequestParticipant()
                     && onlyMeAndFriends(request.resource.data.participantIds);
       allow update: if isParticipant(resource.data)

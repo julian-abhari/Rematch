@@ -65,13 +65,10 @@ final class TournamentMatchCoordinator {
         guard targetRound == currentRound else { return nil }
         
         // OUTSIDE the transaction: every match of the round (progress ones are ignored by the engine)
-        // The rules authorize a match query only when its filters prove the reader may read every result, so the
-        // query must be scoped to the signed-in participant (a bare tournamentId/round query, and an
-        // array-contains-any over other participants, are always permission-denied). Known limitation: a match
-        // between OTHER participants (not including me) is invisible here; see HANDOFF_FIX_e2e.md Rules findings.
-        guard let uid = Auth.auth().currentUser?.uid else { return nil }
+        // The rules let every participant of the tournament read all of its matches (also between OTHER
+        // participants), so the equality filters are provable; a non-participant is denied. Equality-only:
+        // no composite index.
         let snapshot = try await db.collection("matches")
-            .whereField("participantIds", arrayContains: uid)
             .whereField("tournamentId", isEqualTo: tournamentId)
             .whereField("tournamentRound", isEqualTo: targetRound)
             .getDocuments()

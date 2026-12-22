@@ -8,7 +8,8 @@ const idx = JSON.parse(fs.readFileSync(path.join(__dirname, "../../firestore.ind
 
 // field spec: "name:array" (array-contains / array-contains-any), "name:asc", "name:desc"
 const QUERIES = [
-  ["matches", ["participantIds:array", "playedAt:desc"], "FirestoreMatchRepository getMatches/observeMatches/friends feed (array-contains and array-contains-any)"],
+  ["matches", ["participantIds:array", "playedAt:desc"], "FirestoreMatchRepository getMatches / getMatches(with:) / observeMatches"],
+  ["matches", ["visibleTo:array", "playedAt:desc"], "FirestoreMatchRepository getFriendsFeed / observeFriendsFeed (visibleTo array-contains + orderBy playedAt)"],
   ["matches", ["participantIds:array", "gameId:asc", "playedAt:desc"], "FirestoreMatchRepository.getMatches(for:gameId:)"],
   ["matches", ["tournamentId:asc", "tournamentRound:asc", "playedAt:desc"], "getMatches(forTournament:round:)"],
   ["tournaments", ["participantIds:array", "createdAt:desc"], "getTournaments(for:), observeTournaments"],

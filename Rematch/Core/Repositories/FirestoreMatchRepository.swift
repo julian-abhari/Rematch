@@ -10,39 +10,6 @@ import FirebaseCore
 import FirebaseFirestore
 import FirebaseAuth
 
-/// Holds a snapshot listener registered asynchronously so stream termination can remove it.
-private final class ListenerBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var registrations: [ListenerRegistration] = []
-    private var cancelled = false
-    var task: Task<Void, Never>?
-
-    func add(_ r: ListenerRegistration) {
-        lock.lock(); defer { lock.unlock() }
-        if cancelled { r.remove() } else { registrations.append(r) }
-    }
-    func set(_ r: ListenerRegistration) { add(r) }
-    func cancel() {
-        lock.lock(); defer { lock.unlock() }
-        cancelled = true
-        registrations.forEach { $0.remove() }; registrations = []
-        task?.cancel()
-    }
-}
-
-/// Latest snapshot per feed chunk; `update` returns all chunks once every chunk has reported.
-private final class ChunkSnapshots: @unchecked Sendable {
-    private let lock = NSLock()
-    private var slots: [[Match]?]
-    init(count: Int) { slots = Array(repeating: nil, count: count) }
-    func update(_ index: Int, _ matches: [Match]) -> [[Match]]? {
-        lock.lock(); defer { lock.unlock() }
-        slots[index] = matches
-        guard slots.allSatisfy({ $0 != nil }) else { return nil }
-        return slots.compactMap { $0 }
-    }
-}
-
 /// Lets exactly one of several racing callbacks win.
 private final class OnceGate: @unchecked Sendable {
     private let lock = NSLock()
@@ -62,6 +29,9 @@ final class FirestoreMatchRepository: MatchRepository {
     @discardableResult
     func createMatch(_ match: Match) async throws -> String {
         var data = encodeMatch(match)
+        // Denormalized feed audience: participants + the writer's friends at write time (rules enforce
+        // that every extra element is in the writer's friendIds). See HANDOFF_FIX_feedrules.md.
+        data["visibleTo"] = await feedAudience(for: match)
         data["createdAt"] = FieldValue.serverTimestamp()
         data["updatedAt"] = FieldValue.serverTimestamp()
         // Auto-generated document id (never document(""))
@@ -79,6 +49,18 @@ final class FirestoreMatchRepository: MatchRepository {
     }
 
     // MARK: - Write helpers
+
+    /// participantIds + the creator's friendIds (read now). If the profile cannot be read the audience is
+    /// just the participants (the match is still valid; it only will not show in friends' feeds).
+    private func feedAudience(for match: Match) async -> [String] {
+        let writer = Auth.auth().currentUser?.uid ?? match.createdBy
+        var audience = match.participantIds
+        if let doc = try? await db.collection("users").document(writer).getDocument(),
+           let friendIds = doc.data()?["friendIds"] as? [String] {
+            for id in friendIds where !audience.contains(id) { audience.append(id) }
+        }
+        return audience
+    }
 
     /// Starts a Firestore write and waits briefly for the server's answer. If the ack does not
     /// arrive in time (offline / slow network) the write stays queued in the local cache and
@@ -182,11 +164,9 @@ final class FirestoreMatchRepository: MatchRepository {
     }
     
     func getMatches(forTournamentId tournamentId: String, round: Int) async throws -> [Match] {
-        // Scoped to the signed-in participant: a bare tournamentId/round query is permission-denied by the rules.
-        // Equality-only filters (no orderBy) need no composite index; sort client-side.
-        guard let uid = Auth.auth().currentUser?.uid else { return [] }
+        // The rules let every participant of the tournament read all of its matches, so the equality filters
+        // alone are provable (a non-participant is denied). No orderBy -> no composite index; sort client-side.
         let snapshot = try await db.collection("matches")
-            .whereField("participantIds", arrayContains: uid)
             .whereField("tournamentId", isEqualTo: tournamentId)
             .whereField("tournamentRound", isEqualTo: round)
             .getDocuments()
@@ -197,21 +177,15 @@ final class FirestoreMatchRepository: MatchRepository {
     }
     
     func getFriendsFeed(for uid: String, limit: Int) async throws -> [Match] {
-        let userDoc = try await db.collection("users").document(uid).getDocument()
-        guard let friendIds = userDoc.data()?["friendIds"] as? [String], !friendIds.isEmpty else {
-            return []
-        }
-        // array-contains-any takes at most 30 values: chunk, over-fetch, dedupe, drop own matches, THEN limit.
-        let perChunk = FriendsFeedService.chunkQueryLimit(for: limit)
-        let database = db
-        return try await FriendsFeedService.fetchFriendsFeed(friendIds: friendIds, currentUserId: uid, limit: limit) { chunk in
-            let snapshot = try await database.collection("matches")
-                .whereField("participantIds", arrayContainsAny: chunk)
-                .order(by: "playedAt", descending: true)
-                .limit(to: perChunk)
-                .getDocuments()
-            return snapshot.documents.compactMap { self.decodeMatch($0.data(), docId: $0.documentID) }
-        }
+        // One query on the denormalized audience (rules accept `visibleTo array-contains me`).
+        // Over-fetch because my own matches (always in visibleTo) are dropped client-side, THEN limit.
+        let snapshot = try await db.collection("matches")
+            .whereField("visibleTo", arrayContains: uid)
+            .order(by: "playedAt", descending: true)
+            .limit(to: FriendsFeedService.chunkQueryLimit(for: limit))
+            .getDocuments()
+        let matches = snapshot.documents.compactMap { decodeMatch($0.data(), docId: $0.documentID) }
+        return FriendsFeedService.merge(chunks: [matches], currentUserId: uid, limit: limit)
     }
     
     // MARK: - Update
@@ -327,47 +301,22 @@ final class FirestoreMatchRepository: MatchRepository {
     
     func observeFriendsFeed(for uid: String) -> AsyncStream<[Match]> {
         AsyncStream { continuation in
-            // First get friendIds. Listeners (one per chunk of 30 friends) are attached asynchronously,
-            // so keep them in a box that onTermination can reach (and remove even if termination came first).
-            let box = ListenerBox()
-            continuation.onTermination = { _ in box.cancel() }
-            let setup = Task {
-                do {
-                    let userDoc = try await db.collection("users").document(uid).getDocument()
-                    guard let friendIds = userDoc.data()?["friendIds"] as? [String], !friendIds.isEmpty else {
+            let listener = db.collection("matches")
+                .whereField("visibleTo", arrayContains: uid)
+                .order(by: "playedAt", descending: true)
+                .limit(to: FriendsFeedService.chunkQueryLimit(for: 30))
+                .addSnapshotListener { snapshot, error in
+                    if let error = error {
+                        print("Error observing friends feed for \(uid): \(error)")
                         continuation.finish()
                         return
                     }
-                    let chunks = FriendsFeedService.chunkArray(friendIds, size: FriendsFeedService.maxChunkSize)
-                    let latest = ChunkSnapshots(count: chunks.count)
-                    
-                    if Task.isCancelled { return }
-                    for (index, chunk) in chunks.enumerated() {
-                        let listener = db.collection("matches")
-                            .whereField("participantIds", arrayContainsAny: chunk)
-                            .order(by: "playedAt", descending: true)
-                            .addSnapshotListener { snapshot, error in
-                                if let error = error {
-                                    print("Error observing friends feed for \(uid): \(error)")
-                                    continuation.finish()
-                                    return
-                                }
-                                let matches: [Match] = snapshot?.documents.compactMap {
-                                    self.decodeMatch($0.data(), docId: $0.documentID)
-                                } ?? []
-                                // Wait until every chunk has reported once, then emit the merged feed.
-                                if let all = latest.update(index, matches) {
-                                    continuation.yield(FriendsFeedService.merge(chunks: all, currentUserId: uid))
-                                }
-                            }
-                        box.add(listener)
-                    }
-                } catch {
-                    print("Error getting friendIds for feed observation: \(error)")
-                    continuation.finish()
+                    let matches: [Match] = snapshot?.documents.compactMap {
+                        self.decodeMatch($0.data(), docId: $0.documentID)
+                    } ?? []
+                    continuation.yield(FriendsFeedService.merge(chunks: [matches], currentUserId: uid))
                 }
-            }
-            box.task = setup
+            continuation.onTermination = { _ in listener.remove() }
         }
     }
     

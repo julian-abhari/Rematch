@@ -306,6 +306,7 @@ describe("Firestore Security Rules", () => {
       await assertOperationSucceeds(
         db(aliceCtx).collection("matches").doc("new_match_alice_bob").set({
           participantIds: ["alice", "bob"],
+          visibleTo: ["alice", "bob"],
           participants: [{ uid: "alice", score: 10 }, { uid: "bob", score: 5 }],
           mode: "versus",
           result: { type: "win", winnerUids: ["alice"] },
@@ -406,6 +407,7 @@ describe("Firestore Security Rules", () => {
       await assertOperationSucceeds(
         db(aliceCtx).collection("matches").doc("alice_match_to_delete").set({
           participantIds: ["alice", "bob"],
+          visibleTo: ["alice", "bob"],
           participants: [{ uid: "alice" }, { uid: "bob" }],
           mode: "versus",
           result: { type: "win", winnerUids: ["alice"] },

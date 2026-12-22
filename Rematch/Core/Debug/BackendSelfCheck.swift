@@ -703,7 +703,8 @@ enum BackendSelfCheck {
     /// When a repository gains a compound query, add it here AND to firestore.indexes.json
     /// (Tools/run-backend-selfcheck.sh fails if the number of `.order(by:)` call sites changes).
     private static let compoundQueries: [(name: String, collection: String, fields: [String])] = [
-        ("matches participantIds+playedAt (getMatches / with friend / observeMatches / friends feed)", "matches", ["participantIds:array", "playedAt:desc"]),
+        ("matches participantIds+playedAt (getMatches / with friend / observeMatches)", "matches", ["participantIds:array", "playedAt:desc"]),
+        ("matches visibleTo+playedAt (getFriendsFeed / observeFriendsFeed)", "matches", ["visibleTo:array", "playedAt:desc"]),
         ("matches participantIds+gameId+playedAt (getMatches(for:gameId:))", "matches", ["participantIds:array", "gameId:asc", "playedAt:desc"]),
         ("tournaments participantIds+createdAt (getTournaments / observeTournaments)", "tournaments", ["participantIds:array", "createdAt:desc"]),
         ("tournaments participantIds+status+createdAt (getTournaments(for:status:))", "tournaments", ["participantIds:array", "status:asc", "createdAt:desc"]),
@@ -713,7 +714,7 @@ enum BackendSelfCheck {
     /// Queries that need NO composite index (equality-only, or a range + orderBy on the same field).
     private static let singleFieldQueries = [
         "friendRequests fromUid==,toUid== (send / unfriend)", "friendRequests fromUid==,status== and toUid==,status== (mirror)",
-        "matches participantIds array-contains(-any) + tournamentId==,tournamentRound== (getMatches(forTournamentId:) / TournamentMatchCoordinator.recompute; merged single-field indexes)",
+        "matches tournamentId==,tournamentRound== (getMatches(forTournamentId:) / TournamentMatchCoordinator.recompute; equality-only)",
         "games titleLower range + orderBy titleLower (search)", "games documentID in [..] (getGames)",
         "usernames uid== (deleteUser fallback)",
     ]
