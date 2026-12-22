@@ -147,7 +147,7 @@ struct DemoMatchView: View {
             HStack(spacing: 16) {
                 InitialsAvatar(name: winnerName, size: 72, ring: true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(winnerName) wins")
+                    Text(winnerName == "You" ? "You win" : "\(winnerName) wins")
                         .font(.system(.title2, design: .rounded).weight(.heavy))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("over \(loserName)")

@@ -210,7 +210,7 @@ private struct TagStatusBanner: View {
             case .checking:
                 banner(icon: "ellipsis", text: "Checking availability…", color: .secondary, fill: Color.primary.opacity(0.06), pulse: true)
             case .available:
-                banner(icon: "checkmark.seal.fill", text: "It's yours. Nobody has it yet.", color: Brand.mint, fill: Brand.mint.opacity(0.14))
+                banner(icon: "checkmark.seal.fill", text: "It's yours. Nobody has it yet.", color: Color(red: 0.04, green: 0.56, blue: 0.40), fill: Brand.mint.opacity(0.18))
             case .taken:
                 banner(icon: "person.fill.xmark", text: "Already taken. Try another.", color: .red, fill: Color.red.opacity(0.12))
             case .invalid(let why):

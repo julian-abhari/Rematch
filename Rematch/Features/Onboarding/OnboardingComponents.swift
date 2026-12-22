@@ -126,6 +126,11 @@ struct OutlinePillStyle: ButtonStyle {
         configuration.label
             .font(.system(.headline, design: .rounded).weight(.semibold))
             .foregroundStyle(.primary)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .lineLimit(2)
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: PillButtonStyle.height)
             .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.05)))
             .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))

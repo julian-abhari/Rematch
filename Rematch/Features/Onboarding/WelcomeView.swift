@@ -16,6 +16,19 @@ struct WelcomeView: View {
     @State private var appeared = false
 
     var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+            } else {
+                content
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark) // hero is always light-on-dark
+        .onAppear { withAnimation(.spring(response: 0.8, dampingFraction: 0.85).delay(0.1)) { appeared = true } }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if !typeSize.isAccessibilitySize {
                 WelcomeHero()
@@ -58,9 +71,6 @@ struct WelcomeView: View {
             .offset(y: appeared ? 0 : 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(alignment: .top) { EmptyView() }
-        .environment(\.colorScheme, .dark) // hero is always light-on-dark
-        .onAppear { withAnimation(.spring(response: 0.8, dampingFraction: 0.85).delay(0.1)) { appeared = true } }
     }
 }
 
@@ -121,6 +131,7 @@ private struct WelcomeHero: View {
                 }
                 Text("3 – 2")
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
                 VStack(spacing: 6) {
                     InitialsAvatar(name: "Theo Park", size: 56)

@@ -93,6 +93,11 @@ struct PillButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(.headline, design: .rounded).weight(.semibold))
             .foregroundStyle(foreground)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .lineLimit(2)
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: Self.height)
             .padding(.horizontal, 20)
             .background(background)
