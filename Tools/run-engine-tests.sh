@@ -4,6 +4,7 @@
 # This compiles the actual Rematch models and TournamentEngine with the test harness
 
 set -e
+OUT="$(mktemp -d)/engine-tests"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REMATCH_DIR="$SCRIPT_DIR/../Rematch"
@@ -11,7 +12,7 @@ REMATCH_DIR="$SCRIPT_DIR/../Rematch"
 echo "=== Compiling TournamentEngine tests with real source files ==="
 
 # Compile all the necessary source files together
-swiftc -o /tmp/fixt-engine-tests \
+swiftc -o "$OUT" \
     "$REMATCH_DIR/Core/Models/DinoTypes.swift" \
     "$REMATCH_DIR/Core/Models/MatchResult.swift" \
     "$REMATCH_DIR/Core/Models/MediaItem.swift" \
@@ -31,4 +32,4 @@ swiftc -o /tmp/fixt-engine-tests \
     "$SCRIPT_DIR/main.swift"
 
 echo "=== Running tests ==="
-/tmp/fixt-engine-tests
+"$OUT"

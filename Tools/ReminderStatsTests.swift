@@ -155,6 +155,41 @@ func runReminderAndStatsTests() {
         try _assertEqual(result?.count, 1)
         try _assertEqual(result?.first?.id, "m1")
     }
+
+    _test("feed: 65 friends are queried in 3 chunks of <=30; limit is applied AFTER merge, newest first") {
+        let friends = (0..<65).map { "f\($0)" }
+        let seenChunks = ChunkLog()
+        let result = try? awaitSync {
+            try await FriendsFeedService.fetchFriendsFeed(friendIds: friends, currentUserId: "me", limit: 3) { chunk in
+                seenChunks.add(chunk.count)
+                // each chunk returns its own friend's match; the NEWEST one lives in the LAST chunk
+                let idx = Int(chunk[0].dropFirst())! / 30
+                var m = versus("m\(idx)", daysAgo: 10 - idx, winner: "x")
+                m.participantIds = [chunk[0], "other"]
+                return [m]
+            }
+        }
+        try _assertEqual(seenChunks.sizes.sorted(), [5, 30, 30])
+        try _assertEqual(result?.map(\.id), ["m2", "m1", "m0"])
+        let limited = try? awaitSync {
+            try await FriendsFeedService.fetchFriendsFeed(friendIds: friends, currentUserId: "me", limit: 1) { chunk in
+                let idx = Int(chunk[0].dropFirst())! / 30
+                var m = versus("m\(idx)", daysAgo: 10 - idx, winner: "x"); m.participantIds = [chunk[0], "other"]
+                return [m]
+            }
+        }
+        try _assertEqual(limited?.map(\.id), ["m2"])
+    }
+
+    _test("feed: merge of live chunk snapshots dedupes, drops own matches, sorts and limits") {
+        var shared = versus("s", daysAgo: 2, winner: "x"); shared.participantIds = ["f1", "f40"]
+        var mine = versus("mine", daysAgo: 0, winner: "x"); mine.participantIds = ["me", "f1"]
+        var newer = versus("n", daysAgo: 1, winner: "x"); newer.participantIds = ["f40", "f41"]
+        let merged = FriendsFeedService.merge(chunks: [[shared, mine], [shared, newer]], currentUserId: "me")
+        try _assertEqual(merged.map(\.id), ["n", "s"])
+        try _assertEqual(FriendsFeedService.merge(chunks: [[shared, mine], [shared, newer]], currentUserId: "me", limit: 1).map(\.id), ["n"])
+        try _assertEqual(FriendsFeedService.chunkQueryLimit(for: 30), 90)
+    }
 }
 
 /// Blocks on an async call (test harness only).
@@ -167,4 +202,10 @@ private func awaitSync<T>(_ body: @escaping () async throws -> T) throws -> T {
     }
     sem.wait()
     return try out!.get()
+}
+
+private final class ChunkLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var sizes: [Int] = []
+    func add(_ n: Int) { lock.lock(); sizes.append(n); lock.unlock() }
 }

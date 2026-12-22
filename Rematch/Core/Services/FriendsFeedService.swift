@@ -47,6 +47,7 @@ enum FriendsFeedService {
     static func fetchFriendsFeed(
         friendIds: [String],
         currentUserId: String,
+        limit: Int? = nil,
         fetchChunk: @escaping FetchChunk
     ) async throws -> [Match] {
         // Chunk friendIds into groups of maxChunkSize
@@ -72,12 +73,26 @@ enum FriendsFeedService {
         var seen = Set<String>()
         let filtered = results.filter { !$0.participantIds.contains(currentUserId) && seen.insert($0.id).inserted }
         
-        // Sort by playedAt descending
-        return filtered.sorted { $0.playedAt > $1.playedAt }
+        // Sort by playedAt descending, THEN limit (so the cut never drops newer matches from a later chunk)
+        let sorted = filtered.sorted { $0.playedAt > $1.playedAt }
+        if let limit { return Array(sorted.prefix(limit)) }
+        return sorted
     }
+
+    /// Merge per-chunk snapshots (live listeners): dedupe, drop own matches, sort newest first.
+    static func merge(chunks: [[Match]], currentUserId: String, limit: Int? = nil) -> [Match] {
+        var seen = Set<String>()
+        let all = chunks.flatMap { $0 }.filter { !$0.participantIds.contains(currentUserId) && seen.insert($0.id).inserted }
+        let sorted = all.sorted { $0.playedAt > $1.playedAt }
+        if let limit { return Array(sorted.prefix(limit)) }
+        return sorted
+    }
+
+    /// Per-chunk query limit: over-fetch because the user's own matches are dropped client-side.
+    static func chunkQueryLimit(for limit: Int) -> Int { min(max(limit * 3, 60), 150) }
     
     /// Chunk an array into smaller arrays of specified size
-    private static func chunkArray<T>(_ array: [T], size: Int) -> [[T]] {
+    static func chunkArray<T>(_ array: [T], size: Int) -> [[T]] {
         guard !array.isEmpty else { return [] }
         
         var chunks: [[T]] = []
