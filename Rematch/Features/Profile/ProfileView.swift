@@ -33,10 +33,15 @@ struct ProfileView: View {
                             Button {
                                 copyUserTag(user.userTag)
                             } label: {
-                                Label("@\(user.userTag)", systemImage: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.subheadline)
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .frame(minHeight: 44)
+                                // Tag then icon, centered as one unit (a Label spreads icon and title apart in a wide row)
+                                HStack(spacing: Spacing.xs.rawValue) {
+                                    Text("@\(user.userTag)")
+                                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .accessibilityHidden(true)
+                                }
+                                .font(.subheadline)
+                                .frame(minHeight: 44)
                             }
                             .accessibilityLabel("Copy user tag \(user.userTag)")
                             ShareLink(item: "Add me on Rematch: @\(user.userTag)") {
