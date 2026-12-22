@@ -13,6 +13,7 @@ struct HomeView: View {
     @State private var friendsFeedMatches: [Match] = []
     @State private var recentMatches: [Match] = []
     @State private var friends: [User] = []
+    @State private var me: User?
     @State private var isLoading = true
     @State private var errorMessage: String?
     
@@ -58,7 +59,9 @@ struct HomeView: View {
     private var streakCount: Int {
         // Count consecutive wins/losses from most recent match
         var streak = 0
-        let sortedMatches = rivalMatches.sorted { $0.playedAt > $1.playedAt }
+        let sortedMatches = rivalMatches
+            .filter { $0.participantIds.contains(mainRival?.id ?? "") }
+            .sorted { $0.playedAt > $1.playedAt }
         
         for match in sortedMatches {
             guard let winners = match.result.winnerUids else { continue }
@@ -142,19 +145,23 @@ struct HomeView: View {
         }
         
         do {
+            me = try? await environment.userRepository.getUser(uid: uid)
             // Load friends first (needed for rival header)
             friends = try await environment.friendRepository.getFriends(uid: uid)
             
             // Set default rival to first friend if not set
-            if selectedRivalId == nil {
-                selectedRivalId = friends.first?.id
-            }
-            
-            // Load friends feed
             friendsFeedMatches = try await environment.matchRepository.getFriendsFeed(for: uid, limit: 10)
-            
-            // Load recent matches
             recentMatches = try await environment.matchRepository.getMatches(for: uid)
+
+            // Default rival = friend I most recently played 1:1
+            if selectedRivalId == nil {
+                let recentRival = recentMatches
+                    .filter { $0.participantIds.count == 2 }
+                    .sorted { $0.playedAt > $1.playedAt }
+                    .compactMap { m in m.participantIds.first { $0 != uid } }
+                    .first { id in friends.contains { $0.id == id } }
+                selectedRivalId = recentRival ?? friends.first?.id
+            }
         } catch {
             errorMessage = "Failed to load content: \(error.localizedDescription)"
         }
@@ -187,7 +194,7 @@ struct HomeView: View {
             HStack(spacing: 20) {
                 // My avatar (winner expression if on winning streak)
                 DinoAvatarView(
-                    config: AvatarConfig(),
+                    config: me?.avatar ?? AvatarConfig(),
                     expression: streakCount > 0 ? .smug : (streakCount < 0 ? .shocked : .neutral),
                     size: 60
                 )
@@ -195,18 +202,18 @@ struct HomeView: View {
                 // Score display with numeric transition
                 VStack {
                     Text("\(headToHeadRecord.wins) – \(headToHeadRecord.losses)")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .contentTransition(.numericText())
                     
                     if streakCount > 0 {
                         Label("W\(streakCount)", systemImage: "flame.fill")
                             .font(.caption)
-                            .foregroundColor(.orange)
+                            .foregroundStyle(.orange)
                             .symbolEffect(.bounce, value: streakCount)
                     } else if streakCount < 0 {
                         Text("L\(-streakCount) streak...")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 
@@ -222,7 +229,7 @@ struct HomeView: View {
             if teamRecord.wins > 0 || teamRecord.losses > 0 {
                 Text("Team record \(teamRecord.wins)–\(teamRecord.losses)")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding()
@@ -236,8 +243,6 @@ struct HomeView: View {
                 Text("Friends")
                     .font(.headline)
                 Spacer()
-                Button("See all") {}
-                    .font(.caption)
             }
             
             if isLoading && friendsFeedMatches.isEmpty {
@@ -264,6 +269,10 @@ struct HomeView: View {
                 Text("My Matches")
                     .font(.headline)
                 Spacer()
+                NavigationLink("See all") {
+                    MatchesView(environment: environment, embedded: true)
+                }
+                .font(.subheadline)
             }
             
             if isLoading && recentMatches.isEmpty {
@@ -274,7 +283,7 @@ struct HomeView: View {
                     title: "No matches yet",
                     message: "Log your first match to start keeping score!",
                     actionLabel: "Log Match",
-                    onAction: {}
+                    onAction: { showNewMatchSheet = true }
                 )
             } else {
                 ForEach(recentMatches.prefix(10), id: \.id) { match in
@@ -322,49 +331,44 @@ struct MatchRow: View {
     var body: some View {
         NavigationLink(destination: MatchDetailView(match: match, environment: environment, friends: friends)) {
             HStack(spacing: 12) {
-                // Opponent avatar (or my avatar for co-op/single player)
-                let opponentAvatar = opponent?.avatar ?? AvatarConfig()
                 let expression: DinoExpression = didIWin ? (match.mode == .versus ? .smug : .happy) : .neutral
-                
-                DinoAvatarView(config: opponentAvatar, expression: expression, size: 40)
-                
-                VStack(alignment: .leading, spacing: 4) {
+                DinoAvatarView(config: opponent?.avatar ?? AvatarConfig(), expression: expression, size: 44)
+
+                VStack(alignment: .leading, spacing: 2) {
                     Text(match.gameTitle ?? "Unknown Game")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                    
+                        .font(.headline)
                     Text(matchResultText)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    
-                    if let desc = match.description {
+                        .font(.subheadline)
+                        .foregroundStyle(didIWin ? Color.green : Color.secondary)
+                    if let desc = match.description, !desc.isEmpty {
                         Text(desc)
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
-                
-                Spacer()
-                
+
+                Spacer(minLength: 8)
+
                 Text(timeAgo(match.playedAt))
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
-            .padding()
-            .background(Color(.tertiarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(16)
+            .frame(minHeight: 44)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText)")
+        .accessibilityLabel("Match: \(match.gameTitle ?? "Unknown Game"), \(matchResultText), \(timeAgo(match.playedAt)) ago")
         .buttonStyle(.plain)
     }
-    
+
     private var matchResultText: String {
         switch match.result.type {
         case .win:
-            if let winners = match.result.winnerUids, winners.count == 1 {
-                return "You won"
-            }
-            return "Won"
+            guard let winners = match.result.winnerUids, !winners.isEmpty else { return "Won" }
+            let name = opponent?.displayName ?? "opponent"
+            return winners.contains(myUid) ? "You beat \(name)" : "\(name) won"
         case .draw:
             return "Draw"
         case .coopWin:
@@ -407,7 +411,7 @@ struct HomeFriendMatchRow: View {
     
     // Helper to resolve participant name from uid
     private func getParticipantName(_ uid: String) -> String {
-        friends.first(where: { $0.id == uid })?.displayName ?? String(uid.prefix(8))
+        friends.first(where: { $0.id == uid })?.displayName ?? "Someone"
     }
     
     // Helper to get result text with actual player names
@@ -449,14 +453,14 @@ struct HomeFriendMatchRow: View {
                 
                 Text(match.gameTitle ?? "Unknown Game")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
             
             Spacer()
             
             Text(timeAgo(match.playedAt))
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .padding()
         .background(Color(.tertiarySystemGroupedBackground))

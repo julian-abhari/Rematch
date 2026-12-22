@@ -60,3 +60,15 @@ Emulator tests only if you touch rules (you shouldn't). Wrap up at ~65%.
 ---
 ## UPDATE from orchestrator (F3 lost its connection mid-edit) — you are Agent F4 (Sonnet builder). Read this first.
 State at bdeda32: the tree has F3's UNFINISHED edits and the build is BROKEN: HomeView.swift:322 missing argument 'friends'; :409 Substring passed where String expected; :511 missing argument 'showNewMatchSheet'. Fix these FIRST (build must be green before anything else), then continue the F3 task list above from step 1 (walk the app in the simulator with -useInMemory; screenshots to /private/tmp/claude-501/s/763745705787/scratchpad/reviews/shots_f4/ and LOOK at them). Review the F3 diff (`git log -p 8dfcf3b..HEAD`) before building on it; revert anything wrong. Keep `NewMatchSheet(environment:selectedGameId:selectedGameTitle:)` optional prefill params plus optional `tournamentId`/`tournamentRound` (other branches call it). You own Core/Design/*. Don't edit Games/Tournaments folders. Run xcodebuild before EVERY commit; commit often; report the exact build line.
+
+---
+## F4 status (Dec 21, 2026)
+DONE + verified by build and simulator screenshots (own sim device, `-useInMemory`, shots in .../reviews/shots_f4/):
+- Build fixed (MatchRow/MatchDetailView/HomeView params; no stray `AppEnvironment`).
+- Auth routing: `AppEnvironment.isSignedIn` / `needsOnboarding` are @Published; RootView gates on them; `refreshAuth()` called after sign-in/out; Firebase listener attached in non-in-memory mode. In-memory launches signed in as Alice (`-signedOut` to test onboarding).
+- Tabs reduced to 5 per APP_LAYOUT (Home, Games, +, Tournaments, Me). Matches reachable via Home "My Matches > See all"; Friends via Me toolbar. `OptionalNavigationStack` added to Theme.swift; `MatchesView/FriendsView(embedded:)`.
+- In-memory data fixes: friend repo keys used "_" separator (broke uids), users lookup by uid, match seed used wrong uid, added a Bob-vs-Charlie feed match.
+- Home: rival card shows real h2h (2-1, W1) for default rival = most recent 1:1 opponent, rival chips, real names in rows/feed, "You beat Bob" text.
+NOT verified (no UI-tap tooling available): New Match sheet flow end to end, MatchDetail edit/delete, Friends/Profile interactions, dark mode, Dynamic Type.
+STILL OPEN: Firestore Timestamp decode + listener leaks (step 4), MatchDetail edit/delete check (6), Friends/Profile polish (7), premium pass (8), MatchesView still uses old styling, GamesView/Tournaments share the sim-wide 'More' fix only via tab count.
+NOTE: simulators are shared between agents; use your own device (`xcrun simctl create`) or installs clobber each other.

@@ -9,6 +9,7 @@ import SwiftUI
 
 struct MatchesView: View {
     let environment: AppEnvironment
+    var embedded = false
     @State private var allMatches: [Match] = []
     @State private var filteredMatches: [Match] = []
     @State private var friends: [User] = []
@@ -27,7 +28,7 @@ struct MatchesView: View {
     @State private var availableTournaments: [Tournament] = []
     
     var body: some View {
-        NavigationStack {
+        OptionalNavigationStack(embedded: embedded) {
             VStack(spacing: 0) {
                 // Filter bar
                 filterBar

@@ -91,6 +91,15 @@ struct ProfileView: View {
                 .padding()
             }
             .navigationTitle("Me")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        FriendsView(environment: environment, embedded: true)
+                    } label: {
+                        Label("Friends", systemImage: "person.2")
+                    }
+                }
+            }
             .onAppear {
                 loadUser()
             }

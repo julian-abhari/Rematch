@@ -17,7 +17,7 @@ final class InMemoryMatchRepository: MatchRepository {
     
     private func seedData() {
         let user1Id = "user_raptor_001"
-        let user2Id = "user_tricera_001"
+        let user2Id = "user_tricera_002"
         
         // Seed match 1: Chess - Rex beats Ptera
         let chessMatch = Match(
@@ -94,6 +94,26 @@ final class InMemoryMatchRepository: MatchRepository {
             updatedAt: Date().addingTimeInterval(-86400 * 7)
         )
         
+        // Seed match 4: friends' game (Bob vs Charlie) for the Home feed
+        let feedMatch = Match(
+            id: "match_feed_001",
+            participantIds: [user2Id, "user_trex_003"],
+            participants: [
+                Participant(uid: user2Id, score: 2),
+                Participant(uid: "user_trex_003", score: 5)
+            ],
+            gameId: "chess",
+            gameTitle: "Chess",
+            mode: .versus,
+            result: MatchResult(type: .win, winnerUids: ["user_trex_003"], progressPercent: nil, progressLabel: nil),
+            description: nil,
+            media: [],
+            playedAt: Date().addingTimeInterval(-3600 * 5),
+            createdBy: user2Id,
+            createdAt: Date().addingTimeInterval(-3600 * 5),
+            updatedAt: Date().addingTimeInterval(-3600 * 5)
+        )
+        matches[feedMatch.id] = feedMatch
         matches[chessMatch.id] = chessMatch
         matches[marioMatch.id] = marioMatch
         matches[catanMatch.id] = catanMatch

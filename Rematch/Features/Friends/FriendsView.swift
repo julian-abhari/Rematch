@@ -9,6 +9,7 @@ import SwiftUI
 
 struct FriendsView: View {
     let environment: AppEnvironment
+    var embedded = false
     @State private var selectedTab = FriendsTab.search
     @State private var searchQuery = ""
     @State private var searchedUser: User?
@@ -20,7 +21,7 @@ struct FriendsView: View {
     @State private var isLoadingFriends = true
     
     var body: some View {
-        NavigationStack {
+        OptionalNavigationStack(embedded: embedded) {
             VStack {
                 TabView(selection: $selectedTab) {
                     SearchTab(

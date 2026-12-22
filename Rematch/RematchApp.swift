@@ -69,29 +69,17 @@ struct TabNavigationView: View {
                 }
                 .tag(2)
             
-            MatchesView(environment: environment)
-                .tabItem {
-                    Label("Matches", systemImage: "list.bullet")
-                }
-                .tag(3)
-            
             TournamentsView(viewModel: TournamentsViewModel(repository: environment.tournamentRepository))
                 .tabItem {
                     Label("Tournaments", systemImage: "trophy")
                 }
-                .tag(4)
-            
-            FriendsView(environment: environment)
-                .tabItem {
-                    Label("Friends", systemImage: "person.2")
-                }
-                .tag(5)
+                .tag(3)
             
             ProfileView(environment: environment)
                 .tabItem {
                     Label("Me", systemImage: "person")
                 }
-                .tag(6)
+                .tag(4)
         }
         .sheet(isPresented: $showNewMatchSheet) {
             NewMatchSheet(environment: environment)

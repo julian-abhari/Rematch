@@ -161,3 +161,14 @@ public enum EmptyStateIcon {
         }
     }
 }
+
+// MARK: - Navigation helper
+
+/// Wraps content in a NavigationStack unless it is already pushed inside another stack.
+struct OptionalNavigationStack<Content: View>: View {
+    let embedded: Bool
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        if embedded { content() } else { NavigationStack { content() } }
+    }
+}
