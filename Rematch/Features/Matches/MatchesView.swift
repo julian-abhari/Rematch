@@ -2,7 +2,7 @@
 //  MatchesView.swift
 //  Rematch
 //
-//  Matches history with filters (game, result type, tournament)
+//  All of my matches with search and filters (game, result, tournament)
 //
 
 import SwiftUI
@@ -10,265 +10,228 @@ import SwiftUI
 struct MatchesView: View {
     let environment: AppEnvironment
     var embedded = false
+
     @State private var allMatches: [Match] = []
-    @State private var filteredMatches: [Match] = []
-    @State private var friends: [User] = []
+    @State private var directory: [User] = []
     @State private var isLoading = true
-    
-    // MARK: - Navigation
+    @State private var errorMessage: String?
     @State private var showNewMatchSheet = false
-    
-    // Filter state
-    @State private var selectedGameId: String? = nil
-    @State private var selectedResultType: MatchFilter.ResultType? = nil
-    @State private var selectedTournamentId: String? = nil
-    
-    // Available filter options
-    @State private var availableGames: [Game] = []
-    @State private var availableTournaments: [Tournament] = []
-    
+
+    @State private var searchText = ""
+    @State private var selectedGameId: String?
+    @State private var selectedResultType: MatchFilter.ResultType?
+    @State private var selectedTournamentId: String?
+
+    private var myUid: String { environment.authProvider.currentUserUid ?? "" }
+
+    // MARK: Derived data
+
+    private var availableGames: [(id: String, title: String)] {
+        var seen = Set<String>()
+        return allMatches.compactMap { m -> (String, String)? in
+            guard let id = m.gameId, let t = m.gameTitle, seen.insert(id).inserted else { return nil }
+            return (id, t)
+        }.sorted { $0.1 < $1.1 }
+    }
+
+    private var availableTournamentIds: [String] {
+        Array(Set(allMatches.compactMap(\.tournamentId))).sorted()
+    }
+
+    private func name(_ uid: String) -> String {
+        uid == myUid ? "you" : (directory.first { $0.id == uid }?.displayName ?? "")
+    }
+
+    private var filteredMatches: [Match] {
+        var result = allMatches
+        if let g = selectedGameId { result = result.filter { $0.gameId == g } }
+        if let t = selectedResultType { result = result.filter { matches($0.result, t) } }
+        if let tid = selectedTournamentId { result = result.filter { $0.tournamentId == tid } }
+        let q = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        if !q.isEmpty {
+            result = result.filter { m in
+                (m.gameTitle ?? "").lowercased().contains(q)
+                || (m.description ?? "").lowercased().contains(q)
+                || m.participantIds.contains { name($0).lowercased().contains(q) }
+            }
+        }
+        return result.sorted { $0.playedAt > $1.playedAt }
+    }
+
+    private func matches(_ r: MatchResult, _ type: MatchFilter.ResultType) -> Bool {
+        switch type {
+        case .wins: return (r.type == .win && (r.winnerUids ?? []).contains(myUid)) || r.type == .coopWin
+        case .losses: return (r.type == .win && !(r.winnerUids ?? []).contains(myUid)) || r.type == .coopLoss
+        case .draws: return r.type == .draw
+        case .progress: return r.type == .progress
+        }
+    }
+
+    private var hasActiveFilters: Bool {
+        selectedGameId != nil || selectedResultType != nil || selectedTournamentId != nil || !searchText.isEmpty
+    }
+
+    // MARK: Body
+
     var body: some View {
         OptionalNavigationStack(embedded: embedded) {
-            VStack(spacing: 0) {
-                // Filter bar
-                filterBar
-                
-                Divider()
-                
-                // Matches list
-                if isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if filteredMatches.isEmpty {
-                    EmptyStateView(
-                        title: noResultsTitle,
-                        message: noResultsMessage,
-                        actionLabel: "Clear Filters",
-                        onAction: clearFilters
-                    )
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 12) {
-                            ForEach(filteredMatches, id: \.id) { match in
-                                MatchRow(match: match, currentUid: environment.authProvider.currentUserUid ?? "", environment: environment, friends: friends)
-                                    .padding(.horizontal)
-                            }
-                        }
-                        .padding(.vertical)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.md.rawValue) {
+                    filterBar
+                    if let errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.red)
                     }
+                    content
                 }
+                .padding(.horizontal, Spacing.lg.rawValue)
+                .padding(.bottom, Spacing.xl.rawValue)
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("Matches")
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $searchText, prompt: "Search game, friend or note")
+            .refreshable { await load() }
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Add") {
-                        showNewMatchSheet = true
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showNewMatchSheet = true } label: {
+                        Image(systemName: "plus").frame(minWidth: 44, minHeight: 44)
                     }
+                    .accessibilityLabel("New match")
                 }
             }
-            .sheet(isPresented: $showNewMatchSheet) {
-                NewMatchSheet(environment: environment)
-            }
-            .onAppear {
-                loadMatches()
+            .sheet(isPresented: $showNewMatchSheet) { NewMatchSheet(environment: environment) }
+            .task {
+                #if DEBUG
+                if let r = DebugLaunch.value(after: "-matchesFilter") {
+                    selectedResultType = MatchFilter.ResultType.allCases.first { $0.displayName.lowercased() == r }
+                }
+                if let q = DebugLaunch.value(after: "-matchesSearch") { searchText = q }
+                #endif
+                await load()
             }
             .onReceive(NotificationCenter.default.publisher(for: .matchesDidChange)) { _ in
-                loadMatches()
+                Task { await load() }
             }
         }
     }
-    
-    // MARK: - Filter Bar
-    
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading && allMatches.isEmpty {
+            ProgressView().frame(maxWidth: .infinity).padding(.top, Spacing.xxl.rawValue)
+        } else if filteredMatches.isEmpty {
+            ContentUnavailableView {
+                Label(allMatches.isEmpty ? "No matches yet" : "No matching results",
+                      systemImage: allMatches.isEmpty ? "trophy" : "line.3.horizontal.decrease.circle")
+            } description: {
+                Text(allMatches.isEmpty ? "Log your first match to start keeping score." : "Try adjusting your filters.")
+            } actions: {
+                if allMatches.isEmpty {
+                    Button("Log a match") { showNewMatchSheet = true }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Clear filters") { clearFilters() }.buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, Spacing.xl.rawValue)
+        } else {
+            LazyVStack(spacing: Spacing.sm.rawValue) {
+                ForEach(filteredMatches, id: \.id) { match in
+                    MatchRow(match: match, currentUid: myUid, environment: environment, friends: directory)
+                }
+            }
+            .animation(.snappy, value: filteredMatches.map(\.id))
+        }
+    }
+
+    // MARK: Filters
+
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // Game filter
+            HStack(spacing: Spacing.sm.rawValue) {
                 Menu {
-                    Section("Game") {
-                        Button("All Games") {
-                            selectedGameId = nil
-                        }
-                        
-                        ForEach(availableGames.prefix(10), id: \.id) { game in
-                            Button(game.title) {
-                                selectedGameId = game.id == selectedGameId ? nil : game.id
-                            }
+                    Button("All games") { selectedGameId = nil }
+                    ForEach(availableGames, id: \.id) { g in
+                        Button { selectedGameId = (selectedGameId == g.id ? nil : g.id) } label: {
+                            if selectedGameId == g.id { Label(g.title, systemImage: "checkmark") } else { Text(g.title) }
                         }
                     }
                 } label: {
-                    filterChip(
-                        title: selectedGameId != nil ? "Game" : "All Games",
-                        isActive: selectedGameId != nil,
-                        icon: "gamecontroller.fill"
-                    )
+                    chip(availableGames.first { $0.id == selectedGameId }?.title ?? "Game",
+                         active: selectedGameId != nil, icon: "gamecontroller.fill")
                 }
-                
-                // Result type filter
+
                 Menu {
-                    Section("Result") {
-                        Button("All Results") {
-                            selectedResultType = nil
-                        }
-                        
-                        ForEach(MatchFilter.ResultType.allCases, id: \.self) { type in
-                            Button(type.displayName) {
-                                selectedResultType = selectedResultType == type ? nil : type
-                            }
+                    Button("All results") { selectedResultType = nil }
+                    ForEach(MatchFilter.ResultType.allCases, id: \.self) { type in
+                        Button { selectedResultType = (selectedResultType == type ? nil : type) } label: {
+                            if selectedResultType == type { Label(type.displayName, systemImage: "checkmark") } else { Text(type.displayName) }
                         }
                     }
                 } label: {
-                    filterChip(
-                        title: selectedResultType?.displayName ?? "Results",
-                        isActive: selectedResultType != nil,
-                        icon: "checkmark.circle.fill"
-                    )
+                    chip(selectedResultType?.displayName ?? "Result", active: selectedResultType != nil, icon: "checkmark.circle.fill")
                 }
-                
-                // Tournament filter (placeholder)
-                Menu {
-                    Section("Tournament") {
-                        Button("All Tournaments") {
-                            selectedTournamentId = nil
+
+                if !availableTournamentIds.isEmpty {
+                    Menu {
+                        Button("All matches") { selectedTournamentId = nil }
+                        ForEach(availableTournamentIds, id: \.self) { id in
+                            Button("Tournament \(id.prefix(6))") { selectedTournamentId = (selectedTournamentId == id ? nil : id) }
                         }
-                        
-                        // TODO(integration): Load actual tournaments from Agent 3
-                        Text("// TODO(integration): Tournament list from Agent 3")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    } label: {
+                        chip("Tournament", active: selectedTournamentId != nil, icon: "trophy.fill")
                     }
-                } label: {
-                    filterChip(
-                        title: "Tournaments",
-                        isActive: selectedTournamentId != nil,
-                        icon: "trophy.fill"
-                    )
                 }
-                
-                // Clear all filters button
+
                 if hasActiveFilters {
-                    Button("Clear All") {
-                        clearFilters()
-                    }
-                    .font(.caption)
-                    .foregroundColor(.red)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.red.opacity(0.1))
-                    .cornerRadius(8)
+                    Button("Clear", role: .destructive) { clearFilters() }
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
                 }
             }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
+            .animation(.snappy, value: hasActiveFilters)
+            .padding(.vertical, Spacing.xs.rawValue)
         }
     }
-    
-    private func filterChip(title: String, isActive: Bool, icon: String) -> some View {
-        HStack(spacing: 6) {
-            if isActive {
-                Image(systemName: icon)
-                    .font(.caption)
-            }
-            
-            Text(title)
-                .font(.caption)
+
+    private func chip(_ title: String, active: Bool, icon: String) -> some View {
+        HStack(spacing: Spacing.xs.rawValue + 2) {
+            Image(systemName: icon).font(.caption)
+            Text(title).font(.subheadline.weight(.medium))
+            Image(systemName: "chevron.down").font(.caption2)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(isActive ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.1))
-        .foregroundColor(isActive ? .accentColor : .secondary)
-        .cornerRadius(8)
+        .padding(.horizontal, Spacing.md.rawValue)
+        .frame(minHeight: 44)
+        .background(Capsule().fill(active ? Color.accentColor : Color(.tertiarySystemFill)))
+        .foregroundStyle(active ? Color.white : Color.primary)
     }
-    
-    // MARK: - Data Loading
-    
-    private func loadMatches() {
-        isLoading = true
-        
-        Task {
-            guard let uid = environment.authProvider.currentUserUid else {
-                isLoading = false
-                return
-            }
-            
-            do {
-                // Load all matches for the user
-                allMatches = try await environment.matchRepository.getMatches(for: uid)
-                
-                // Load available games (would come from GameRepository in production)
-                // For now, use placeholder data
-                availableGames = []
-                
-                applyFilters()
-            } catch {
-                print("Error loading matches: \(error)")
-            }
-            
-            isLoading = false
-        }
-    }
-    
-    private func applyFilters() {
-        var result = allMatches
-        
-        // Filter by game
-        if let gameId = selectedGameId {
-            result = result.filter { $0.gameId == gameId }
-        }
-        
-        // Filter by result type
-        if let resultType = selectedResultType {
-            result = result.filter { matchesResultType($0.result, type: resultType) }
-        }
-        
-        // Filter by tournament (placeholder - TODO(integration))
-        if let tournamentId = selectedTournamentId {
-            result = result.filter { $0.tournamentId == tournamentId }
-        }
-        
-        // Sort by date (newest first)
-        filteredMatches = result.sorted { $0.playedAt > $1.playedAt }
-    }
-    
-    private func matchesResultType(_ matchResult: MatchResult, type: MatchFilter.ResultType) -> Bool {
-        switch type {
-        case .wins:
-            return matchResult.type == .win || matchResult.type == .coopWin
-        case .losses:
-            return matchResult.type == .coopLoss
-        case .draws:
-            return matchResult.type == .draw
-        case .progress:
-            return matchResult.type == .progress
-        }
-    }
-    
-    // MARK: - Helpers
-    
-    private var hasActiveFilters: Bool {
-        selectedGameId != nil || selectedResultType != nil || selectedTournamentId != nil
-    }
-    
-    private var noResultsTitle: String {
-        if allMatches.isEmpty {
-            return "No Matches Yet"
-        } else {
-            return "No Matching Results"
-        }
-    }
-    
-    private var noResultsMessage: String {
-        if allMatches.isEmpty {
-            return "Log your first match to start keeping score!"
-        } else {
-            return "Try adjusting your filters"
-        }
-    }
-    
+
     private func clearFilters() {
-        selectedGameId = nil
-        selectedResultType = nil
-        selectedTournamentId = nil
+        withAnimation(.snappy) {
+            selectedGameId = nil; selectedResultType = nil; selectedTournamentId = nil; searchText = ""
+        }
+        Haptics.selection()
+    }
+
+    // MARK: Data
+
+    private func load() async {
+        guard !myUid.isEmpty else { isLoading = false; return }
+        errorMessage = nil
+        do {
+            allMatches = try await environment.matchRepository.getMatches(for: myUid)
+            var users = (try? await environment.friendRepository.getFriends(uid: myUid)) ?? []
+            if let me = try? await environment.userRepository.getUser(uid: myUid) { users.append(me) }
+            let unknown = Set(allMatches.flatMap(\.participantIds)).subtracting(users.map(\.id))
+            for id in unknown {
+                if let u = try? await environment.userRepository.getUser(uid: id) { users.append(u) }
+            }
+            directory = users
+        } catch {
+            errorMessage = "Couldn't load matches: \(error.localizedDescription)"
+        }
+        isLoading = false
     }
 }
 
@@ -276,23 +239,18 @@ struct MatchesView: View {
 
 enum MatchFilter {
     enum ResultType: CaseIterable {
-        case wins
-        case losses
-        case draws
-        case progress
-        
+        case wins, losses, draws, progress
+
         var displayName: String {
             switch self {
-            case .wins: return "Wins"
-            case .losses: return "Losses"
-            case .draws: return "Draws"
-            case .progress: return "Progress"
+            case .wins: "Wins"
+            case .losses: "Losses"
+            case .draws: "Draws"
+            case .progress: "Progress"
             }
         }
     }
 }
-
-// MARK: - Preview
 
 #Preview {
     MatchesView(environment: AppEnvironment(useInMemory: true))

@@ -119,11 +119,13 @@ enum DebugRoute: Identifiable {
     case matchDetail(Match)
     case editMatch(Match)
     case friends
+    case matches
     var id: String {
         switch self {
         case .matchDetail(let m): "detail-\(m.id)"
         case .editMatch(let m): "edit-\(m.id)"
         case .friends: "friends"
+        case .matches: "matches"
         }
     }
 }
@@ -160,6 +162,7 @@ enum DebugLaunch {
     }
     static func route(environment: AppEnvironment) async -> DebugRoute? {
         if has("-openFriends") { return .friends }
+        if has("-openMatches") { return .matches }
         guard has("-openMatchDetail") || has("-openEditMatch"),
               let uid = environment.authProvider.currentUserUid,
               let match = try? await environment.matchRepository.getMatches(for: uid).first else { return nil }
@@ -171,6 +174,7 @@ enum DebugLaunch {
         case .matchDetail(let m): DebugMatchDetail(match: m, environment: environment)
         case .editMatch(let m): NewMatchSheet(environment: environment, editing: m)
         case .friends: FriendsView(environment: environment)
+        case .matches: MatchesView(environment: environment)
         }
     }
 }
