@@ -110,10 +110,6 @@ enum AvatarPalette {
     }
 }
 
-/// Deprecated shim for code that still calls the old name (onboarding rewrite pending).
-@available(*, deprecated, renamed: "AvatarView")
-typealias DinoAvatarView = AvatarView
-
 #Preview("Avatars") {
     HStack(spacing: 12) {
         AvatarView(size: 56, name: "Alex Rivera", id: "user_a")
