@@ -2,7 +2,7 @@
 //  WelcomeView.swift
 //  Rematch
 //
-//  One full-screen gradient: title, King T against Michael Cera, sign-in buttons at the bottom.
+//  One full-screen gradient: title, King T against Mike Ceratops, sign-in buttons at the bottom.
 //
 
 import SwiftUI
@@ -56,10 +56,10 @@ struct WelcomeView: View {
                 .font(.system(.title2, design: .rounded).weight(.black))
                 .foregroundStyle(.white)
                 .frame(height: Self.avatarSize)
-            fighter("Michael Cera", dino: "triceratops", background: 9, mirrored: false)
+            fighter("Mike Ceratops", dino: "triceratops", background: 9, mirrored: false)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("King T, a T. Rex, versus Michael Cera, a Triceratops")
+        .accessibilityLabel("King T, a T. Rex, versus Mike Ceratops, a Triceratops")
     }
 
     private static let avatarSize: CGFloat = 144

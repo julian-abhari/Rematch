@@ -3,7 +3,7 @@
 Written 2026-12-22 at the end of the first orchestrated build. State at handoff: `main` == `julian-abhari/integration` == `827e213`, pushed to https://github.com/julian-abhari/Rematch.
 
 ## 0c. Update 2026-12-23
-- Six hand-drawn dinos are in (traced to white template SVGs). Users pick a background gradient and white or black lines. Welcome screen is one full gradient with King T vs Michael Cera.
+- Six hand-drawn dinos are in (traced to white template SVGs). Users pick a background gradient and white or black lines. Welcome screen is one full gradient with King T vs Mike Ceratops.
 - Firestore rules/indexes and Storage rules are deployed. Open: owner to run `firebase deploy --only storage` interactively to grant the cross-service IAM role (skipped by `--non-interactive`); no real upload tested yet.
 - Open security item: the API key in the local plist is identical to the one in public history (`cce49e8`). Restrict it to the iOS bundle ID, or create another key and keep it out of git, then delete this one. Untracking the plist does not remove history.
 
