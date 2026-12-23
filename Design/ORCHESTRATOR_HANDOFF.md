@@ -2,6 +2,11 @@
 
 Written 2026-12-22 at the end of the first orchestrated build. State at handoff: `main` == `julian-abhari/integration` == `827e213`, pushed to https://github.com/julian-abhari/Rematch.
 
+## 0c. Update 2026-12-23
+- Six hand-drawn dinos are in (traced to white template SVGs). Users pick a background gradient and white or black lines. Welcome screen is one full gradient with King T vs Michael Cera.
+- Firestore rules/indexes and Storage rules are deployed. Open: owner to run `firebase deploy --only storage` interactively to grant the cross-service IAM role (skipped by `--non-interactive`); no real upload tested yet.
+- Open security item: the API key in public history (`cce49e8`) was still the one in the local plist and still worked on 2026-12-23. Owner is replacing it; old key must be deleted.
+
 ## 0b. Update 2026-12-22 (avatars, now in the MVP)
 - Onboarding avatar step after the tag, plus "Edit avatar" in Me. Dinos listed in `Core/Models/DinoCatalog.swift`; placeholder SVGs in `Assets.xcassets/Dinos/`. Art requirements: `Design/ONBOARDING.md`.
 - Waiting on the owner's PNGs in `~/Desktop/Rematch-Art/`; vectorize (vtracer/potrace not yet installed), then replace the placeholders.
