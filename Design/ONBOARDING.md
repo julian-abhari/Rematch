@@ -33,9 +33,8 @@ Runs once after account creation. Sets `users/{uid}.onboardingComplete = true` a
 
 ## Avatar art (what to hand over)
 - **Add a dino:** one line in `Core/Models/DinoCatalog.swift` (`DinoOption("key", "Name")`) and one image set `Assets.xcassets/Dinos/dino-<key>.imageset` containing `dino-<key>.svg`. Remove a dino: delete both; users who had it fall back to initials.
-- **Replace placeholder art:** overwrite the four `dino-*.svg` files (keep names). Contents.json already has "Preserve Vector Data".
+- **Current art:** the owner's pencil sketches, traced to white linework (grid removed). The canvas renders at full avatar size, so `headX`/`headY` use the same coordinates as wearables.
 - **SVG requirements:** square canvas (e.g. 1000×1000 viewBox), transparent background, dino centered and filling ~85% of the canvas, facing front or 3/4, head in the upper-middle (head center at about 50% x, 36% y; if different set `headX`/`headY` in the catalog line so hats and glasses land right). Plain paths, shapes and flat or linear-gradient fills only. No text, embedded bitmaps, filters, blur, masks, clip-paths, CSS `<style>` classes or blend modes (Xcode's SVG support is a subset; export "outlined", presentation attributes). Keep each file under ~100 KB. The avatar sits on a gradient circle, so avoid white outlines blending into light colors.
-- Placeholders (`PLACEHOLDER ART` comment in each file) are neutral gray shapes.
 
 ## Demo data
 ```swift

@@ -1,6 +1,6 @@
 {
   "images" : [
-    { "filename" : "dino-sauro.svg", "idiom" : "universal" }
+    { "filename" : "dino-parasaur.svg", "idiom" : "universal" }
   ],
   "info" : { "author" : "xcode", "version" : 1 },
   "properties" : { "preserves-vector-representation" : true }

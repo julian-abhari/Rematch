@@ -37,7 +37,7 @@ struct AvatarStepView: View {
         .onAppear {
             #if DEBUG
             // Screenshots: `-avatarDressed` preloads a dressed avatar.
-            if DebugLaunch.has("-avatarDressed") { config = .dressed("tops", "👑", "🕶️", "🎀", "🧣") }
+            if DebugLaunch.has("-avatarDressed") { config = .dressed("triceratops", "👑", "🕶️", "🎀", "🧣") }
             #endif
         }
         .sensoryFeedback(.success, trigger: successTick)

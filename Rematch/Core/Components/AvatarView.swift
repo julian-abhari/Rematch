@@ -106,7 +106,7 @@ struct DinoArtwork: View {
         Image(option.assetName)
             .resizable()
             .scaledToFit()
-            .frame(width: size * 0.86, height: size * 0.86)
+            // Full size: the art canvas is the avatar, so head anchors and wearables share coordinates.
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -164,7 +164,7 @@ enum AvatarPalette {
         AvatarView(size: 56, name: "Sam Chen", id: "user_b", showsRing: true)
         AvatarView(size: 56, name: "Jo", id: "user_c", isOnline: true)
         AvatarView(size: 56)
-        AvatarView(config: .dressed("rex", "🎩", "🕶️"), size: 56, name: "Dino", id: "user_d")
+        AvatarView(config: .dressed("trex", "🎩", "🕶️"), size: 56, name: "Dino", id: "user_d")
     }
     .padding()
 }

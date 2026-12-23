@@ -332,7 +332,7 @@ enum BackendSelfCheck {
         }
         await check("users: updateAvatar saves the avatar only (friendIds/tag untouched)") {
             try await signIn(alice)
-            let avatar = AvatarConfig.dressed("rex", "🎩", "🕶️")
+            let avatar = AvatarConfig.dressed("trex", "🎩", "🕶️")
             try await users.updateAvatar(uid: alice.uid, avatar: avatar)
             let after = try await users.getUser(uid: alice.uid)
             try expect(after.avatar == avatar && after.friendIds == [bob.uid] && after.userTag == alice.tag,

@@ -148,7 +148,7 @@ struct FriendsFeedSection: View {
     FriendsFeedSection(viewModel: FriendsFeedSectionViewModel(
         fetchFriendsFeed: { _, _ in [] },
         fetchUserName: { _ in "Test User" },
-        fetchUserAvatar: { _ in .dressed("rex", "🕶️") },
+        fetchUserAvatar: { _ in .dressed("trex", "🕶️") },
         currentUserId: "user1"
     ))
 }
@@ -157,7 +157,7 @@ struct FriendsFeedSection: View {
     FriendsFeedSection(viewModel: FriendsFeedSectionViewModel(
         fetchFriendsFeed: { _, _ in [] },
         fetchUserName: { _ in "Test User" },
-        fetchUserAvatar: { _ in .dressed("rex", "🕶️") },
+        fetchUserAvatar: { _ in .dressed("trex", "🕶️") },
         currentUserId: "user1"
     ))
 }

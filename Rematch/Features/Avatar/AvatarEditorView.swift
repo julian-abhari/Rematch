@@ -368,7 +368,7 @@ private struct AccessoryHandle: View {
 
 #Preview("Editor") {
     struct Demo: View {
-        @State var config = AvatarConfig.dressed("rex", "🎩", "🕶️")
+        @State var config = AvatarConfig.dressed("trex", "🎩", "🕶️")
         var body: some View {
             ScrollView { AvatarEditorView(config: $config, name: "Alex", id: "a").padding() }
         }

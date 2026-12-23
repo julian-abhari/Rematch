@@ -36,10 +36,12 @@ struct DinoOption: Identifiable, Equatable {
 enum DinoCatalog {
     /// Order here is the order in the picker. First entry is the default selection.
     static let all: [DinoOption] = [
-        DinoOption("rex", "Rex"),
-        DinoOption("tops", "Tops"),
-        DinoOption("sauro", "Sauro", headY: 0.25),
-        DinoOption("stego", "Stego"),
+        DinoOption("trex", "T. Rex", headX: 0.55, headY: 0.34),
+        DinoOption("triceratops", "Triceratops", headX: 0.43, headY: 0.63),
+        DinoOption("bronto", "Bronto", headX: 0.37, headY: 0.73),
+        DinoOption("parasaur", "Parasaur", headX: 0.55, headY: 0.57),
+        DinoOption("raptor", "Raptor", headX: 0.33, headY: 0.28),
+        DinoOption("ankylo", "Ankylo", headX: 0.26, headY: 0.68),
     ]
 
     static var defaultOption: DinoOption? { all.first }

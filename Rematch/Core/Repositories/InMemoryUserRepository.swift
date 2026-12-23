@@ -19,9 +19,9 @@ final class InMemoryUserRepository: UserRepository {
     private func seedData() {
         // Same cast as InMemoryFriendRepository / InMemoryAuthProvider: Alice (me), Bob, Charlie
         let cast: [(String, String, String, AvatarConfig)] = [
-            ("user_raptor_001", "Alice", "alice", .dressed("rex", "🎩", "🕶️")),
-            ("user_tricera_002", "Bob", "bob", .dressed("tops", "👑")),
-            ("user_trex_003", "Charlie", "charlie", .dressed("stego", "🎧", "🧣")),
+            ("user_raptor_001", "Alice", "alice", .dressed("trex", "🎩", "🕶️")),
+            ("user_tricera_002", "Bob", "bob", .dressed("triceratops", "👑")),
+            ("user_trex_003", "Charlie", "charlie", .dressed("raptor", "🎧", "🧣")),
             ("user_ptero_004", "Dana", "dana", AvatarConfig()), // no dino chosen: initials fallback
         ]
         for (id, name, tag, avatar) in cast {

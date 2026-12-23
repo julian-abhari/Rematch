@@ -57,7 +57,7 @@ struct FriendMatchRow: View {
 }
 
 #Preview("Friend Match Row - Win") {
-    let avatar = AvatarConfig.dressed("tops", "👑")
+    let avatar = AvatarConfig.dressed("triceratops", "👑")
     
     let match = Match(
         participantIds: ["user1", "user2"],
@@ -82,7 +82,7 @@ struct FriendMatchRow: View {
 }
 
 #Preview("Friend Match Row - Draw") {
-    let avatar = AvatarConfig.dressed("tops", "👑")
+    let avatar = AvatarConfig.dressed("triceratops", "👑")
     
     let match = Match(
         participantIds: ["user1", "user2"],

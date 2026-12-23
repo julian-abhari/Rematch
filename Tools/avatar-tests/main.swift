@@ -30,19 +30,19 @@ do {
 
 print("Decoding: new shape")
 do {
-    let json = #"{"dino":"rex","accessories":[{"id":"a1","emoji":"🎩","x":0.5,"y":0.2,"scale":0.4,"rotation":10}]}"#
+    let json = #"{"dino":"trex","accessories":[{"id":"a1","emoji":"🎩","x":0.5,"y":0.2,"scale":0.4,"rotation":10}]}"#
     let c = decode(json)
     check("new document decodes", c != nil)
-    check("dino key kept", c?.dino == "rex")
+    check("dino key kept", c?.dino == "trex")
     check("accessory kept", c?.accessories.count == 1 && c?.accessories.first?.emoji == "🎩")
     check("accessory numbers kept", c?.accessories.first.map { $0.x == 0.5 && $0.y == 0.2 && $0.scale == 0.4 && $0.rotation == 10 } == true)
 
-    let original = AvatarConfig.dressed("tops", "👑", "🕶️")
+    let original = AvatarConfig.dressed("triceratops", "👑", "🕶️")
     let data = try! JSONEncoder().encode(original)
     check("encode/decode round trip", (try? JSONDecoder().decode(AvatarConfig.self, from: data)) == original)
 
-    let mixed = #"{"dino":"rex","species":"raptor","outfit":"x","accessories":[{"emoji":"👑"}]}"#
-    check("mixed old+new keys decode", decode(mixed)?.dino == "rex" && decode(mixed)?.accessories.count == 1)
+    let mixed = #"{"dino":"trex","species":"raptor","outfit":"x","accessories":[{"emoji":"👑"}]}"#
+    check("mixed old+new keys decode", decode(mixed)?.dino == "trex" && decode(mixed)?.accessories.count == 1)
     check("accessory without numbers gets defaults",
           decode(mixed)?.accessories.first.map { $0.x == 0.5 && $0.y == 0.5 && $0.scale == AvatarAccessory.defaultScale } == true)
 }
@@ -56,7 +56,7 @@ do {
         ("number", "42"),
         ("array", "[1,2,3]"),
         ("wrong types", #"{"dino":5,"accessories":"nope"}"#),
-        ("accessories not objects", #"{"dino":"rex","accessories":[1,"a",null]}"#),
+        ("accessories not objects", #"{"dino":"trex","accessories":[1,"a",null]}"#),
         ("accessory without emoji", #"{"accessories":[{"x":0.1}]}"#),
         ("accessory with letters", #"{"accessories":[{"emoji":"abc"}]}"#),
         ("accessory with digit", #"{"accessories":[{"emoji":"7"}]}"#),
@@ -115,7 +115,7 @@ do {
     moved.x += 5
     check("editing past the edge re-clamps", insideDisc(moved.clamped()))
     // sanitized() fixes values set after init (editor mutations)
-    var cfg = AvatarConfig(dino: "rex", accessories: [AvatarAccessory(emoji: "🎩")])
+    var cfg = AvatarConfig(dino: "trex", accessories: [AvatarAccessory(emoji: "🎩")])
     cfg.accessories[0].y = -4
     cfg.accessories.append(contentsOf: (0..<10).map { _ in AvatarAccessory(emoji: "⭐️") })
     let s = cfg.sanitized()
