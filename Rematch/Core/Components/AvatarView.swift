@@ -36,9 +36,9 @@ struct AvatarView: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(AvatarPalette.gradient(for: seed))
+            Circle().fill(dino != nil ? AvatarPalette.gradient(config.background, seed: seed) : AvatarPalette.gradient(for: seed))
             if let dino {
-                DinoArtwork(option: dino, size: size)
+                DinoArtwork(option: dino, size: size, blackLines: config.blackLines)
                 AccessoryLayer(accessories: config.accessories, size: size)
             } else if let photoURL {
                 AsyncImage(url: photoURL) { image in
@@ -101,11 +101,14 @@ struct AvatarView: View {
 struct DinoArtwork: View {
     let option: DinoOption
     let size: CGFloat
+    var blackLines = false
 
     var body: some View {
         Image(option.assetName)
+            .renderingMode(.template)
             .resizable()
             .scaledToFit()
+            .foregroundStyle(blackLines ? Color.black : Color.white)
             // Full size: the art canvas is the avatar, so head anchors and wearables share coordinates.
             .frame(width: size, height: size)
             .accessibilityHidden(true)
@@ -144,6 +147,26 @@ enum AvatarPalette {
         (Color(red: 0.25, green: 0.50, blue: 0.90), Color(red: 0.20, green: 0.68, blue: 0.85)), // blue-sky
         (Color(red: 0.55, green: 0.60, blue: 0.25), Color(red: 0.30, green: 0.62, blue: 0.40)), // olive-green
     ]
+
+    /// Light gradients, offered in the editor (they suit black outlines). Not used for automatic colors.
+    static let light: [(Color, Color)] = [
+        (Color(red: 1.00, green: 0.88, blue: 0.55), Color(red: 1.00, green: 0.72, blue: 0.52)), // sunshine
+        (Color(red: 0.72, green: 0.93, blue: 0.80), Color(red: 0.62, green: 0.86, blue: 0.94)), // mint
+        (Color(red: 0.99, green: 0.79, blue: 0.86), Color(red: 0.86, green: 0.78, blue: 0.98)), // cotton candy
+        (Color(red: 0.95, green: 0.95, blue: 0.97), Color(red: 0.80, green: 0.82, blue: 0.87)), // paper
+    ]
+
+    /// Everything a user can pick. The index is stored on the user: append only.
+    static let choices = pairs + light
+    static let choiceNames = ["Indigo", "Ocean", "Coral", "Amber", "Jade", "Orchid", "Sky", "Olive",
+                              "Sunshine", "Mint", "Cotton candy", "Paper"]
+
+    /// The chosen gradient, or the automatic one for `seed`.
+    static func gradient(_ choice: Int?, seed: String) -> LinearGradient {
+        guard let choice, choices.indices.contains(choice) else { return gradient(for: seed) }
+        let p = choices[choice]
+        return LinearGradient(colors: [p.0, p.1], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     /// Stable across launches (Swift's hashValue is randomized, so use FNV-1a).
     static func index(for seed: String) -> Int {

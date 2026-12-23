@@ -178,5 +178,13 @@ do {
     }
 }
 
+// Colors
+check("colors default for old documents", decode(#"{"dino":"trex"}"#).map { $0.background == nil && !$0.blackLines } == true)
+let colored = decode(#"{"dino":"trex","background":9,"blackLines":true}"#)
+check("colors decode", colored?.background == 9 && colored?.blackLines == true)
+check("colors round trip", colored.flatMap { try? JSONDecoder().decode(AvatarConfig.self, from: JSONEncoder().encode($0)) } == colored)
+check("out of range background dropped", decode(#"{"background":99}"#)?.background == nil && decode(#"{"background":-1}"#)?.background == nil)
+check("garbage color fields ignored", decode(#"{"dino":"trex","background":"red","blackLines":"yes"}"#)?.dino == "trex")
+
 print("\n\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

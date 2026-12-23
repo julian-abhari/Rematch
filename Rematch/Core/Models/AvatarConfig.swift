@@ -98,19 +98,27 @@ struct AvatarAccessory: Codable, Equatable, Identifiable {
 
 struct AvatarConfig: Codable, Equatable {
     static let maxAccessories = 6
+    /// Number of background gradients (`AvatarPalette.choices`; append only, the index is stored).
+    static let backgroundCount = 12
 
     /// `DinoCatalog` key. Nil (or a key no longer in the catalog) = show initials instead.
     var dino: String?
     /// Back to front: later items are drawn on top.
     var accessories: [AvatarAccessory]
+    /// Chosen gradient (index into `AvatarPalette.choices`). Nil = the automatic per-user color.
+    var background: Int?
+    /// Dino outline color: black when true, else white.
+    var blackLines: Bool
 
-    init(dino: String? = nil, accessories: [AvatarAccessory] = []) {
+    init(dino: String? = nil, accessories: [AvatarAccessory] = [], background: Int? = nil, blackLines: Bool = false) {
         self.dino = dino
         self.accessories = accessories
+        self.background = background
+        self.blackLines = blackLines
         self = sanitized()
     }
 
-    private enum CodingKeys: String, CodingKey { case dino, accessories }
+    private enum CodingKeys: String, CodingKey { case dino, accessories, background, blackLines }
 
     /// Tolerant by design: the old shape, wrong types, or a non-object all give a valid (possibly empty) config.
     init(from decoder: Decoder) throws {
@@ -120,7 +128,9 @@ struct AvatarConfig: Codable, Equatable {
         }
         let dino = ((try? c.decodeIfPresent(String.self, forKey: .dino)) ?? nil)
         let lossy = ((try? c.decodeIfPresent([Lossy<AvatarAccessory>].self, forKey: .accessories)) ?? nil) ?? []
-        self.init(dino: dino, accessories: lossy.compactMap(\.value))
+        let background = ((try? c.decodeIfPresent(Int.self, forKey: .background)) ?? nil)
+        let blackLines = ((try? c.decodeIfPresent(Bool.self, forKey: .blackLines)) ?? nil) ?? false
+        self.init(dino: dino, accessories: lossy.compactMap(\.value), background: background, blackLines: blackLines)
     }
 
     /// Normalized copy: trimmed dino key, at most `maxAccessories`, unique ids, every accessory clamped.
@@ -128,6 +138,7 @@ struct AvatarConfig: Codable, Equatable {
         var out = self
         let key = dino?.trimmingCharacters(in: .whitespacesAndNewlines)
         out.dino = (key?.isEmpty == false && key!.utf8.count <= 40) ? key : nil
+        out.background = background.flatMap { (0..<Self.backgroundCount).contains($0) ? $0 : nil }
         var seen = Set<String>()
         out.accessories = accessories.prefix(Self.maxAccessories).map { acc in
             var a = acc.clamped()

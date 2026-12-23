@@ -21,28 +21,77 @@ struct AvatarEditorView: View {
     @State private var customError: String?
     @FocusState private var customFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    private enum Tab: String, CaseIterable { case wearables = "Wearables", colors = "Colors" }
+    @State private var tab: Tab = .wearables
 
     private var dino: DinoOption? { DinoCatalog.option(for: config.dino) }
     private var selected: AvatarAccessory? { config.accessories.first { $0.id == selectedID } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AvatarCanvas(config: $config, selectedID: $selectedID, name: name, id: id)
+            AvatarCanvas(config: $config, selectedID: $selectedID, name: name, id: colorSeed)
                 .frame(maxWidth: .infinity)
 
             selectionBar
 
             section("Character") { dinoPicker }
 
-            section("Wearables", trailing: "\(config.accessories.count) of \(AvatarConfig.maxAccessories)") {
-                VStack(alignment: .leading, spacing: 14) {
-                    wearableGrid
-                    customEmojiField
-                    if !config.canAddAccessory {
-                        Text("That's the limit. Remove a wearable to add another.")
-                            .font(.footnote).foregroundStyle(.secondary)
+            Picker("Customize", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            switch tab {
+            case .wearables:
+                section("Wearables", trailing: "\(config.accessories.count) of \(AvatarConfig.maxAccessories)") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        wearableGrid
+                        customEmojiField
+                        if !config.canAddAccessory {
+                            Text("That's the limit. Remove a wearable to add another.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 }
+            case .colors:
+                section("Background") { backgroundGrid }
+                section("Outline") {
+                    Picker("Outline color", selection: $config.blackLines) {
+                        Text("White").tag(false)
+                        Text("Black").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        }
+        #if DEBUG
+        .onAppear { if DebugLaunch.has("-avatarColors") { tab = .colors } }
+        #endif
+    }
+
+    // MARK: Colors
+
+    /// One seed for the preview, thumbnails and swatches, so the automatic color matches everywhere.
+    private var colorSeed: String { id ?? name ?? "avatar" }
+
+    private var backgroundGrid: some View {
+        let seed = colorSeed
+        let current = config.background ?? AvatarPalette.index(for: seed)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 10)], spacing: 10) {
+            ForEach(AvatarPalette.choices.indices, id: \.self) { i in
+                Button {
+                    config.background = i
+                    Haptics.selection()
+                } label: {
+                    Circle()
+                        .fill(AvatarPalette.gradient(i, seed: seed))
+                        .frame(width: 40, height: 40)
+                        .padding(4)
+                        .overlay { Circle().strokeBorder(i == current ? Color.primary : Color.clear, lineWidth: 2) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(AvatarPalette.choiceNames[i]) background")
+                .accessibilityAddTraits(i == current ? [.isSelected, .isButton] : .isButton)
             }
         }
     }
@@ -107,7 +156,8 @@ struct AvatarEditorView: View {
                         Haptics.selection()
                     } label: {
                         VStack(spacing: 6) {
-                            AvatarView(config: AvatarConfig(dino: option.key), size: 60, id: option.key)
+                            AvatarView(config: AvatarConfig(dino: option.key, background: config.background, blackLines: config.blackLines),
+                                       size: 60, id: colorSeed)
                             Text(option.name).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
                         }
                         .padding(8)
