@@ -178,26 +178,37 @@ service cloud.firestore {
         && gameId.size() >= 1 && gameId.size() <= 100
         && request.resource.data.createdAt == request.time
         && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
-      // Only the creator, only the cover path, and only to this game's own cover object.
-      allow update: if signedIn() && resource.data.createdBy == request.auth.uid
-        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath'])
-        && request.resource.data.coverPhotoPath == 'games/' + gameId + '/cover.jpg';
-      // Global games cannot be deleted by users (maintain catalog integrity)
-      allow delete: if false;
+      // Any signed-in user may edit any game, within the same shape limits as create.
+      // Who added it and when (and the id) cannot be rewritten.
+      allow update: if signedIn()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'createdBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'title', 'titleLower', 'kind', 'mode', 'createdBy', 'createdAt', 'coverPhotoPath'])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 80
+        && request.resource.data.titleLower is string
+        && request.resource.data.titleLower.size() >= 1 && request.resource.data.titleLower.size() <= 160
+        && request.resource.data.kind in ['video', 'board']
+        && request.resource.data.mode in ['versus', 'coop']
+        && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
+      allow delete: if signedIn();
     }
 
     // ==== games ====
-    // User's private game library (house rules, favorites): owner only, validated shape.
+    // User's game library (house rules, favorites). Only the owner can read it or add entries;
+    // any signed-in user can edit or delete an existing entry. Shape is validated for everyone.
     // (Single rule block for this path: a second, looser block would be OR-ed in and bypass it.)
     match /users/{uid}/games/{gameId} {
+      function validEntry() {
+        return request.resource.data.keys().hasOnly(['addedAt', 'favorite', 'hidden', 'houseRules'])
+          && request.resource.data.get('favorite', false) is bool
+          && request.resource.data.get('hidden', false) is bool
+          && request.resource.data.get('houseRules', '') is string
+          && request.resource.data.get('houseRules', '').size() <= 5000;
+      }
       allow read: if signedIn() && request.auth.uid == uid;
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['addedAt', 'favorite', 'hidden', 'houseRules'])
-        && request.resource.data.get('favorite', false) is bool
-        && request.resource.data.get('hidden', false) is bool
-        && (request.resource.data.get('houseRules', '') is string)
-        && request.resource.data.get('houseRules', '').size() <= 5000;
-      allow delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid && validEntry();
+      allow update: if signedIn() && validEntry();
+      allow delete: if signedIn();
     }
 
     /// visibleTo (denormalized feed audience) on a match being written: a list that contains EVERY
