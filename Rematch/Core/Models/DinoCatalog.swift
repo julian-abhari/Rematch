@@ -3,7 +3,7 @@
 //  Rematch
 //
 //  THE list of selectable dinosaurs. Add or remove a dino = one line here + one image set in
-//  Assets.xcassets/Dinos (dino-<key>.imageset with an SVG; see Design/ONBOARDING.md "Avatar art").
+//  Assets.xcassets/Dinos (dino-<key>.imageset with an SVG; see README.md).
 //  Stored avatars reference a dino by `key` only, so removing a line sends those users back to initials.
 //  Foundation only (Tools/run-avatar-tests.sh checks every line has its asset on disk).
 //

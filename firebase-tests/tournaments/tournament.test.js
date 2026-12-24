@@ -1,7 +1,7 @@
 /**
  * Tournament Firestore Rules Tests
  * 
- * Run with: firebase emulators:exec --config firebase.local.json --only firestore "npm test --prefix firebase-tests"
+ * Run with: firebase emulators:exec --only firestore "npm test --prefix firebase-tests"
  */
 
 const {

@@ -7,8 +7,8 @@
 # Env (all optional):
 #   SIM_NAME   simulator device name (default: e2e; created from iPhone 17 Pro / iOS 26.5 if missing)
 #   DD         derivedData path (default: /private/tmp/e2e_dd)
-#   FB_CONFIG  firebase config with the emulator ports (default: firebase.local.json; ports below must match it)
-#   FS_PORT / AUTH_PORT / STORAGE_PORT (default 9181 / 10581 / 10681)
+#   FB_CONFIG  firebase config with the emulator ports (default: firebase.json; ports below must match it)
+#   FS_PORT / AUTH_PORT / STORAGE_PORT (default 8080 / 9099 / 9199)
 #   TIMEOUT    seconds to wait for the final line (default 300)
 # Exit code: 0 = "BACKEND_SELF_CHECK: PASS", 1 = FAIL, 2 = timeout / setup problem.
 set -u
@@ -16,8 +16,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 SIM_NAME="${SIM_NAME:-e2e}"
 DD="${DD:-/private/tmp/e2e_dd}"
-FB_CONFIG="${FB_CONFIG:-firebase.local.json}"
-FS_PORT="${FS_PORT:-9181}"; AUTH_PORT="${AUTH_PORT:-10581}"; STORAGE_PORT="${STORAGE_PORT:-10681}"
+FB_CONFIG="${FB_CONFIG:-firebase.json}"
+FS_PORT="${FS_PORT:-8080}"; AUTH_PORT="${AUTH_PORT:-9099}"; STORAGE_PORT="${STORAGE_PORT:-9199}"
 TIMEOUT="${TIMEOUT:-300}"
 LOG="${LOG:-/private/tmp/e2e_selfcheck.log}"
 EXPECTED_ORDER_CALL_SITES=13   # `.order(by:` in Rematch/Core/{Repositories,Services}; bump together with BackendSelfCheck.compoundQueries

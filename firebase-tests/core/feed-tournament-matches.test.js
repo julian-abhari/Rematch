@@ -1,5 +1,5 @@
 // ==== matches: friends feed (visibleTo), tournament-participant reads, reads of missing docs ====
-// Spec: orchestrator decisions 1-3 (HANDOFF_FIX_feedrules.md). Models the exact queries the app issues:
+// Spec: orchestrator decisions 1-3. Models the exact queries the app issues:
 //   feed:        matches where visibleTo array-contains <me> orderBy playedAt desc limit n
 //   tournament:  matches where tournamentId == X [and tournamentRound == n]
 const { initializeTestEnvironment } = require("@firebase/rules-unit-testing");

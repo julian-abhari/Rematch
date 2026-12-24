@@ -30,7 +30,7 @@ final class FirestoreMatchRepository: MatchRepository {
     func createMatch(_ match: Match) async throws -> String {
         var data = encodeMatch(match)
         // Denormalized feed audience: participants + the writer's friends at write time (rules enforce
-        // that every extra element is in the writer's friendIds). See HANDOFF_FIX_feedrules.md.
+        // that every extra element is in the writer's friendIds).
         data["visibleTo"] = await feedAudience(for: match)
         data["createdAt"] = FieldValue.serverTimestamp()
         data["updatedAt"] = FieldValue.serverTimestamp()
