@@ -124,14 +124,18 @@ final class FirestoreGameRepository: GameRepository {
 
     func getLibraryGames(uid: String) async throws -> [Game] {
         let snapshot = try await db.collection("users").document(uid).collection("games").getDocuments()
-        return try await getGames(ids: snapshot.documents.map(\.documentID))
+        return try await getGames(ids: snapshot.documents.filter { !Self.isHidden($0.data()) }.map(\.documentID))
     }
 
     /// Creates the library entry only if it does not exist. An existing entry (house rules, favorite) is never touched.
     func addToLibrary(uid: String, gameId: String) async throws {
         let ref = try libraryRef(uid, gameId)
         let existing = try await ref.getDocument()
-        guard !existing.exists else { return }
+        if existing.exists {
+            // Re-adding a removed game only clears the flag; house rules and favorite stay.
+            if Self.isHidden(existing.data()) { try await ref.updateData(["hidden": false]) }
+            return
+        }
         try await ref.setData(["addedAt": FieldValue.serverTimestamp(), "favorite": false, "hidden": false], merge: true)
     }
 
@@ -154,8 +158,24 @@ final class FirestoreGameRepository: GameRepository {
 
     func isInLibrary(uid: String, gameId: String) async throws -> Bool {
         guard !gameId.isEmpty else { return false }
-        return try await libraryRef(uid, gameId).getDocument().exists
+        return try await libraryState(uid: uid, gameId: gameId) == true
     }
+
+    func libraryState(uid: String, gameId: String) async throws -> Bool? {
+        let snapshot = try await libraryRef(uid, gameId).getDocument()
+        return snapshot.exists ? !Self.isHidden(snapshot.data()) : nil
+    }
+
+    func removeFromLibrary(uid: String, gameId: String) async throws {
+        let ref = try libraryRef(uid, gameId)
+        if try await ref.getDocument().exists {
+            try await ref.updateData(["hidden": true])
+        } else {
+            try await ref.setData(["addedAt": FieldValue.serverTimestamp(), "favorite": false, "hidden": true])
+        }
+    }
+
+    private static func isHidden(_ data: [String: Any]?) -> Bool { data?["hidden"] as? Bool == true }
 
     /// Live library. Snapshots are processed strictly in order by one consumer task (the old code spawned a Task per
     /// snapshot, so results could arrive out of order); a failed fetch keeps the previous list instead of dropping games.
@@ -168,7 +188,7 @@ final class FirestoreGameRepository: GameRepository {
                         if error != nil { idContinuation.finish() }
                         return
                     }
-                    idContinuation.yield(documents.map(\.documentID))
+                    idContinuation.yield(documents.filter { !Self.isHidden($0.data()) }.map(\.documentID))
                 }
             let consumer = Task {
                 for await ids in idStream {
@@ -187,7 +207,8 @@ final class FirestoreGameRepository: GameRepository {
     /// Library ∪ games referenced by the given matches, fetched in one batched pass.
     func getMyGames(uid: String, matches: [Match]) async throws -> [Game] {
         let snapshot = try await db.collection("users").document(uid).collection("games").getDocuments()
-        let ids = Set(snapshot.documents.map(\.documentID)).union(matches.compactMap(\.gameId))
+        let hidden = Set(snapshot.documents.filter { Self.isHidden($0.data()) }.map(\.documentID))
+        let ids = Set(snapshot.documents.map(\.documentID)).union(matches.compactMap(\.gameId)).subtracting(hidden)
         return try await getGames(ids: Array(ids))
     }
 

@@ -114,7 +114,7 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
 
     func getLibraryGames(uid: String) async throws -> [Game] {
         lock.lock(); defer { lock.unlock() }
-        return GameTitle.sort((libraries[uid] ?? [:]).keys.compactMap { games[$0] })
+        return GameTitle.sort((libraries[uid] ?? [:]).filter { !$0.value.hidden }.keys.compactMap { games[$0] })
     }
 
     func addToLibrary(uid: String, gameId: String) async throws {
@@ -122,6 +122,7 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         // Merge-safe: an existing entry (house rules, favorite) is never overwritten.
         if libraries[uid]?[gameId] == nil { libraries[uid, default: [:]][gameId] = LibraryEntry() }
+        libraries[uid]?[gameId]?.hidden = false
     }
 
     func getHouseRules(uid: String, gameId: String) async throws -> String? {
@@ -143,7 +144,18 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
 
     func isInLibrary(uid: String, gameId: String) async throws -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return libraries[uid]?[gameId] != nil
+        return libraries[uid]?[gameId].map { !$0.hidden } ?? false
+    }
+
+    func libraryState(uid: String, gameId: String) async throws -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        return libraries[uid]?[gameId].map { !$0.hidden }
+    }
+
+    func removeFromLibrary(uid: String, gameId: String) async throws {
+        guard !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }
+        lock.lock(); defer { lock.unlock() }
+        libraries[uid, default: [:]][gameId, default: LibraryEntry()].hidden = true
     }
 
     func observeLibraryGames(uid: String) -> AsyncStream<[Game]> {
@@ -157,7 +169,7 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
 
     func getMyGames(uid: String, matches: [Match]) async throws -> [Game] {
         let libraryIds = lockedLibraryIds(uid)
-        let ids = libraryIds.union(matches.compactMap(\.gameId))
+        let ids = libraryIds.union(matches.compactMap(\.gameId)).subtracting(lockedHiddenIds(uid))
         return try await getGames(ids: Array(ids))
     }
 
@@ -184,6 +196,11 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
             game.coverPhotoPath = path
             games[gameId] = game
         }
+    }
+
+    private func lockedHiddenIds(_ uid: String) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set((libraries[uid] ?? [:]).filter { $0.value.hidden }.keys)
     }
 
     private func lockedLibraryIds(_ uid: String) -> Set<String> {

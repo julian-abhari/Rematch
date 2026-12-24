@@ -18,7 +18,7 @@ struct GameDetailView: View {
     @State private var matches: [Match] = []
     @State private var stats = GameStats()
     @State private var names: [String: User] = [:]
-    @State private var inLibrary = true
+    @State private var inLibrary = true   // shown in My Games
     @State private var phase: Phase = .loading
     @State private var showNewMatchSheet = false
     @State private var viewerIndex: Int?
@@ -93,6 +93,9 @@ struct GameDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { showEdit = true } label: { Label("Edit game", systemImage: "pencil") }
+                    if inLibrary {
+                        Button { Task { await removeFromMyGames() } } label: { Label("Remove from My Games", systemImage: "minus.circle") }
+                    }
                     if isAdmin {
                         Button(role: .destructive) { confirmDelete = true } label: { Label("Delete game", systemImage: "trash") }
                     }
@@ -107,7 +110,7 @@ struct GameDetailView: View {
         .confirmationDialog("Delete \(game.title) for everyone?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete game", role: .destructive) { Task { await deleteGame() } }
         } message: { Text("This can't be undone. Logged matches are kept.") }
-        .alert("Couldn't delete game", isPresented: Binding(get: { manageError != nil }, set: { if !$0 { manageError = nil } })) {
+        .alert("Something went wrong", isPresented: Binding(get: { manageError != nil }, set: { if !$0 { manageError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(manageError ?? "") }
         .task { isAdmin = await environment.userRepository.isAdmin(uid: uid) }
@@ -122,6 +125,16 @@ struct GameDetailView: View {
         .alert("Couldn't add game", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(actionError ?? "") }
+    }
+
+    private func removeFromMyGames() async {
+        do {
+            try await environment.gameRepository.removeFromLibrary(uid: uid, gameId: game.id)
+            NotificationCenter.default.post(name: .gamesDidChange, object: nil)
+            dismiss()
+        } catch {
+            manageError = error.localizedDescription
+        }
     }
 
     private func deleteGame() async {
@@ -363,10 +376,11 @@ struct GameDetailView: View {
         let repo = matchRepository ?? environment.matchRepository
         do {
             async let rules = environment.gameRepository.getHouseRules(uid: uid, gameId: game.id)
-            async let library = environment.gameRepository.isInLibrary(uid: uid, gameId: game.id)
+            async let library = environment.gameRepository.libraryState(uid: uid, gameId: game.id)
             let loaded = try await repo.getMatches(for: uid, gameId: game.id)
             houseRules = (try? await rules) ?? ""
-            inLibrary = (try? await library) ?? true
+            do { inLibrary = try await library ?? !loaded.isEmpty }   // logged matches list it too
+            catch { inLibrary = true }
             withAnimation(reduceMotion ? nil : .snappy) {
                 matches = loaded
                 stats = GameStats.compute(matches: loaded, uid: uid, gameId: game.id)

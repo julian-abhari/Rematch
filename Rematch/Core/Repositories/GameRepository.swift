@@ -57,6 +57,13 @@ protocol GameRepository {
     /// Update user's house rules for a game
     func updateHouseRules(uid: String, gameId: String, houseRules: String?) async throws
     
+    /// Take a game off the user's My Games, even one with logged matches. House rules are kept;
+    /// `addToLibrary` brings it back.
+    func removeFromLibrary(uid: String, gameId: String) async throws
+    
+    /// nil = no library entry, true = shown in My Games, false = removed by the user
+    func libraryState(uid: String, gameId: String) async throws -> Bool?
+    
     /// Check if a game is in user's library
     func isInLibrary(uid: String, gameId: String) async throws -> Bool
     

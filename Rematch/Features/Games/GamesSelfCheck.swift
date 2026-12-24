@@ -75,6 +75,22 @@ enum GameRepositoryParity {
         do { try await repo.addToLibrary(uid: uid, gameId: ""); failures.append("empty gameId accepted"); note("empty gameId accepted") }
         catch { note("addToLibrary empty -> \(errorName(error))") }
 
+        // Remove from My Games: hides it even with a logged match, keeps house rules, re-adding restores
+        do {
+            try await repo.updateHouseRules(uid: uid, gameId: slug, houseRules: "keep me")
+            try await repo.removeFromLibrary(uid: uid, gameId: slug)
+            let played = Match(participantIds: [uid], gameId: slug, mode: .versus, result: MatchResult(type: .draw), createdBy: uid)
+            let mine = try await repo.getMyGames(uid: uid, matches: [played])
+            let lib = try await repo.getLibraryGames(uid: uid)
+            let kept = try await repo.getHouseRules(uid: uid, gameId: slug)
+            let gone = !mine.contains { $0.id == slug } && !lib.contains { $0.id == slug }
+            try await repo.addToLibrary(uid: uid, gameId: slug)
+            let back = try await repo.libraryState(uid: uid, gameId: slug)
+            note("remove gone=\(gone) rulesKept=\(kept == "keep me") back=\(back == true)")
+            expect(gone && kept == "keep me" && back == true, "removeFromLibrary semantics")
+            try await repo.updateHouseRules(uid: uid, gameId: slug, houseRules: nil)
+        } catch { failures.append("removeFromLibrary threw \(error)") }
+
         // All Games paging: ordered by title, no repeats across pages, the new game is reachable
         do {
             var listed: [Game] = []
