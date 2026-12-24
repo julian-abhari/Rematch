@@ -46,6 +46,10 @@ final class InMemoryUserRepository: UserRepository {
         return user
     }
     
+    func isAdmin(uid: String) async -> Bool {
+        DebugLaunch.has("-admin")
+    }
+
     func updateUser(_ user: User) async throws {
         users[user.id] = user
     }

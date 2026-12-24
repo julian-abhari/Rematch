@@ -392,9 +392,25 @@ enum BackendSelfCheck {
             try expect(g?.coverPhotoPath == "games/\(game1.id)/cover.jpg", "cover=\(String(describing: g?.coverPhotoPath))")
             return "ok"
         }
-        await denied("games: setCoverPath by non-creator") {
+        await check("games: setCoverPath by non-creator") {
             try await signIn(bob)
             try await games.setCoverPath(gameId: game1.id, path: "games/\(game1.id)/cover.jpg")
+            return "allowed"
+        }
+        await check("games: updateGame by non-creator") {
+            try await signIn(bob)
+            guard var g = try await games.getGame(id: game1.id) else { throw CheckFailure("missing") }
+            let original = g
+            g.mode = .coop
+            try await games.updateGame(g)
+            let after = try await games.getGame(id: game1.id)
+            try await games.updateGame(original)
+            try expect(after?.mode == .coop, "mode=\(String(describing: after?.mode))")
+            return "allowed"
+        }
+        await denied("games: deleteGame by a non-admin") {
+            try await signIn(alice)
+            try await games.deleteGame(id: game1.id)
         }
         await denied("games: other user's library is private") {
             try await signIn(bob)
@@ -681,10 +697,11 @@ enum BackendSelfCheck {
             try expect(data.count > 100, "cover unreadable")
             return "ok"
         }
-        await denied("storage: game cover upload by non-creator") {
+        await check("storage: game cover upload by non-creator") {
             try await signIn(bob)
             // game2 has no cover yet (uploadGameCover "adopts" an existing object after an unauthorized error, which would mask a denial)
             _ = try await storage.uploadGameCover(data: jpeg, gameId: game2.id)
+            return "allowed"
         }
         await check("storage: MediaCleanup.delete removes the objects (verified with admin REST)") {
             try await signIn(alice)

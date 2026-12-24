@@ -191,6 +191,18 @@ final class FirestoreGameRepository: GameRepository {
         return try await getGames(ids: Array(ids))
     }
 
+    func updateGame(_ game: Game) async throws {
+        let (title, _) = try GameTitle.normalize(game.title)
+        try await db.collection("games").document(game.id).updateData([
+            "title": title, "titleLower": title.lowercased(), "kind": game.kind.rawValue, "mode": game.mode.rawValue
+        ])
+    }
+
+    func deleteGame(id: String) async throws {
+        guard !id.isEmpty else { throw GameRepositoryError.invalidGameId }
+        try await db.collection("games").document(id).delete()
+    }
+
     /// Cover path is always `games/{id}/cover.jpg` (see StorageDestination.gameCover).
     func setCoverPath(gameId: String, path: String) async throws {
         guard !gameId.isEmpty else { throw GameRepositoryError.invalidGameId }

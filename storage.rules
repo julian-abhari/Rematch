@@ -37,14 +37,10 @@ service firebase.storage {
     }
 
     // ==== games ====
-    // Cover photo: readable by any signed-in user; written ONLY by the game's creator.
-    // The creator may re-upload (create + update) so a failed or interrupted first attempt, or a
-    // retry after `coverPhotoPath` could not be saved, never leaves the game without a cover.
+    // Cover photo: any signed-in user may read, upload or replace it (the game must exist).
     // Only admins can delete a cover (same as the games doc).
-    function isGameCreator(gameId) {
-      return signedIn()
-        && firestore.exists(gamePath(gameId))
-        && firestore.get(gamePath(gameId)).data.createdBy == request.auth.uid;
+    function gameExists(gameId) {
+      return firestore.exists(gamePath(gameId));
     }
     function isAdmin() {
       return signedIn()
@@ -57,7 +53,7 @@ service firebase.storage {
     }
     match /games/{gameId}/cover.jpg {
       allow read: if signedIn();
-      allow create, update: if isGameCreator(gameId) && validCover();
+      allow create, update: if signedIn() && gameExists(gameId) && validCover();
       allow delete: if isAdmin();
     }
 

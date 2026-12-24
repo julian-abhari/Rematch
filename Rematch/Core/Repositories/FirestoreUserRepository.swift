@@ -30,6 +30,12 @@ final class FirestoreUserRepository: UserRepository {
         return user
     }
     
+    func isAdmin(uid: String) async -> Bool {
+        guard !uid.isEmpty else { return false }
+        let doc = try? await db.collection("users").document(uid).getDocument()
+        return doc?.data()?["role"] as? String == "admin"
+    }
+
     func updateUser(_ user: User) async throws {
         var data = try Firestore.Encoder().encode(user)
         // `friendIds` is owned by the friend flows (accept / mirror / unfriend). A profile edit that

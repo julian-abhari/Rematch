@@ -436,21 +436,22 @@ describe("Games Firestore Rules", () => {
           });
         });
       });
-      it("creator can set coverPhotoPath to the game's own cover object", async () => {
-        await expect(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" })).resolves.not.toThrow();
+      const cover = "games/catan-board/cover.jpg";
+      it("any signed-in user can set the cover, rename and change kind/mode", async () => {
+        await expect(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: cover })).resolves.not.toThrow();
+        await expect(gameRef(BOB_UID, "catan-board").update({ title: "Catan: Cities", titleLower: "catan: cities", kind: "video", mode: "coop" })).resolves.not.toThrow();
       });
-      it("creator cannot point coverPhotoPath anywhere else", async () => {
-        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "matches/m1/private.jpg" }));
-        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/other-game/cover.jpg" }));
+      it("a signed-out user cannot edit", async () => {
+        await denied(testEnv.unauthenticatedContext().firestore().collection("games").doc("catan-board").update({ title: "Hacked" }));
       });
-      it("creator cannot rename, change kind/mode or add fields", async () => {
-        await denied(gameRef(ALICE_UID, "catan-board").update({ title: "Hacked" }));
-        await denied(gameRef(ALICE_UID, "catan-board").update({ mode: "coop" }));
-        await denied(gameRef(ALICE_UID, "catan-board").update({ isFeatured: true }));
-        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg", title: "Hacked" }));
-      });
-      it("a non-creator cannot set the cover", async () => {
-        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" }));
+      it("edits keep the same limits, and cannot rewrite who added it", async () => {
+        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "matches/m1/private.jpg" }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "games/other-game/cover.jpg" }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ title: "" }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ mode: "solo" }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ isFeatured: true }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ createdBy: BOB_UID }));
+        await denied(gameRef(BOB_UID, "catan-board").update({ createdAt: new Date("2001-01-01") }));
       });
     });
   });

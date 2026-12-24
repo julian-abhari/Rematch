@@ -15,6 +15,7 @@ struct GameCoverView: View {
     var showsSymbol = true
 
     @State private var image: UIImage?
+    @State private var version = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// "CK" for "Catan Kingdoms": makes a grid of cover-less games distinguishable at a glance.
@@ -42,7 +43,8 @@ struct GameCoverView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: image != nil)
-        .task(id: game.coverPhotoPath) {
+        .onReceive(NotificationCenter.default.publisher(for: .gamesDidChange)) { _ in version += 1 }
+        .task(id: "\(game.coverPhotoPath ?? "")#\(version)") {
             guard let path = game.coverPhotoPath else { image = nil; return }
             image = try? await ImagePipeline.shared.image(path: path, maxPixel: maxPixel)
         }

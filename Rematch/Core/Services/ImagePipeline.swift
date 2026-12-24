@@ -149,6 +149,15 @@ final class ImagePipeline: @unchecked Sendable {
         Task(priority: .utility) { _ = try? await loadImage(from: path, size: size) }
     }
 
+    /// Forget a path whose bytes were replaced in place (game covers).
+    func invalidate(path: String) {
+        for bucket in [480, 1200, 2400] {
+            let key = "\(path)#\(bucket)"
+            memoryCache.removeObject(forKey: key as NSString)
+            try? FileManager.default.removeItem(at: fileURL(key))
+        }
+    }
+
     func clearMemoryCache() { memoryCache.removeAllObjects() }
 
     func clearDiskCache() {

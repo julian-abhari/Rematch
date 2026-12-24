@@ -9,7 +9,7 @@
 import SwiftUI
 
 struct GameDetailView: View {
-    let game: Game
+    @State private var game: Game
     var matchRepository: MatchRepository?
 
     @EnvironmentObject var environment: AppEnvironment
@@ -24,13 +24,18 @@ struct GameDetailView: View {
     @State private var viewerIndex: Int?
     @State private var libraryTrigger = 0
     @State private var actionError: String?
+    @State private var isAdmin = false
+    @State private var showEdit = false
+    @State private var confirmDelete = false
+    @State private var manageError: String?
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Phase: Equatable { case loading, loaded, failed(String) }
 
     init(game: Game, matchRepository: MatchRepository? = nil) {
-        self.game = game
+        _game = State(initialValue: game)
         self.matchRepository = matchRepository
     }
 
@@ -84,6 +89,28 @@ struct GameDetailView: View {
         .toolbarBackground(.automatic, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)   // back button sits on the cover art: keep it legible
         .safeAreaInset(edge: .bottom) { logMatchBar }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { showEdit = true } label: { Label("Edit game", systemImage: "pencil") }
+                    if isAdmin {
+                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete game", systemImage: "trash") }
+                    }
+                } label: {
+                    Label("Game options", systemImage: "ellipsis")
+                }
+            }
+        }
+        .sheet(isPresented: $showEdit) {
+            NavigationStack { EditGameView(game: game) { game = $0 } }
+        }
+        .confirmationDialog("Delete \(game.title) for everyone?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete game", role: .destructive) { Task { await deleteGame() } }
+        } message: { Text("This can't be undone. Logged matches are kept.") }
+        .alert("Couldn't delete game", isPresented: Binding(get: { manageError != nil }, set: { if !$0 { manageError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(manageError ?? "") }
+        .task { isAdmin = await environment.userRepository.isAdmin(uid: uid) }
         // No onDismiss reload: saving posts `.matchesDidChange`, which reloads once.
         .sheet(isPresented: $showNewMatchSheet) {
             NewMatchSheet(environment: environment, selectedGameId: game.id, selectedGameTitle: game.title)
@@ -95,6 +122,19 @@ struct GameDetailView: View {
         .alert("Couldn't add game", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(actionError ?? "") }
+    }
+
+    private func deleteGame() async {
+        do {
+            let coverPath = game.coverPhotoPath
+            try await environment.gameRepository.deleteGame(id: game.id)
+            // Best effort: the game is already gone, so a leftover photo is harmless.
+            if let coverPath { try? await environment.storageService.deleteMedia(path: coverPath) }
+            NotificationCenter.default.post(name: .gamesDidChange, object: nil)
+            dismiss()
+        } catch {
+            manageError = error.localizedDescription
+        }
     }
 
     // MARK: - Sections

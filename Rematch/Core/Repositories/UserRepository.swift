@@ -27,6 +27,9 @@ protocol UserRepository {
     /// Get user by tag (for friend lookup)
     func getUserByTag(_ userTag: String) async throws -> User?
     
+    /// True when `users/{uid}.role` is "admin" (set by hand in the Firebase console).
+    func isAdmin(uid: String) async -> Bool
+
     /// Delete user account (Firestore cleanup + usernames lock removal)
     func deleteUser(uid: String) async throws
     

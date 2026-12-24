@@ -161,6 +161,23 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
         return try await getGames(ids: Array(ids))
     }
 
+    func updateGame(_ game: Game) async throws {
+        let (title, _) = try GameTitle.normalize(game.title)
+        lock.lock(); defer { lock.unlock() }
+        guard var stored = games[game.id] else { throw GameRepositoryError.invalidGameId }
+        stored.title = title
+        stored.titleLower = title.lowercased()
+        stored.kind = game.kind
+        stored.mode = game.mode
+        games[game.id] = stored
+    }
+
+    func deleteGame(id: String) async throws {
+        guard !id.isEmpty else { throw GameRepositoryError.invalidGameId }
+        lock.lock(); defer { lock.unlock() }
+        games[id] = nil
+    }
+
     func setCoverPath(gameId: String, path: String) async throws {
         lock.lock(); defer { lock.unlock() }
         if var game = games[gameId] {

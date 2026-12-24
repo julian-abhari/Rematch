@@ -184,10 +184,18 @@ service cloud.firestore {
         && gameId.size() >= 1 && gameId.size() <= 100
         && request.resource.data.createdAt == request.time
         && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
-      // Only the creator, only the cover path, and only to this game's own cover object.
-      allow update: if signedIn() && resource.data.createdBy == request.auth.uid
-        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath'])
-        && request.resource.data.coverPhotoPath == 'games/' + gameId + '/cover.jpg';
+      // Any signed-in user may edit any game, within the same shape limits as create.
+      // Who added it and when (and the id) cannot be rewritten.
+      allow update: if signedIn()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'createdBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'title', 'titleLower', 'kind', 'mode', 'createdBy', 'createdAt', 'coverPhotoPath'])
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 80
+        && request.resource.data.titleLower is string
+        && request.resource.data.titleLower.size() >= 1 && request.resource.data.titleLower.size() <= 160
+        && request.resource.data.kind in ['video', 'board']
+        && request.resource.data.mode in ['versus', 'coop']
+        && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
       // Only admins (users/{uid}.role == 'admin') can delete a public game.
       allow delete: if signedIn()
         && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';

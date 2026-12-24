@@ -69,7 +69,13 @@ protocol GameRepository {
     /// Get user's "My Games" - union of library games and games from the given (already fetched) matches
     func getMyGames(uid: String, matches: [Match]) async throws -> [Game]
     
-    /// Update game cover photo path (creator only, allowed by storage rules)
+    /// Save a game's title, type and mode (any signed-in user). The id never changes.
+    func updateGame(_ game: Game) async throws
+
+    /// Delete a catalog game (admins only, enforced by the rules)
+    func deleteGame(id: String) async throws
+
+    /// Update game cover photo path
     func setCoverPath(gameId: String, path: String) async throws
 }
 
