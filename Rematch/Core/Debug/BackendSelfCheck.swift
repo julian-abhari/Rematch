@@ -392,10 +392,9 @@ enum BackendSelfCheck {
             try expect(g?.coverPhotoPath == "games/\(game1.id)/cover.jpg", "cover=\(String(describing: g?.coverPhotoPath))")
             return "ok"
         }
-        await check("games: setCoverPath by non-creator") {
+        await denied("games: setCoverPath by non-creator") {
             try await signIn(bob)
             try await games.setCoverPath(gameId: game1.id, path: "games/\(game1.id)/cover.jpg")
-            return "allowed"
         }
         await denied("games: other user's library is private") {
             try await signIn(bob)
@@ -682,11 +681,10 @@ enum BackendSelfCheck {
             try expect(data.count > 100, "cover unreadable")
             return "ok"
         }
-        await check("storage: game cover upload by non-creator") {
+        await denied("storage: game cover upload by non-creator") {
             try await signIn(bob)
             // game2 has no cover yet (uploadGameCover "adopts" an existing object after an unauthorized error, which would mask a denial)
             _ = try await storage.uploadGameCover(data: jpeg, gameId: game2.id)
-            return "allowed"
         }
         await check("storage: MediaCleanup.delete removes the objects (verified with admin REST)") {
             try await signIn(alice)

@@ -37,7 +37,7 @@ games/{gameId}                    // GLOBAL catalog. gameId = slug of title (see
   titleLower: string              // prefix search
   kind: "video" | "board"
   mode: "versus" | "coop"
-  coverPhotoPath: string?         // Storage; any signed-in user may change it
+  coverPhotoPath: string?         // Storage; set by creator
   createdBy: uid
   createdAt: timestamp
 
@@ -93,7 +93,7 @@ No cross-user writes are needed. When I first edit house rules on a game I only 
 
 ## Storage paths
 ```
-games/{gameId}/cover.jpg                        // global; any signed-in user may replace or delete
+games/{gameId}/cover.jpg                        // global, written once by creator
 matches/{matchId}/{mediaId}.{jpg|mp4}
 matches/{matchId}/{mediaId}_thumb.jpg
 ```
@@ -183,7 +183,7 @@ service cloud.firestore {
 ```
 Before launch: split public profile fields out of `users`, validate `friendIds` mirroring, forbid editing `participantIds` to add non-friends, and test everything in the Firebase Emulator.
 
-**Storage rules:** match media should be readable by participants and their friends. Storage rules can call `firestore.get(/databases/(default)/documents/matches/$(matchId))` to reuse the same check. Game covers: readable by any signed-in user, replaceable and deletable by any signed-in user. Any signed-in user can also edit or delete catalog games, and edit or delete (not read or create) other users' library entries.
+**Storage rules:** match media should be readable by participants and their friends. Storage rules can call `firestore.get(/databases/(default)/documents/matches/$(matchId))` to reuse the same check. Game covers: readable by any signed-in user, writable once by the creator. Admins (`users/{uid}.role == "admin"`, set by hand in the console; users cannot write `role`) can delete public games and their covers. Library entries are deleted by their owner.
 
 ## Avatar
 

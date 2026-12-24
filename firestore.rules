@@ -86,6 +86,8 @@ service cloud.firestore {
       // batch): userTag must match a lock owned by this uid (getAfter sees the post-commit state).
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.get('friendIds', []) == []
+        // `role` grants admin rights. It is only ever set by hand in the Firebase console.
+        && !('role' in request.resource.data)
         && request.resource.data.userTag is string
         && getAfter(/databases/$(db)/documents/usernames/$(request.resource.data.userTag.lower())).data.uid == uid;
 
@@ -95,8 +97,12 @@ service cloud.firestore {
       //  - userTag/userTagLower, which are immutable (the usernames lock points at them).
       // UPDATE by another user: only to remove THEMSELVES from friendIds (two-sided unfriend).
       allow update: if signedIn() && (
-        (request.auth.uid == uid && friendIdsChangeAllowed(uid) && userTagUnchanged())
+        (request.auth.uid == uid && friendIdsChangeAllowed(uid) && userTagUnchanged() && roleUnchanged())
         || (request.auth.uid != uid && removingMyselfFromFriendIds()));
+
+      function roleUnchanged() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']);
+      }
 
       // Owner may delete the profile (account deletion). Re-creating requires friendIds == [],
       // so delete-then-recreate cannot be used to smuggle friends in.
@@ -178,37 +184,27 @@ service cloud.firestore {
         && gameId.size() >= 1 && gameId.size() <= 100
         && request.resource.data.createdAt == request.time
         && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
-      // Any signed-in user may edit any game, within the same shape limits as create.
-      // Who added it and when (and the id) cannot be rewritten.
-      allow update: if signedIn()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['id', 'createdBy', 'createdAt'])
-        && request.resource.data.keys().hasOnly(['id', 'title', 'titleLower', 'kind', 'mode', 'createdBy', 'createdAt', 'coverPhotoPath'])
-        && request.resource.data.title is string
-        && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 80
-        && request.resource.data.titleLower is string
-        && request.resource.data.titleLower.size() >= 1 && request.resource.data.titleLower.size() <= 160
-        && request.resource.data.kind in ['video', 'board']
-        && request.resource.data.mode in ['versus', 'coop']
-        && request.resource.data.get('coverPhotoPath', null) in [null, 'games/' + gameId + '/cover.jpg'];
-      allow delete: if signedIn();
+      // Only the creator, only the cover path, and only to this game's own cover object.
+      allow update: if signedIn() && resource.data.createdBy == request.auth.uid
+        && request.resource.data.diff(resource.data).changedKeys().hasOnly(['coverPhotoPath'])
+        && request.resource.data.coverPhotoPath == 'games/' + gameId + '/cover.jpg';
+      // Only admins (users/{uid}.role == 'admin') can delete a public game.
+      allow delete: if signedIn()
+        && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';
     }
 
     // ==== games ====
-    // User's game library (house rules, favorites). Only the owner can read it or add entries;
-    // any signed-in user can edit or delete an existing entry. Shape is validated for everyone.
+    // User's private game library (house rules, favorites): owner only, validated shape.
     // (Single rule block for this path: a second, looser block would be OR-ed in and bypass it.)
     match /users/{uid}/games/{gameId} {
-      function validEntry() {
-        return request.resource.data.keys().hasOnly(['addedAt', 'favorite', 'hidden', 'houseRules'])
-          && request.resource.data.get('favorite', false) is bool
-          && request.resource.data.get('hidden', false) is bool
-          && request.resource.data.get('houseRules', '') is string
-          && request.resource.data.get('houseRules', '').size() <= 5000;
-      }
       allow read: if signedIn() && request.auth.uid == uid;
-      allow create: if signedIn() && request.auth.uid == uid && validEntry();
-      allow update: if signedIn() && validEntry();
-      allow delete: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['addedAt', 'favorite', 'hidden', 'houseRules'])
+        && request.resource.data.get('favorite', false) is bool
+        && request.resource.data.get('hidden', false) is bool
+        && (request.resource.data.get('houseRules', '') is string)
+        && request.resource.data.get('houseRules', '').size() <= 5000;
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
     /// visibleTo (denormalized feed audience) on a match being written: a list that contains EVERY

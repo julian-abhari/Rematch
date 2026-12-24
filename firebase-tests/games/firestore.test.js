@@ -129,12 +129,20 @@ describe("Games Firestore Rules", () => {
       ).resolves.not.toThrow();
     });
 
-    it("lets any signed-in user delete a game, but not a signed-out one", async () => {
+    it("prevents deletion of global games", async () => {
+      // Setup game with rules disabled - use fresh context for seeding
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("games").doc("test-game-delete-2").set({ title: "Test Game", createdBy: ALICE_UID });
+        await ctx.firestore().collection("games").doc("test-game-delete-2").set({
+          title: "Test Game",
+          createdBy: ALICE_UID,
+        });
       });
-      await expect(testEnv.unauthenticatedContext().firestore().collection("games").doc("test-game-delete-2").delete()).rejects.toThrow();
-      await expect(testEnv.authenticatedContext(BOB_UID).firestore().collection("games").doc("test-game-delete-2").delete()).resolves.not.toThrow();
+
+      // Try to delete - should fail (with rules enabled) - use FRESH context
+      const freshAliceCtx = testEnv.authenticatedContext(ALICE_UID);
+      await expect(
+        freshAliceCtx.firestore().collection("games").doc("test-game-delete-2").delete()
+      ).rejects.toThrow();
     });
   });
 
@@ -220,17 +228,21 @@ describe("Games Firestore Rules", () => {
       ).resolves.not.toThrow();
     });
 
-    it("lets another signed-in user edit and delete an entry, but not a signed-out one", async () => {
+    it("prevents user from modifying another user's library", async () => {
+      // Setup with rules disabled - use fresh context for seeding
       await testEnv.withSecurityRulesDisabled(async (ctx) => {
-        await ctx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6").set({ houseRules: "Secret rules" });
+        await ctx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6").set({
+          houseRules: "Secret rules",
+        });
       });
-      const ref = (ctx) => ctx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6");
-      const anon = ref(testEnv.unauthenticatedContext());
-      await expect(anon.update({ houseRules: "x" })).rejects.toThrow();
-      await expect(anon.delete()).rejects.toThrow();
-      const bob = ref(testEnv.authenticatedContext(BOB_UID));
-      await expect(bob.update({ houseRules: "New rules" })).resolves.not.toThrow();
-      await expect(bob.delete()).resolves.not.toThrow();
+
+      // Bob tries to update - should fail (with rules enabled) - use FRESH context
+      const freshBobCtx = testEnv.authenticatedContext(BOB_UID);
+      await expect(
+        freshBobCtx.firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-lib-6").update({
+          houseRules: "Hacked rules",
+        })
+      ).rejects.toThrow();
     });
   });
 
@@ -424,23 +436,62 @@ describe("Games Firestore Rules", () => {
           });
         });
       });
-      const cover = "games/catan-board/cover.jpg";
-      it("any signed-in user can set the cover, rename and change kind/mode", async () => {
-        await expect(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: cover })).resolves.not.toThrow();
-        await expect(gameRef(BOB_UID, "catan-board").update({ title: "Catan: Cities", titleLower: "catan: cities", kind: "video", mode: "coop" })).resolves.not.toThrow();
+      it("creator can set coverPhotoPath to the game's own cover object", async () => {
+        await expect(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" })).resolves.not.toThrow();
       });
-      it("a signed-out user cannot edit", async () => {
-        await denied(testEnv.unauthenticatedContext().firestore().collection("games").doc("catan-board").update({ title: "Hacked" }));
+      it("creator cannot point coverPhotoPath anywhere else", async () => {
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "matches/m1/private.jpg" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/other-game/cover.jpg" }));
       });
-      it("edits keep the same limits, and cannot rewrite who added it", async () => {
-        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "matches/m1/private.jpg" }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "games/other-game/cover.jpg" }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ title: "" }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ mode: "solo" }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ isFeatured: true }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ createdBy: BOB_UID }));
-        await denied(gameRef(BOB_UID, "catan-board").update({ createdAt: new Date("2001-01-01") }));
+      it("creator cannot rename, change kind/mode or add fields", async () => {
+        await denied(gameRef(ALICE_UID, "catan-board").update({ title: "Hacked" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ mode: "coop" }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ isFeatured: true }));
+        await denied(gameRef(ALICE_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg", title: "Hacked" }));
       });
+      it("a non-creator cannot set the cover", async () => {
+        await denied(gameRef(BOB_UID, "catan-board").update({ coverPhotoPath: "games/catan-board/cover.jpg" }));
+      });
+    });
+  });
+
+  describe("Admin role", () => {
+    const db = (uid) => testEnv.authenticatedContext(uid).firestore();
+    beforeEach(async () => {
+      await testEnv.withSecurityRulesDisabled(async (ctx) => {
+        const d = ctx.firestore();
+        await d.collection("users").doc("admin_uid").set({ userTag: "boss", friendIds: [], role: "admin" });
+        await d.collection("users").doc(ALICE_UID).set({ userTag: "alice", friendIds: [] });
+        await d.collection("games").doc("catan").set({ title: "Catan", createdBy: ALICE_UID });
+      });
+    });
+    it("lets an admin delete a public game", async () => {
+      await expect(db("admin_uid").collection("games").doc("catan").delete()).resolves.not.toThrow();
+    });
+    it("denies the creator, a user with no profile and a signed-out user", async () => {
+      await expect(db(ALICE_UID).collection("games").doc("catan").delete()).rejects.toThrow();
+      await expect(db(BOB_UID).collection("games").doc("catan").delete()).rejects.toThrow();
+      await expect(testEnv.unauthenticatedContext().firestore().collection("games").doc("catan").delete()).rejects.toThrow();
+    });
+    it("nobody can give themselves the role, or remove an admin's", async () => {
+      await expect(db(ALICE_UID).collection("users").doc(ALICE_UID).update({ role: "admin" })).rejects.toThrow();
+      await expect(db(ALICE_UID).collection("users").doc(ALICE_UID).set({ role: "admin" }, { merge: true })).rejects.toThrow();
+      await expect(db("admin_uid").collection("users").doc("admin_uid").update({ role: "owner" })).rejects.toThrow();
+      await expect(db(ALICE_UID).collection("users").doc("admin_uid").update({ role: "" })).rejects.toThrow();
+    });
+    it("an admin can still edit their own profile", async () => {
+      await expect(db("admin_uid").collection("users").doc("admin_uid").update({ displayName: "Boss" })).resolves.not.toThrow();
+    });
+    it("sign-up works without a role and fails with one", async () => {
+      const signUp = (uid, tag, extra) => {
+        const d = db(uid);
+        const batch = d.batch();
+        batch.set(d.collection("users").doc(uid), { userTag: tag, friendIds: [], ...extra });
+        batch.set(d.collection("usernames").doc(tag), { uid });
+        return batch.commit();
+      };
+      await expect(signUp("new_uid_1", "newbie", {})).resolves.not.toThrow();
+      await expect(signUp("new_uid_2", "sneaky", { role: "admin" })).rejects.toThrow();
     });
   });
 
@@ -458,14 +509,12 @@ describe("Games Firestore Rules", () => {
       await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "x".repeat(5001) })).rejects.toThrow();
       await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "x".repeat(5000) })).resolves.not.toThrow();
     });
-    it("another user cannot read or add to it, and edits keep the same limits", async () => {
+    it("another user (even a friend) cannot read or write it", async () => {
       await expect(lib(ALICE_UID, "chess-board").set({ houseRules: "secret" })).resolves.not.toThrow();
       const bobOnAlice = testEnv.authenticatedContext(BOB_UID).firestore().collection("users").doc(ALICE_UID).collection("games").doc("chess-board");
       await expect(bobOnAlice.get()).rejects.toThrow();
-      await expect(bobOnAlice.update({ houseRules: "x".repeat(5001) })).rejects.toThrow();
-      await expect(bobOnAlice.update({ admin: true })).rejects.toThrow();
-      const bobNew = testEnv.authenticatedContext(BOB_UID).firestore().collection("users").doc(ALICE_UID).collection("games").doc("new-entry");
-      await expect(bobNew.set({ houseRules: "x" })).rejects.toThrow();
+      await expect(bobOnAlice.set({ houseRules: "x" })).rejects.toThrow();
+      await expect(bobOnAlice.delete()).rejects.toThrow();
     });
   });
 });
