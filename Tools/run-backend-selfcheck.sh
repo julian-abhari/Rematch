@@ -20,7 +20,7 @@ FB_CONFIG="${FB_CONFIG:-firebase.local.json}"
 FS_PORT="${FS_PORT:-9181}"; AUTH_PORT="${AUTH_PORT:-10581}"; STORAGE_PORT="${STORAGE_PORT:-10681}"
 TIMEOUT="${TIMEOUT:-300}"
 LOG="${LOG:-/private/tmp/e2e_selfcheck.log}"
-EXPECTED_ORDER_CALL_SITES=12   # `.order(by:` in Rematch/Core/{Repositories,Services}; bump together with BackendSelfCheck.compoundQueries
+EXPECTED_ORDER_CALL_SITES=13   # `.order(by:` in Rematch/Core/{Repositories,Services}; bump together with BackendSelfCheck.compoundQueries
 
 # Run a command with a timeout (macOS has no `timeout`). rc 124 on timeout.
 run_to() {

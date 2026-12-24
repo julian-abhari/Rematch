@@ -42,6 +42,9 @@ protocol GameRepository {
     /// Search games by title prefix (typeahead)
     func searchGames(query: String, limit: Int) async throws -> [Game]
     
+    /// One page of the whole public catalog, ordered by `titleLower`. Pass the last game of the previous page as `after`.
+    func listGames(after: Game?, limit: Int) async throws -> [Game]
+    
     /// Get user's library games (games they've added or customized)
     func getLibraryGames(uid: String) async throws -> [Game]
     

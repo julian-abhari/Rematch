@@ -105,6 +105,13 @@ final class InMemoryGameRepository: GameRepository, @unchecked Sendable {
         return Array(hits.prefix(limit))
     }
 
+    func listGames(after: Game?, limit: Int) async throws -> [Game] {
+        lock.lock(); defer { lock.unlock() }
+        let sorted = games.values.sorted { $0.titleLower < $1.titleLower }
+        let rest = after.map { last in sorted.filter { $0.titleLower > last.titleLower } } ?? sorted
+        return Array(rest.prefix(limit))
+    }
+
     func getLibraryGames(uid: String) async throws -> [Game] {
         lock.lock(); defer { lock.unlock() }
         return GameTitle.sort((libraries[uid] ?? [:]).keys.compactMap { games[$0] })

@@ -75,6 +75,20 @@ enum GameRepositoryParity {
         do { try await repo.addToLibrary(uid: uid, gameId: ""); failures.append("empty gameId accepted"); note("empty gameId accepted") }
         catch { note("addToLibrary empty -> \(errorName(error))") }
 
+        // All Games paging: ordered by title, no repeats across pages, the new game is reachable
+        do {
+            var listed: [Game] = []
+            while listed.count < 500 {
+                let page = try await repo.listGames(after: listed.last, limit: 2)
+                listed += page
+                if page.count < 2 { break }
+            }
+            let keys = listed.map(\.titleLower)
+            let ok = keys == keys.sorted() && Set(listed.map(\.id)).count == listed.count && listed.contains { $0.id == slug }
+            note("listGames paged ok=\(ok)")
+            expect(ok, "listGames pages the catalog in order without repeats")
+        } catch { failures.append("listGames threw \(error)") }
+
         // 6. search, batch fetch, library listing, My Games union, cover
         do {
             let hits = try await repo.searchGames(query: "  parity \(tag.lowercased().prefix(3))", limit: 5)

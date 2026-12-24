@@ -3,6 +3,7 @@
 //  Rematch
 //
 //  Games tab: My Games grid (real records), filter, catalog search with add-to-My-Games,
+//  browsable All Games list (the whole public catalog, paged),
 //  empty / loading / error states.
 //
 
@@ -30,6 +31,12 @@ struct GamesView: View {
     @State private var refreshError: String?
     @State private var searchFailed = false
     @State private var toast: String?
+    @State private var allGames: [Game] = []
+    @State private var hasMoreGames = false
+    @State private var isLoadingMore = false
+    @State private var allGamesFailed = false
+
+    private static let pageSize = 30
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,6 +78,8 @@ struct GamesView: View {
         let owned = Set(myGames.map(\.id))
         return catalogResults.filter { !owned.contains($0.id) }
     }
+
+    private var visibleAllGames: [Game] { allGames.filter(filter.includes) }
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 280 : 150), spacing: GamesTheme.spacingLG, alignment: .top)]
@@ -170,13 +179,13 @@ struct GamesView: View {
                     .buttonStyle(.borderedProminent)
             }
         case .loaded:
-            if myGames.isEmpty && !isSearchActive {
+            if myGames.isEmpty && allGames.isEmpty && !isSearchActive {
                 emptyState
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: GamesTheme.spacingXL) {
                         refreshErrorBanner
-                        if !myGames.isEmpty && !isSearchActive { filterPicker }
+                        if !isSearchActive { filterPicker }
 
                         if !visibleGames.isEmpty {
                             VStack(alignment: .leading, spacing: GamesTheme.spacingMD) {
@@ -189,12 +198,12 @@ struct GamesView: View {
                                     }
                                 }
                             }
-                        } else if !isSearchActive {
+                        } else if !isSearchActive && !myGames.isEmpty {
                             ContentUnavailableView("No \(filter.rawValue) Games", systemImage: "line.3.horizontal.decrease.circle",
                                                    description: Text("Try a different filter."))
                         }
 
-                        if isSearchActive { catalogSection }
+                        if isSearchActive { catalogSection } else { allGamesSection }
                     }
                     .padding(.horizontal, GamesTheme.spacingLG)
                     .padding(.bottom, GamesTheme.spacingXL)
@@ -262,7 +271,31 @@ struct GamesView: View {
         }
     }
 
-    private func catalogRow(_ game: Game) -> some View {
+    @ViewBuilder private var allGamesSection: some View {
+        let owned = Set(myGames.map(\.id))
+        LazyVStack(alignment: .leading, spacing: GamesTheme.spacingSM) {
+            sectionHeader("All Games")
+            if visibleAllGames.isEmpty && !hasMoreGames && !allGamesFailed {
+                Text(allGames.isEmpty ? "No games have been added yet." : "No \(filter.rawValue) games yet.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(visibleAllGames) { game in catalogRow(game, isOwned: owned.contains(game.id)) }
+            if allGamesFailed {
+                Label("Couldn't load all games. Check your connection.", systemImage: "wifi.exclamationmark")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("Try again") { Task { await loadAllGames(more: hasMoreGames) } }.buttonStyle(.bordered)
+            } else if hasMoreGames {
+                Button { Task { await loadAllGames(more: true) } } label: {
+                    Text(isLoadingMore ? "Loading..." : "Show more")
+                        .frame(maxWidth: .infinity, minHeight: GamesTheme.minHitSize)
+                }
+                .buttonStyle(.bordered)
+                .disabled(isLoadingMore)
+            }
+        }
+    }
+
+    private func catalogRow(_ game: Game, isOwned: Bool = false) -> some View {
         HStack(spacing: GamesTheme.spacingMD) {
             Button { selectedGame = game } label: {
                 HStack(spacing: GamesTheme.spacingMD) {
@@ -281,15 +314,23 @@ struct GamesView: View {
             .accessibilityLabel("\(game.title), \(game.kind.displayName), \(game.mode.displayName)")
             .accessibilityHint("Opens the game")
             Spacer(minLength: GamesTheme.spacingSM)
-            Button {
-                Task { await add(game) }
-            } label: {
-                Label("Add to My Games", systemImage: "plus.circle.fill")
-                    .labelStyle(.iconOnly)
+            if isOwned {
+                Image(systemName: "checkmark.circle.fill")
                     .font(.title2)
+                    .foregroundStyle(.secondary)
                     .frame(width: GamesTheme.minHitSize, height: GamesTheme.minHitSize)
+                    .accessibilityLabel("In My Games")
+            } else {
+                Button {
+                    Task { await add(game) }
+                } label: {
+                    Label("Add to My Games", systemImage: "plus.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .font(.title2)
+                        .frame(width: GamesTheme.minHitSize, height: GamesTheme.minHitSize)
+                }
+                .accessibilityLabel("Add \(game.title) to My Games")
             }
-            .accessibilityLabel("Add \(game.title) to My Games")
         }
         .padding(GamesTheme.spacingMD)
         .background(GamesTheme.cardBackground, in: GamesTheme.cardShape)
@@ -313,6 +354,7 @@ struct GamesView: View {
 
     private func load(showSpinner: Bool) async {
         if showSpinner && myGames.isEmpty { phase = .loading }
+        await loadAllGames(more: false)
         do {
             let matches = try await environment.matchRepository.getMatches(for: uid)   // one fetch, shared with the game query
             var games = try await environment.gameRepository.getMyGames(uid: uid, matches: matches)
@@ -332,6 +374,27 @@ struct GamesView: View {
         } catch {
             if myGames.isEmpty { phase = .failed(error.localizedDescription) }
             else { refreshError = "Couldn't refresh your games. Showing what's saved on this device."; errorTrigger += 1 }
+        }
+    }
+
+    /// `more` appends the next page; otherwise everything already shown is re-read from the top.
+    private func loadAllGames(more: Bool) async {
+        if more && isLoadingMore { return }
+        if more { isLoadingMore = true }
+        defer { if more { isLoadingMore = false } }
+        let limit = more ? Self.pageSize : max(Self.pageSize, allGames.count)
+        do {
+            let page = try await environment.gameRepository.listGames(after: more ? allGames.last : nil, limit: limit)
+            if more {
+                let known = Set(allGames.map(\.id))
+                allGames += page.filter { !known.contains($0.id) }
+            } else {
+                allGames = page
+            }
+            hasMoreGames = page.count == limit
+            allGamesFailed = false
+        } catch {
+            allGamesFailed = true
         }
     }
 

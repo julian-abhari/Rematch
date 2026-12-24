@@ -113,6 +113,13 @@ final class FirestoreGameRepository: GameRepository {
         return snapshot.documents.map { Self.game(from: $0.data(), fallbackId: $0.documentID) }
     }
 
+    func listGames(after: Game?, limit: Int) async throws -> [Game] {
+        var query = db.collection("games").order(by: "titleLower")
+        if let after { query = query.start(after: [after.titleLower]) }
+        let snapshot = try await query.limit(to: limit).getDocuments()
+        return snapshot.documents.map { Self.game(from: $0.data(), fallbackId: $0.documentID) }
+    }
+
     // MARK: - Library
 
     func getLibraryGames(uid: String) async throws -> [Game] {

@@ -769,7 +769,7 @@ enum BackendSelfCheck {
     private static let singleFieldQueries = [
         "friendRequests fromUid==,toUid== (send / unfriend)", "friendRequests fromUid==,status== and toUid==,status== (mirror)",
         "matches tournamentId==,tournamentRound== (getMatches(forTournamentId:) / TournamentMatchCoordinator.recompute; equality-only)",
-        "games titleLower range + orderBy titleLower (search)", "games documentID in [..] (getGames)",
+        "games titleLower range + orderBy titleLower (search)", "games orderBy titleLower (All Games)", "games documentID in [..] (getGames)",
         "usernames uid== (deleteUser fallback)",
     ]
 
